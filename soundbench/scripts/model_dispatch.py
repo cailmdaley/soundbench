@@ -15,6 +15,8 @@ ROOT = Path(__file__).resolve().parents[1]
 RENDERERS = {
     "banjo": (ROOT / "scripts/render_model.py", "models"),
     "fiddle": (ROOT / "scripts/render_fiddle.py", "fiddle"),
+    "viola": (ROOT / "scripts/render_fiddle.py", "viola"),
+    "cello": (ROOT / "scripts/render_fiddle.py", "cello"),
     "chimera": (ROOT / "scripts/render_chimera.py", "chimera"),
     "flabiol": (ROOT / "scripts/render_flabiol.py", "flabiol"),
     "xeremia": (ROOT / "scripts/render_xeremia.py", "xeremia"),

@@ -1,0 +1,45 @@
+# Cello: four strings an octave and a fifth under the violin's, over a large body.
+[engine]
+sample_rate = 48000
+seed = 1741
+tail_seconds = 3.0
+output_gain = 0.07
+
+[strings]
+open_midi = [57, 50, 43, 36]
+max_semitones = 24
+impedance = [0.12, 0.16, 0.20, 0.25]
+dispersion = -0.04
+coupling = 0.008
+decay_hz = [100, 300, 1000, 3000, 8000, 20000]
+decay_t60 = [2.5, 1.6, 1.1, 0.5, 0.18, 0.07]
+release_seconds = 0.22
+
+[bow]
+mu_static = 0.8
+mu_dynamic = 0.28
+stribeck_velocity = 0.02
+roughness = 0.02
+pressure_wobble = 0.01
+speed_wobble = 0.02
+wobble_hz = [3, 30]
+force = 0.12
+speed = 0.12
+position = 0.11
+attack_seconds = 0.025
+change_seconds = 0.012
+roughness_hz = 2500
+
+[player]
+calibration = "fiddle"
+stroke_seconds = 3.5
+drift = 0.06
+
+[body]
+envelope_hz = [68, 76, 85, 95, 107, 120, 135, 151, 170, 190, 214, 240, 270, 302, 339, 381, 427, 479, 538, 604, 678, 760, 853, 958, 1075, 1206, 1353, 1519, 1705, 1913, 2146, 2409, 2703, 3034, 3405, 3821, 4288, 4812, 5400]
+envelope_db = [-43.99, -38.00, -32.01, -26.01, -20.16, -14.68, -9.82, -5.92, -3.05, -1.27, -0.59, -0.69, -1.13, -1.42, -1.15, -0.41, 0.11, -0.14, -0.86, -1.24, -0.81, 0.29, 1.68, 2.92, 2.99, 1.92, 0.33, -0.68, -0.51, -0.91, -2.36, -3.85, -6.02, -8.06, -8.34, -8.14, -8.26, -8.49, -8.88]
+ripple_modes = 40
+ripple_gain = 0.7
+ripple_seed = 7
+ripple_hz = [100, 4000]
+tilt_db_per_octave = -1.0

@@ -1,0 +1,421 @@
+"""Small valve amplifier, loudspeaker cabinet, optical tremolo and dispersive spring tank.
+
+One shared stage for electric instruments (electric guitar, electric viola).
+All nonlinear and time-varying stages support 1D `[frames]` and 2D `[owners, frames]`
+inputs with source-attributed instantaneous gain so summing stems matches processing
+their sum. No recorded impulse responses enter synthesis.
+"""
+from __future__ import annotations
+
+from functools import lru_cache
+import math
+import tomllib
+
+import numpy as np
+from numba import njit
+from scipy.signal import butter, lfilter, resample_poly, sosfilt
+from soundbench.scripts.paths import ROOMS, merged
+
+SR = 48000
+CONFIG = ROOMS / "amplifier.toml"
+
+SPEAKER_PRESETS = {
+    "combo-10": dict(
+        highpass_hz=100.0, resonance_hz=135.0, resonance_db=2.0, resonance_q=1.2,
+        mid_dip_hz=550.0, mid_dip_db=-1.5, mid_dip_q=0.8,
+        presence_hz=2600.0, presence_db=2.2, presence_q=1.1,
+        lowpass_hz=4800.0, lowpass_order=3,
+    ),
+    "combo-12": dict(
+        highpass_hz=85.0, resonance_hz=110.0, resonance_db=2.5, resonance_q=1.1,
+        mid_dip_hz=480.0, mid_dip_db=-2.0, mid_dip_q=0.85,
+        presence_hz=2300.0, presence_db=2.0, presence_q=1.0,
+        lowpass_hz=4500.0, lowpass_order=3,
+    ),
+    "open-back": dict(
+        highpass_hz=95.0, resonance_hz=125.0, resonance_db=1.8, resonance_q=1.1,
+        mid_dip_hz=600.0, mid_dip_db=-1.0, mid_dip_q=0.8,
+        presence_hz=2900.0, presence_db=2.5, presence_q=1.1,
+        lowpass_hz=5200.0, lowpass_order=3,
+    ),
+    "flat": dict(
+        highpass_hz=40.0, resonance_hz=100.0, resonance_db=0.0, resonance_q=1.0,
+        mid_dip_hz=500.0, mid_dip_db=0.0, mid_dip_q=1.0,
+        presence_hz=2500.0, presence_db=0.0, presence_q=1.0,
+        lowpass_hz=12000.0, lowpass_order=2,
+    ),
+    "bypass": None,
+}
+
+
+@lru_cache(maxsize=4)
+def _amp_presets():
+    if not CONFIG.exists():
+        return {}
+    return tomllib.loads(CONFIG.read_text())
+
+
+def load_amp_preset(name="combo-clean"):
+    """Load a named amplifier preset table from soundbench/rooms/amplifier.toml."""
+    table = _amp_presets()
+    base = {k: v for k, v in table.items() if k != "preset"}
+    if not name or name == "default":
+        return base
+    presets = table.get("preset", {})
+    if name not in presets:
+        raise ValueError(f"unknown amplifier preset {name!r}; choose from {', '.join(sorted(presets))}")
+    return merged(base, presets[name])
+
+
+def _peaking_sos(fc, gain_db, q, sr=SR):
+    if abs(gain_db) < 1e-6 or not (20.0 < fc < sr * 0.48):
+        return None
+    a = 10.0 ** (gain_db / 40.0)
+    w0 = 2.0 * math.pi * fc / sr
+    alpha = math.sin(w0) / (2.0 * q)
+    cw = math.cos(w0)
+    b0 = 1.0 + alpha * a
+    b1 = -2.0 * cw
+    b2 = 1.0 - alpha * a
+    a0 = 1.0 + alpha / a
+    a1 = -2.0 * cw
+    a2 = 1.0 - alpha / a
+    return np.array([[b0 / a0, b1 / a0, b2 / a0, 1.0, a1 / a0, a2 / a0]], dtype=np.float64)
+
+
+def _highshelf_sos(fc, gain_db, slope=0.7, sr=SR):
+    if abs(gain_db) < 1e-6 or not (20.0 < fc < sr * 0.48):
+        return None
+    a = 10.0 ** (gain_db / 40.0)
+    w0 = 2.0 * math.pi * fc / sr
+    cw = math.cos(w0)
+    sw = math.sin(w0)
+    alpha = sw / 2.0 * math.sqrt((a + 1.0 / a) * (1.0 / slope - 1.0) + 2.0)
+    t = 2.0 * math.sqrt(a) * alpha
+    b0 = a * ((a + 1.0) + (a - 1.0) * cw + t)
+    b1 = -2.0 * a * ((a - 1.0) + (a + 1.0) * cw)
+    b2 = a * ((a + 1.0) + (a - 1.0) * cw - t)
+    a0 = (a + 1.0) - (a - 1.0) * cw + t
+    a1 = 2.0 * ((a - 1.0) - (a + 1.0) * cw)
+    a2 = (a + 1.0) - (a - 1.0) * cw - t
+    return np.array([[b0 / a0, b1 / a0, b2 / a0, 1.0, a1 / a0, a2 / a0]], dtype=np.float64)
+
+
+@njit(cache=True)
+def _sag_gains(total, threshold, amount, attack, release):
+    """Smooth rectifier B+ power-supply sag gain envelope."""
+    n = len(total)
+    out = np.ones(n)
+    env = 0.0
+    for i in range(n):
+        level = abs(total[i])
+        alpha = attack if level > env else release
+        env = alpha * env + (1.0 - alpha) * level
+        if env > threshold:
+            excess = (env - threshold) / (threshold + 1e-12)
+            out[i] = 1.0 / (1.0 + amount * excess)
+    return out
+
+
+def tone_stack_stage(y, tone=0.65, sr=SR):
+    """Passive amplifier tone voicing: 0 dark warm, 0.5 vintage neutral, 1.0 bright open."""
+    tone = float(np.clip(tone, 0.0, 1.0))
+    mono = y.ndim == 1
+    y = np.atleast_2d(np.asarray(y, dtype=np.float64))
+    # High-pass subsonic rumble and tilt the upper spectrum around 1.2 kHz.
+    sos_parts = [butter(2, 35.0, "highpass", fs=sr, output="sos")]
+    shelf_db = (tone - 0.55) * 10.0
+    shelf = _highshelf_sos(1400.0, shelf_db, slope=0.65, sr=sr)
+    if shelf is not None:
+        sos_parts.append(shelf)
+    if tone < 0.85:
+        lp_hz = 1400.0 * (12000.0 / 1400.0) ** (tone / 0.85)
+        sos_parts.append(butter(1, min(lp_hz, sr * 0.45), "lowpass", fs=sr, output="sos"))
+    out = sosfilt(np.vstack(sos_parts), y, axis=1)
+    return out[0] if mono else out
+
+
+def valve_stage(y, *, input_gain=1.0, drive=1.5, asymmetry=0.14, sag=0.15,
+                sag_threshold=0.25, sag_attack_ms=10.0, sag_release_ms=120.0, sr=SR):
+    """Oversampled asymmetric triode/pentode valve stage with rectifier sag.
+
+    Unit small-signal gain: stays clean at soft picking and adds even + odd
+    harmonic warmth when hit harder. Instantaneous gain attribution preserves
+    stem-sum invariance across owners. Both input_gain and drive accept either
+    a scalar or a per-sample 1D array matching the signal length.
+    """
+    mono = y.ndim == 1
+    y = np.atleast_2d(np.asarray(y, dtype=np.float64))
+    samples = y.shape[1]
+    if samples == 0:
+        return y[0] if mono else y
+    in_g = np.asarray(input_gain, dtype=np.float64)
+    if in_g.ndim == 0:
+        y = y * float(in_g)
+    else:
+        if in_g.shape != (samples,):
+            raise ValueError(f"input_gain array length {in_g.shape} != signal length {samples}")
+        y = y * in_g[None, :]
+    if sag > 0.0:
+        atk = math.exp(-1.0 / max(1.0, sr * sag_attack_ms / 1000.0))
+        rel = math.exp(-1.0 / max(1.0, sr * sag_release_ms / 1000.0))
+        sag_g = _sag_gains(y.sum(axis=0), float(sag_threshold), float(sag), atk, rel)
+        y = y * sag_g[None, :]
+    drive_arr = np.asarray(drive, dtype=np.float64)
+    if drive_arr.ndim > 1 or (drive_arr.ndim == 1 and drive_arr.shape != (samples,)):
+        raise ValueError(f"drive array length {drive_arr.shape} != signal length {samples}")
+    if np.any(drive_arr < 0.0):
+        raise ValueError("drive must be nonnegative")
+    if float(np.max(drive_arr)) > 0.0:
+        a = float(np.clip(asymmetry, -0.35, 0.35))
+        z = resample_poly(y, 4, 1, axis=1)
+        total = z.sum(axis=0)
+        if drive_arr.ndim == 0:
+            g = float(drive_arr)
+        else:
+            g = np.interp(np.linspace(0.0, samples - 1, len(total)), np.arange(samples), drive_arr)
+        u = g * total
+        h = u + a * (u * u) / (1.0 + np.abs(u))
+        shaped = np.tanh(h)
+        gain = np.ones_like(total)
+        nz = np.abs(u) > 1e-12
+        gain[nz] = shaped[nz] / u[nz]
+        y = resample_poly(z * gain[None, :], 1, 4, axis=1)[:, :samples]
+        if abs(a) > 1e-6:
+            # Remove tiny even-harmonic DC shift linearly across stems.
+            y = sosfilt(butter(1, 20.0, "highpass", fs=sr, output="sos"), y, axis=1)
+    return y[0] if mono else y
+
+
+def speaker_stage(y, speaker="combo-10", sr=SR):
+    """Open-back guitar loudspeaker cabinet filter (no sampled IRs)."""
+    if speaker is None or speaker == "bypass":
+        return y
+    if isinstance(speaker, str):
+        if speaker not in SPEAKER_PRESETS:
+            raise ValueError(f"unknown speaker preset {speaker!r}; choose from {', '.join(sorted(SPEAKER_PRESETS))}")
+        spec = SPEAKER_PRESETS[speaker]
+        if spec is None:
+            return y
+    elif isinstance(speaker, dict):
+        spec = merged(SPEAKER_PRESETS["combo-10"], speaker)
+    else:
+        raise ValueError("speaker must be a preset name or parameter table")
+    mono = y.ndim == 1
+    y = np.atleast_2d(np.asarray(y, dtype=np.float64))
+    sos_parts = []
+    hp = float(spec.get("highpass_hz", 95.0))
+    if hp > 15.0:
+        sos_parts.append(butter(2, hp, "highpass", fs=sr, output="sos"))
+    for key_f, key_g, key_q in (
+        ("resonance_hz", "resonance_db", "resonance_q"),
+        ("mid_dip_hz", "mid_dip_db", "mid_dip_q"),
+        ("presence_hz", "presence_db", "presence_q"),
+    ):
+        if key_f in spec and key_g in spec:
+            sec = _peaking_sos(float(spec[key_f]), float(spec[key_g]), float(spec.get(key_q, 1.0)), sr=sr)
+            if sec is not None:
+                sos_parts.append(sec)
+    lp = float(spec.get("lowpass_hz", 4800.0))
+    order = int(spec.get("lowpass_order", 3))
+    if 100.0 < lp < sr * 0.48:
+        sos_parts.append(butter(order, lp, "lowpass", fs=sr, output="sos"))
+    out = sosfilt(np.vstack(sos_parts), y, axis=1) if sos_parts else y.copy()
+    return out[0] if mono else out
+
+
+def tremolo_stage(y, *, depth=0.0, rate_hz=4.5, shape="optical", sr=SR):
+    """Smooth amplitude tremolo supporting scalar or per-sample depth/rate curves."""
+    mono = y.ndim == 1
+    y = np.atleast_2d(np.asarray(y, dtype=np.float64))
+    n = y.shape[1]
+    if n == 0:
+        return y[0] if mono else y
+    depth_arr = np.broadcast_to(np.asarray(depth, dtype=np.float64), (n,))
+    if float(np.max(np.abs(depth_arr))) <= 1e-9:
+        return y[0] if mono else y
+    depth_arr = np.clip(depth_arr, 0.0, 1.0)
+    rate_arr = np.clip(np.broadcast_to(np.asarray(rate_hz, dtype=np.float64), (n,)), 0.1, 20.0)
+    phase = np.cumsum(2.0 * math.pi * rate_arr / sr)
+    # Optical LDR tremolo has a soft, slightly rounded trough (Fender-style).
+    if shape == "optical":
+        wave = 0.5 * (1.0 - np.cos(phase))
+        lfo = wave ** 1.35
+    elif shape == "sine":
+        lfo = 0.5 * (1.0 - np.cos(phase))
+    else:
+        raise ValueError("tremolo shape must be 'optical' or 'sine'")
+    gain = 1.0 - depth_arr * lfo
+    out = y * gain[None, :]
+    return out[0] if mono else out
+
+
+@njit(cache=True)
+def _spring_tank_numba(x, delays, fb_gains, lp_a, hp_a, disp_a, disp_k, disp_stages,
+                       in_d1, in_d2, in_g, couple):
+    """3-spring dispersive feedback tank (Parker-Bilbao stretched-allpass dispersion).
+
+    Unconditionally passive: stretched allpasses are lossless, damping filters are
+    <= 1, orthogonal Householder mixing preserves norm, and fb_gains < 0.995.
+    """
+    n = len(x)
+    out = np.zeros(n)
+    # Input transducer diffusion (2 short allpasses)
+    buf_i1 = np.zeros(in_d1)
+    buf_i2 = np.zeros(in_d2)
+    p1 = 0
+    p2 = 0
+    # 3 parallel springs
+    ns = 3
+    max_d = max(delays[0], max(delays[1], delays[2])) + 4
+    dl = np.zeros((ns, max_d))
+    dp = np.zeros(ns, np.int64)
+    # Stretched allpass chains: H(z) = (a + z^-K) / (1 + a z^-K)
+    ap_x = np.zeros((ns, disp_stages, disp_k))
+    ap_y = np.zeros((ns, disp_stages, disp_k))
+    ap_pos = 0
+    lp_z = np.zeros(ns)
+    hp_x = np.zeros(ns)
+    hp_y = np.zeros(ns)
+    vals = np.zeros(ns)
+    # Output tap signs alternate so common-mode peaks cancel slightly.
+    signs = np.array([1.0, -1.0, 1.0])
+    for i in range(n):
+        # Input diffusion
+        v1 = buf_i1[p1]
+        u1 = x[i] - in_g * v1
+        buf_i1[p1] = u1
+        y1 = v1 + in_g * u1
+        p1 = (p1 + 1) % in_d1
+
+        v2 = buf_i2[p2]
+        u2 = y1 - in_g * v2
+        buf_i2[p2] = u2
+        y2 = v2 + in_g * u2
+        p2 = (p2 + 1) % in_d2
+
+        # Read each spring delay line, pass through stretched dispersive allpasses + band-limit
+        total_out = 0.0
+        for s in range(ns):
+            r = dl[s, dp[s]]
+            # Band-limiting in the loop: one-pole LP + one-pole HP
+            lp_z[s] = (1.0 - lp_a) * r + lp_a * lp_z[s]
+            v = lp_z[s]
+            hv = hp_a * (hp_y[s] + v - hp_x[s])
+            hp_x[s] = v
+            hp_y[s] = hv
+            w = hv
+            # Dispersive helical-wire chain
+            if disp_stages > 0 and abs(disp_a) > 1e-6:
+                for st in range(disp_stages):
+                    xd = ap_x[s, st, ap_pos]
+                    yd = ap_y[s, st, ap_pos]
+                    y_new = disp_a * w + xd - disp_a * yd
+                    ap_x[s, st, ap_pos] = w
+                    ap_y[s, st, ap_pos] = y_new
+                    w = y_new
+            vals[s] = w
+            total_out += signs[s] * w
+
+        # Orthogonal Householder cross-coupling blended with independent springs
+        mean_v = (vals[0] + vals[1] + vals[2]) * (2.0 / 3.0)
+        for s in range(ns):
+            mixed = (1.0 - couple) * vals[s] + couple * (vals[s] - mean_v)
+            inp = (y2 * signs[s]) * 0.5773502691896258
+            dl[s, dp[s]] = inp + fb_gains[s] * mixed
+            dp[s] = (dp[s] + 1) % delays[s]
+
+        ap_pos = (ap_pos + 1) % disp_k
+        out[i] = total_out * 0.5773502691896258
+    return out
+
+
+def spring_reverb_stage(y, *, mix=0.0, decay_s=1.8, damping_hz=3200.0, highpass_hz=220.0,
+                        dispersion=0.58, chirp_hz=4000.0, dispersion_stages=10,
+                        delays_ms=(29.3, 37.1, 46.7), coupling=0.35, sr=SR):
+    """Dispersive 3-spring guitar tank supporting scalar or per-sample mix."""
+    mono = y.ndim == 1
+    y = np.atleast_2d(np.asarray(y, dtype=np.float64))
+    n = y.shape[1]
+    if n == 0:
+        return y[0] if mono else y
+    mix_arr = np.clip(np.broadcast_to(np.asarray(mix, dtype=np.float64), (n,)), 0.0, 1.0)
+    if float(np.max(mix_arr)) <= 1e-9:
+        return y[0] if mono else y
+    delays = np.array([max(32, round(float(ms) * sr / 1000.0)) for ms in delays_ms], dtype=np.int64)
+    if len(delays) != 3:
+        raise ValueError("spring delays_ms needs three values")
+    disp_k = max(2, min(16, round(sr / (2.0 * max(1200.0, float(chirp_hz))))))
+    disp_a = float(np.clip(dispersion, -0.82, 0.82))
+    stages = int(np.clip(dispersion_stages, 0, 24))
+    # Approximate low-frequency round-trip time including dispersive chain.
+    disp_low = stages * disp_k * (1.0 - disp_a) / (1.0 + disp_a)
+    decay_s = float(np.clip(decay_s, 0.15, 6.0))
+    fb_gains = np.array([min(0.992, 10.0 ** (-3.0 * ((delays[k] + disp_low) / sr) / decay_s))
+                         for k in range(3)], dtype=np.float64)
+    lp_a = math.exp(-2.0 * math.pi * float(np.clip(damping_hz, 600.0, 14000.0)) / sr)
+    hp_a = 1.0 / (1.0 + 2.0 * math.pi * float(np.clip(highpass_hz, 40.0, 1500.0)) / sr)
+    in_d1 = max(16, round(3.1 * sr / 1000.0))
+    in_d2 = max(16, round(5.3 * sr / 1000.0))
+    couple = float(np.clip(coupling, 0.0, 1.0))
+    wet = np.empty_like(y)
+    for o in range(y.shape[0]):
+        wet[o] = _spring_tank_numba(y[o], delays, fb_gains, lp_a, hp_a, disp_a, disp_k, stages,
+                                    in_d1, in_d2, 0.5, couple)
+    # Band-limit wet tank return to keep spring character warm and non-harsh.
+    wet = sosfilt(butter(2, min(float(damping_hz) * 1.25, sr * 0.45), "lowpass", fs=sr, output="sos"), wet, axis=1)
+    out = y + mix_arr[None, :] * wet
+    return out[0] if mono else out
+
+
+def amplify(signal_48k, config_table=None, *, sr=SR, drive=None, input_gain=None,
+            tremolo_depth=None, tremolo_rate_hz=None, spring_mix=None):
+    """Run a 1D or 2D `[owners, frames]` signal through the shared valve amp stage.
+
+    Signal flow:
+      tone stack -> valve preamp/power stage (with sag) -> spring reverb
+      -> optical/bias tremolo -> loudspeaker cabinet -> output trim.
+    """
+    cfg = dict(config_table or {})
+    if "preset" in cfg:
+        cfg = merged(load_amp_preset(cfg["preset"]), {k: v for k, v in cfg.items() if k != "preset"})
+    if cfg.get("bypass", False):
+        return np.asarray(signal_48k, dtype=np.float64).copy()
+    y = np.asarray(signal_48k, dtype=np.float64)
+    if "tone" in cfg:
+        y = tone_stack_stage(y, tone=cfg["tone"], sr=sr)
+    y = valve_stage(
+        y,
+        input_gain=cfg.get("input_gain", 1.0) if input_gain is None else input_gain,
+        drive=cfg.get("drive", 1.5) if drive is None else drive,
+        asymmetry=cfg.get("asymmetry", 0.14),
+        sag=cfg.get("sag", 0.15),
+        sag_threshold=cfg.get("sag_threshold", 0.25),
+        sag_attack_ms=cfg.get("sag_attack_ms", 10.0),
+        sag_release_ms=cfg.get("sag_release_ms", 120.0),
+        sr=sr,
+    )
+    spring = cfg.get("spring", {})
+    s_mix = spring.get("mix", 0.0) if spring_mix is None else spring_mix
+    y = spring_reverb_stage(
+        y,
+        mix=s_mix,
+        decay_s=spring.get("decay_s", 1.8),
+        damping_hz=spring.get("damping_hz", 3200.0),
+        highpass_hz=spring.get("highpass_hz", 220.0),
+        dispersion=spring.get("dispersion", 0.58),
+        chirp_hz=spring.get("chirp_hz", 4000.0),
+        dispersion_stages=spring.get("dispersion_stages", 10),
+        delays_ms=tuple(spring.get("delays_ms", (29.3, 37.1, 46.7))),
+        coupling=spring.get("coupling", 0.35),
+        sr=sr,
+    )
+    trem = cfg.get("tremolo", {})
+    t_depth = trem.get("depth", 0.0) if tremolo_depth is None else tremolo_depth
+    t_rate = trem.get("rate_hz", 4.5) if tremolo_rate_hz is None else tremolo_rate_hz
+    y = tremolo_stage(y, depth=t_depth, rate_hz=t_rate, shape=trem.get("shape", "optical"), sr=sr)
+    y = speaker_stage(y, speaker=cfg.get("speaker", "combo-10"), sr=sr)
+    trim = float(cfg.get("output_trim", 1.0))
+    if trim != 1.0:
+        y = y * trim
+    return y

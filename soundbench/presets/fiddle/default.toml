@@ -7,6 +7,7 @@ output_gain = 0.071458
 
 [strings]
 open_midi = [76, 69, 62, 55]
+tunings = { AEAE = [76, 69, 64, 57], ADAE = [76, 69, 62, 57], GDGD = [74, 67, 62, 55] }
 max_semitones = 24
 impedance = [0.09, 0.12, 0.16, 0.20]
 decay_hz = [200, 1000, 3000, 8000, 20000]
