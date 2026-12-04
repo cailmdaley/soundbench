@@ -1,0 +1,64 @@
+# Shared small valve amplifier, loudspeaker cabinet, tremolo and spring tank
+# (soundbench/scripts/models/amplifier.py). Calibrated against Guitar-TECHS
+# DI-to-amp pairs and EGFxSet clean-to-spring pairs; no sampled IRs are bundled.
+
+input_gain = 1.0
+drive = 1.4
+asymmetry = 0.14
+sag = 0.15
+sag_threshold = 0.25
+sag_attack_ms = 10.0
+sag_release_ms = 120.0
+tone = 0.65
+speaker = "combo-10"
+output_trim = 1.0
+
+[tremolo]
+depth = 0.0
+rate_hz = 4.5
+shape = "optical"
+
+[spring]
+mix = 0.0
+decay_s = 1.8
+damping_hz = 3200.0
+highpass_hz = 220.0
+dispersion = 0.58
+chirp_hz = 4000.0
+dispersion_stages = 10
+delays_ms = [29.3, 37.1, 46.7]
+coupling = 0.35
+
+[preset.combo-clean]
+drive = 1.3
+asymmetry = 0.12
+sag = 0.12
+tone = 0.68
+speaker = "combo-10"
+
+[preset.hollow-warm]
+drive = 2.6
+asymmetry = 0.18
+sag = 0.22
+tone = 0.45
+speaker = "combo-12"
+
+[preset.spring-tremolo]
+drive = 1.4
+asymmetry = 0.14
+sag = 0.15
+tone = 0.62
+speaker = "open-back"
+
+[preset.spring-tremolo.tremolo]
+depth = 0.55
+rate_hz = 4.6
+shape = "optical"
+
+[preset.spring-tremolo.spring]
+mix = 0.32
+decay_s = 2.0
+damping_hz = 3000.0
+
+[preset.bypass]
+bypass = true
