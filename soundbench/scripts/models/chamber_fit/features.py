@@ -1,0 +1,57 @@
+"""Measurements of one isolated sustained note, the same for a recording and a render.
+
+Steady window: the middle of the note, away from attack and release.
+Harmonic levels are dB relative to the total harmonic power of that window;
+`valley_db` is how far the harmonics stand above the noise between them
+(1-6 kHz), a measure of breathiness; `attack_s` is the time from the first
+sound (40 dB under the peak) to within 3 dB of the steady level.
+"""
+import numpy as np
+
+HOP = 480
+NFFT = 1 << 17
+
+
+def envelope_db(x):
+    frames = np.sqrt(np.convolve(x**2, np.ones(HOP)/HOP, "same")[::HOP] + 1e-20)
+    return 20*np.log10(frames)
+
+
+def note_features(x, sr, expected_hz, harmonics=24):
+    db = envelope_db(x)
+    if db.max() < -90:
+        return None
+    on = np.flatnonzero(db > db.max()-40)
+    onset, offset = on[0], on[-1]
+    dur = (offset-onset)*HOP/sr
+    a = onset + max(int(.15*sr/HOP), int(.25*(offset-onset)))
+    b = offset - max(int(.1*sr/HOP), int(.15*(offset-onset)))
+    if b - a < int(.1*sr/HOP):
+        a, b = onset + (offset-onset)//3, onset + 2*(offset-onset)//3
+    seg = x[a*HOP:b*HOP]
+    if len(seg) < 512:
+        return None
+    spec = np.abs(np.fft.rfft(seg*np.hanning(len(seg)), NFFT))
+    freqs = np.fft.rfftfreq(NFFT, 1/sr)
+    cents = np.arange(-100, 100.5, .5)
+    cands = expected_hz*2**(cents/1200)
+    score = [np.sum(np.interp(np.outer(c, np.arange(1, 7)), freqs, spec)) for c in cands]
+    f0 = cands[int(np.argmax(score))]
+    count = min(harmonics, int(min(10000, sr/2-200)/f0))
+    bin_hz = freqs[1]
+    def peak(f):
+        i = int(round(f/bin_hz)); w = max(2, int(.04*f0/bin_hz))
+        return spec[max(0, i-w):i+w+1].max()
+    peaks = np.array([peak(h*f0) for h in range(1, count+1)])
+    power = 10*np.log10(np.sum(peaks**2) + 1e-30)
+    levels = 20*np.log10(peaks + 1e-15) - power
+    valleys = []
+    for h in range(1, count):
+        if 1000 <= h*f0 <= 6000:
+            lo, hi = int((h+.35)*f0/bin_hz), int((h+.65)*f0/bin_hz)
+            valleys.append(20*np.log10(peaks[h-1]+1e-15) - 20*np.log10(np.median(spec[lo:hi])+1e-15))
+    steady = 20*np.log10(np.sqrt(np.mean(seg**2)) + 1e-12)
+    reached = np.flatnonzero(db[onset:] > steady-3)
+    return dict(f0=float(f0), cents=float(1200*np.log2(f0/expected_hz)), harmonics=[round(float(v), 2) for v in levels],
+                valley_db=float(np.mean(valleys)) if valleys else None, rms_db=float(steady),
+                attack_s=float(reached[0]*HOP/sr) if len(reached) else float(dur), duration_s=float(dur))
