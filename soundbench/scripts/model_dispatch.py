@@ -20,6 +20,7 @@ RENDERERS = {
     "xeremia": (ROOT / "scripts/render_xeremia.py", "xeremia"),
     "skinpipe": (ROOT / "scripts/render_skinpipe.py", "skinpipe"),
     "guitar": (ROOT / "scripts/render_guitar.py", "guitar"),
+    "electric-guitar": (ROOT / "scripts/render_electric_guitar.py", "electric-guitar"),
     "mandolin": (ROOT / "scripts/render_folk_strings.py", "mandolin"),
     "dobro": (ROOT / "scripts/render_folk_strings.py", "dobro"),
     "electric-bass": (ROOT / "scripts/render_electric_bass.py", "electric-bass"),
