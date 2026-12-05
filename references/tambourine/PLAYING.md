@@ -7,11 +7,11 @@ tambourine = { model = "tambourine", gain_db = 0, pan = 0.25 }
 [tambourine_model]
 preset = "default"
 # seed = 7             # picks the hand's small variations; same seed and score, same audio
-# output_gain = 0.0017 # lower it if the renderer refuses a clipping stem
+# output_gain = 0.0012 # lower it if the renderer refuses a clipping stem
 ```
 
 The hand puts energy into the loose jingle pairs; they collide while that energy lasts and settle once it falls below what it takes to lift them.
-A harder stroke rattles louder and denser; the rattle dies away at the same rate whatever the stroke, so a harder one stays audible a little longer.
+A harder stroke rattles louder, denser and a little longer before the jingles settle.
 Each jingle pair is tuned slightly differently from its neighbours, and the frame hears every collision.
 `preset`, `seed` and `output_gain` are the only `tambourine_model` options; any other key fails.
 
@@ -27,7 +27,7 @@ All keys select gestures; there are no keyswitches, pitch bends or CCs.
 
 All other keys fail.
 Velocity 1–127 is continuous above a threshold; the ranges above come from the model's level response, not from listening.
-There is no threshold: even a very soft stroke stirs the jingles faintly.
+A stroke too soft to lift the jingles leaves them silent: a shake below about velocity 21, a roll below about 14, a tap below about 50.
 The tap is much quieter than a shake at the same velocity.
 
 ## Push and pull
@@ -54,10 +54,9 @@ Not yet heard by a human; checked only by measurement against recordings.
 The stem is mono, with fixed gain and no normalization: eighth-note shakes at velocity 76 with the backbeat at 112 sit near −27 LUFS, and velocity 127 peaks near −7 dBFS.
 For a pop backbeat, accent the shake (key 60 at 100–115) rather than the palm: the palm brings the head's low ring, a thump a pop tambourine's backbeat doesn't have.
 The head rings for over a second, longer than a real head after a palm stroke, whose early decay is much faster.
-The preset is fitted to a concert tambourine's palm hits and shake rolls, and its shake's time course to two other tambourines' single shakes.
-A single shake falls 30 dB below its peak about a quarter of a second later, an eighth at quarter = 116; the recorded single shakes fall that far in 155–215 ms.
-In eighths the strokes overlap more than a player's: at 160 BPM each stroke rises about 18 dB above the trough before it, where a real player's rise about 30 dB.
-No recording holds one tambourine's shakes and rolls together, so their balance follows the shaker, whose shakes and rolls were both recorded.
-At velocity 80, measured over each gesture's loudest 100 ms, a roll sits about 8 dB above a single shake, a palm hit about 4 dB above it and a tap about 15 dB below.
+The preset is fitted to a concert tambourine's palm hits and shake rolls.
+Its jingles ring under a tenth of a second, so each stroke's rattle ends as the jingles settle, a little before the next eighth at quarter = 116.
+Single shakes have no recording of their own: their balance against rolls follows the shaker, whose shakes and rolls were both recorded.
+At one velocity a roll's sustained level sits about 7 dB above a single shake, a palm hit about 5 dB above it and a tap about 17 dB below.
 Against a real player's eighths, loudness-matched, it carries no more energy above 10 kHz and somewhat less between 5 and 10 kHz: it is the darker of the two.
 There is no thumb roll, no hand-muted jingles and no control over shake direction beyond the alternation.

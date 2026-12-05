@@ -348,8 +348,8 @@ name = "Tambourine"
 files = [
     "tambourine/default.toml",
 ]
-basis = "Stochastic particle (PhISEM) jingle model with a settle threshold and a modal head; jingle and head resonances measured, collision dynamics, ring times, velocity laws and the jingles' colour fitted to concert-tambourine palm hits and shake rolls (pp, mf, ff; the ff hit and pp roll held out); the shake's time course (how fast the jingles' energy drains, where they settle, the stroke's width) then refitted to two other tambourines' single shakes (two of four held out), which also lowers the concert takes' loss; the hand's push/pull lean measured from a player's eighth notes"
-limits = "No taps among the fitted takes, and no one tambourine recorded both shaking and rolling, so the shake's level against rolls follows the shaker. Rolls sit about 5 dB hot against palm hits at mf and ff. Eighth-note strokes overlap more than the measured player's: at 160 BPM each rises about 18 dB above the trough before it, where the player's rise about 30 dB. The palm's head tone rings longer than the recording's early decay."
+basis = "Stochastic particle (PhISEM) jingle model with a settle threshold and a modal head; jingle and head resonances measured, collision dynamics, ring times, velocity laws and the jingles' colour fitted to concert-tambourine palm hits and shake rolls (pp, mf, ff; the ff hit and pp roll held out); the hand's push/pull lean measured from a player's eighth notes"
+limits = "No single shakes or taps among the fitted takes. Rolls sit about 5 dB hot against palm hits at mf and ff. Eighth-note shakes ring into a continuous shimmer, where the measured player's strokes are separated by silence. The palm's head tone rings longer than the recording's early decay."
 
 [[sets.sources]]
 creator = "Lawrence Fritts; University of Iowa MIS"
@@ -364,13 +364,6 @@ title = "Tambourine_Loop_80bpm.wav, Freesound 219269"
 url = "https://freesound.org/people/radiopassiveboy/sounds/219269/"
 recording_terms = "CC0 1.0"
 relation = "The hand's push/pull level and timing lean measured from it; no waveform is bundled"
-
-[[sets.sources]]
-creator = "Versilian Studios"
-title = "Versilian Community Sample Library (VCSL), Tambourine 1 and 2: single shakes (Tamb1_Shake rr1, rr2; Tamb2_Shake rr3, rr4)"
-url = "https://github.com/sgossner/VCSL/tree/master/Idiophones/Struck%20Idiophones"
-recording_terms = "CC0 1.0"
-relation = "The shake's time course fitted to them; no waveform is bundled"
 
 [[sets]]
 name = "Shaker"

@@ -12,7 +12,7 @@ celesta = { model = "celesta", gain_db = 0, pan = 0 }
 [celesta_model]
 preset = "default"
 # seed = 7             # picks each bar's small tuning error and the action's noise
-# output_gain = 0.12   # lower it if the renderer refuses a clipping stem
+# output_gain = 0.11   # lower it if the renderer refuses a clipping stem
 ```
 
 Each key's hammer strikes a steel bar: its fundamental and a few inharmonic partials, whose ratios and levels change smoothly along the compass.

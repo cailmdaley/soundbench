@@ -7,7 +7,7 @@ shaker = { model = "shaker", gain_db = 0, pan = -0.25 }
 [shaker_model]
 preset = "default"
 # seed = 7             # picks the hand's small variations; same seed and score, same audio
-# output_gain = 0.00065 # lower it if the renderer refuses a clipping stem
+# output_gain = 0.003  # lower it if the renderer refuses a clipping stem
 ```
 
 Each stroke of the hand throws the beads against the shell; their impacts make a dense grain coloured by the shell's resonance, and they settle once the stroke's energy falls below what it takes to lift them.
