@@ -25,6 +25,8 @@ The playing sheet under `references/` documents each instrument's controls and p
 | `bass` | 43 | `default`: gut upright; `steel`: steel upright | No listening approval recorded. |
 | `electric-bass` | 43 | `default`: flatwounds; `round`: roundwounds; `warm`: dark, soft-fingered | No listening approval recorded. |
 | `fiddle` | 69 | `default`: old-time fiddle; `modern`: brighter, untilted body | On Era with `tuning = "ADAE"`. Some exposed tones are shrill; the bowing is approximate. |
+| `viola` | 62 | `default`: fitted to Philharmonia viola notes; `drone`: steel strings, pickup and valve amp for held open-string drones, grit on CC12 | The fiddle's model a fifth lower. No listening approval recorded. |
+| `cello` | 50 | `default`: fitted to Philharmonia arco and Iowa pizzicato notes | The fiddle's model on cello strings. No listening approval recorded. |
 | `mandolin` | 67 | `default` | On Era. Paired courses beat against each other; tone is provisional. |
 | `dobro` | 62 | `default` | Approved. Square-neck construction and steel-bar noise are unverified. |
 | `organ` | 60 | `default`, `clean`, `gospel`, `hollow`, `jazz`: drawbar registrations; `flute`: flute drawbars with no leakage, key click or Leslie | Fitted to family proxies, not a verified tonewheel organ. |
