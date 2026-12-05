@@ -349,7 +349,7 @@ files = [
     "tambourine/default.toml",
 ]
 basis = "Stochastic particle (PhISEM) jingle model with a settle threshold and a modal head; jingle and head resonances measured, collision dynamics, ring times, velocity laws and the jingles' colour fitted to concert-tambourine palm hits and shake rolls (pp, mf, ff; the ff hit and pp roll held out); the hand's push/pull lean measured from a player's eighth notes"
-limits = "No single shakes or taps among the fitted takes. Rolls sit about 5 dB hot against palm hits at mf and ff. Eighth-note shakes ring into a continuous shimmer, where the measured player's strokes are separated by silence. The palm's head tone rings longer than the recording's early decay."
+limits = "No single shakes or taps among the fitted takes; the shake's level against rolls follows the shaker. Rolls sit about 5 dB hot against palm hits at mf and ff. Eighth-note strokes overlap more than the measured player's: at 160 BPM each rises a median 17 dB above the trough before it, the player's 35 dB (29 dB for the model at quarter = 116). The palm's head tone rings longer than the recording's early decay."
 
 [[sets.sources]]
 creator = "Lawrence Fritts; University of Iowa MIS"

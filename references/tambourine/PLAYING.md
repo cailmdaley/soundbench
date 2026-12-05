@@ -7,7 +7,7 @@ tambourine = { model = "tambourine", gain_db = 0, pan = 0.25 }
 [tambourine_model]
 preset = "default"
 # seed = 7             # picks the hand's small variations; same seed and score, same audio
-# output_gain = 0.0012 # lower it if the renderer refuses a clipping stem
+# output_gain = 0.0015 # lower it if the renderer refuses a clipping stem
 ```
 
 The hand puts energy into the loose jingle pairs; they collide while that energy lasts and settle once it falls below what it takes to lift them.
@@ -51,12 +51,13 @@ There is no choke or damping gesture.
 ## Balance and limits
 
 Not yet heard by a human; checked only by measurement against recordings.
-The stem is mono, with fixed gain and no normalization: eighth-note shakes at velocity 76 with the backbeat at 112 sit near −27 LUFS, and velocity 127 peaks near −7 dBFS.
+The stem is mono, with fixed gain and no normalization: eighth-note shakes at velocity 76 with a palm on the backbeat at velocity 100 sit near −27 LUFS, and velocity 127 peaks near −7 dBFS.
 For a pop backbeat, accent the shake (key 60 at 100–115) rather than the palm: the palm brings the head's low ring, a thump a pop tambourine's backbeat doesn't have.
 The head rings for over a second, longer than a real head after a palm stroke, whose early decay is much faster.
 The preset is fitted to a concert tambourine's palm hits and shake rolls.
-Its jingles ring under a tenth of a second, so each stroke's rattle ends as the jingles settle, a little before the next eighth at quarter = 116.
-Single shakes have no recording of their own: their balance against rolls follows the shaker, whose shakes and rolls were both recorded.
-At one velocity a roll's sustained level sits about 7 dB above a single shake, a palm hit about 5 dB above it and a tap about 17 dB below.
-Against a real player's eighths, loudness-matched, it carries no more energy above 10 kHz and somewhat less between 5 and 10 kHz: it is the darker of the two.
+A single shake falls 30 dB below its peak 190–285 ms later (velocity 60–112); an eighth at quarter = 116 lasts 259 ms, and real single shakes fall that far in 150–220 ms.
+In eighths at quarter = 116 each stroke rises a median 29 dB above the lowest level since the previous one; at 160 BPM, 17 dB, where a real player's rise 35 dB. At fast tempos the strokes blur into a continuous rattle.
+Single shakes are not among the fitted takes: their level against rolls follows the shaker, whose shakes and rolls were fitted together.
+At velocity 80, over each gesture's loudest 100 ms, a roll sits about 8 dB above a single shake, a palm hit about 4 dB above it and a tap about 15 dB below.
+Against a real player's eighths, loudness-matched, it puts about the same share of its energy above 10 kHz (1 dB more), less between 5 and 10 kHz and far more below 5 kHz: fuller in the middle, not harsher on top.
 There is no thumb roll, no hand-muted jingles and no control over shake direction beyond the alternation.
