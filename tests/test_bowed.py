@@ -173,6 +173,18 @@ def test_long_note_turns_cover_full_duration_and_preserve_slur_direction():
     assert cross_plan[2]['direction'] == end_dir
     conn_plan, _ = fiddle.plan(chain_base + [dict(time=12., off=14., pitch=57, velocity=90, string=1, slur=False, stroke_seconds=0.)], 15., c_cello, 1)
     assert conn_plan[2]['direction'] == -end_dir
+    # Held drone + slurred melody on an adjacent string share one bow timeline throughout the overlap and into a crossing.
+    c_viola = config('viola')
+    overlap = [dict(time=0, off=18., pitch=69, velocity=90, string=1, stroke_seconds=3.5),
+               dict(time=0, off=6., pitch=62, velocity=90, string=2, stroke_seconds=3.5),
+               dict(time=6., off=12., pitch=64, velocity=90, string=2, slur=True, stroke_seconds=3.5),
+               dict(time=12., off=15., pitch=55, velocity=90, string=3, slur=True, stroke_seconds=3.5)]
+    _, _, ov_speed, *_ = fiddle.controls(overlap, 19., c_viola, 1)
+    for t_chk in (1.0, 4.5, 8.5, 11.5):
+        i = round(t_chk*SR)
+        assert ov_speed[0, i] != 0. and np.sign(ov_speed[0, i]) == np.sign(ov_speed[1, i]), t_chk
+    i12 = round(12.3*SR)
+    assert ov_speed[0, i12] != 0. and np.sign(ov_speed[0, i12]) == np.sign(ov_speed[2, i12])
 
 
 @pytest.mark.parametrize('instrument, pitch', [('viola', 48), ('viola', 62), ('cello', 36), ('cello', 50)])
