@@ -54,10 +54,10 @@ def write(out, instrument, notes, real, model, audio, metrics):
         h = env['heldout']
         lines += ['## Radiation envelope', '', '![envelope](envelope.png)', '',
                   'Held-out RMS error of partial levels (dB, each note\'s level removed):', '',
-                  '| note | provisional preset | flat body | fitted |', '|---|---:|---:|---:|']
+                  '| note | provisional preset | flat body | fitted, no fine structure | fitted |', '|---|---:|---:|---:|---:|']
         for key in h['after']:
-            lines.append(f"| {key} | {h['before'][key]:.1f} | {h['flat_body'][key]:.1f} | {h['after'][key]:.1f} |")
-        lines += [f"| **mean** | **{np.mean(list(h['before'].values())):.1f}** | **{np.mean(list(h['flat_body'].values())):.1f}** | **{np.mean(list(h['after'].values())):.1f}** |", '']
+            lines.append(f"| {key} | {h['before'][key]:.1f} | {h['flat_body'][key]:.1f} | {h['no_ripple'][key]:.1f} | {h['after'][key]:.1f} |")
+        lines += ['| **mean** | ' + ' | '.join(f"**{np.mean(list(h[k].values())):.1f}**" for k in ('before', 'flat_body', 'no_ripple', 'after')) + ' |', '']
     loss = metrics.get('loss')
     if loss:
         lines += ['## String loss from plucked notes', '',

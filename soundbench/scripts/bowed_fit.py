@@ -439,11 +439,17 @@ def main():
                               'player': {'pluck_seconds': pluck}})
     config = fiddle.load_config(work)
     after = {n['key']: y for n, y in zip(arco+pizz, render_all(arco+pizz, config, processes=args.processes))}
+    # The body's seeded fine-structure modes are character, not fitted: their cost on held-out notes.
+    smooth = copy.deepcopy(config)
+    smooth['body']['ripple_modes'] = 0
+    held_loud = [n for n in loud if n['heldout']]
+    smooth_levels = {n['key']: measure(y, n['pitch'], 'arco')['levels'] for n, y in zip(held_loud, render_all(held_loud, smooth, processes=args.processes))}
     model = {n['key']: measure(after[n['key']], n['pitch'], n['kind']) for n in arco+pizz}
     first = {n['key']: measure(before[n['key']], n['pitch'], 'arco') for n in loud}
     metrics['envelope'] = dict(knots_hz=knots.tolist(), trained_db=trained.tolist(),
         heldout=dict(before={n['key']: envelope_error(real[n['key']]['frequency'], real[n['key']]['levels'], first[n['key']]['levels'], knots[0]) for n in loud if n['heldout']},
                      flat_body={n['key']: envelope_error(real[n['key']]['frequency'], real[n['key']]['levels'], flat_levels[n['key']]['levels'], knots[0]) for n in loud if n['heldout']},
+                     no_ripple={n['key']: envelope_error(real[n['key']]['frequency'], real[n['key']]['levels'], smooth_levels[n['key']], knots[0]) for n in held_loud},
                      after={n['key']: envelope_error(real[n['key']]['frequency'], real[n['key']]['levels'], model[n['key']]['levels'], knots[0]) for n in loud if n['heldout']}))
     metrics['notes'] = {n['key']: dict(pitch=n['pitch'], kind=n['kind'], dynamic=n['dynamic'], heldout=n['heldout'],
                                        real=bowed_report.summary(real[n['key']]), model=bowed_report.summary(model[n['key']]))
