@@ -65,4 +65,5 @@ bell_q = 1.1220452403275516
 bell_gain = 0.9850035615395669
 steepening = 2.0577042127084795
 valve_s = 0.006
+tongue = 3.0
 mute = []

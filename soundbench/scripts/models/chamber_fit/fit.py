@@ -10,7 +10,8 @@ its attack time, and the level step between dynamics of the same pitch, with
 the recording's own measurement. One spectral tilt above 1 kHz, shared by all
 notes, absorbs the microphone and its placement, so the instrument doesn't.
 A note that fails to speak within 50 cents of its pitch costs a fixed penalty.
-Then the tuning table is set from the fitted model's measured pitch at mf.
+Then the tuning table is set from the fitted model's measured pitch at mf, and
+the output gain so that the loudest note at velocity 127 peaks at 0.5.
 """
 import argparse
 import copy
@@ -25,18 +26,19 @@ from soundbench.scripts.models.chamber_fit.features import note_features
 VELOCITY = {"pp": 32, "mf": 72, "ff": 112}
 FLOOR = -50.0
 SPACE = {
-    "trumpet": {"lip_ratio": (.6, .98), "lip_q": (1.5, 12), "zeta": (.1, 1.2), "bell_hz": (500, 2500),
-                "bell_q": (.5, 1.5), "bell_gain": (.85, .995), "steepening": (0, 3), "pressure.0": (.05, .6),
-                "pressure.1": (.4, 2.5), "pressure_slope": (-.3, 1.5), "formant_hz": (500, 3500),
-                "formant_db": (-6, 12), "attack_s": (.005, .06), "breath_noise": (0, .02), "noise": (0, .1)},
+    "trumpet": {"lip_ratio": (.6, .98), "lip_q": (1.5, 12), "zeta": (.1, 1.5), "bell_hz": (500, 2500),
+                "bell_q": (.5, 1.5), "bell_gain": (.65, .95), "steepening": (0, 3), "tongue": (.5, 6),
+                "pressure.0": (.03, .6), "pressure.1": (.4, 2.5), "pressure_slope": (-.3, 1.5),
+                "formant_hz": (500, 3500), "formant_db": (-6, 12), "attack_s": (.001, .04),
+                "breath_noise": (0, .003), "noise": (0, .1)},
     "clarinet": {"zeta": (.1, .8), "loss_hz": (800, 5000), "loss_gain": (.85, .995), "register_hz": (300, 2500),
                  "register_loss": (.05, .95), "radiation": (0, 4), "pressure.0": (.3, .7), "pressure.1": (.45, 1.3),
                  "pressure_slope": (-.5, .5), "formant_hz": (500, 3500), "formant_db": (-6, 12),
-                 "attack_s": (.005, .06), "breath_noise": (0, .02), "noise": (0, .1)},
+                 "attack_s": (.002, .06), "breath_noise": (0, .003), "noise": (0, .1)},
     "flute": {"jet_ratio": (.3, .7), "jet_gain": (.05, 1.5), "jet_offset": (-.6, .6), "jet_lowpass": (1.2, 8),
               "loss_hz": (1000, 9000), "loss_gain": (.85, .995), "pressure.0": (.02, .5), "pressure.1": (.2, 2.5),
               "pressure_slope": (-.5, 1.5), "formant_hz": (500, 3500), "formant_db": (-6, 12),
-              "attack_s": (.005, .08), "breath_noise": (0, .05), "jet_noise": (0, .2)},
+              "attack_s": (.002, .08), "breath_noise": (0, .05), "jet_noise": (0, .2)},
 }
 
 
@@ -85,7 +87,7 @@ def losses(c, instrument, notes, tilt=None):
         model_h = np.maximum(np.array(m["harmonics"][:n]) + tilt*x, FLOOR)
         harm = float(np.mean((np.maximum(note["harmonics"][:n], FLOOR) - model_h)**2))
         valley = .25*(m["valley_db"]-note["valley_db"])**2 if m["valley_db"] is not None and note["valley_db"] is not None else 0.0
-        attack = 10*np.log(max(m["attack_s"], .002)/max(note["attack_s"], .002))**2
+        attack = 10*np.log(max(m["attack_s"], .01)/max(note["attack_s"], .01))**2 if note["attack_s"] is not None else 0.0
         mf = level.get((note["pitch"], "mf"))
         step = .5*((m["rms_db"]-mf[1]) - (note["rms_db"]-mf[0]))**2 if mf and note["dynamic"] != "mf" else 0.0
         out.append(dict(pitch=note["pitch"], dynamic=note["dynamic"], spoke=True, cents=m["cents"], harm=harm,
@@ -113,6 +115,17 @@ def calibrate_tuning(c, instrument):
             m = model_features(c, instrument, p, "mf")
             if m is not None and abs(m["cents"]) < 60:
                 c["tuning_cents"][p-low] = round(c["tuning_cents"][p-low] - m["cents"], 1)
+    return c
+
+
+def set_level(c, instrument, peak=.5):
+    """Output gain so that the loudest note of the compass at velocity 127 peaks at `peak`."""
+    c = copy.deepcopy(c)
+    c["output_gain"] = 1.0
+    low, high = c["compass"]
+    loudest = max(np.abs(cw.render([dict(time=.05, off=1.05, pitch=p, velocity=127)], 1.4, c, instrument)).max()
+                  for p in range(low, high+1))
+    c["output_gain"] = round(float(peak/loudest), 4)
     return c
 
 
@@ -144,7 +157,7 @@ def main():
                                     x0=start, maxiter=args.maxiter, popsize=args.popsize, workers=args.workers,
                                     updating="deferred", polish=False, seed=1, callback=progress, tol=1e-4)
     fitted = configure(base, names, result.x)
-    fitted = calibrate_tuning(fitted, args.instrument)
+    fitted = set_level(calibrate_tuning(fitted, args.instrument), args.instrument)
     train_rows, tilt = losses(fitted, args.instrument, train)
     held_rows, _ = losses(fitted, args.instrument, held, tilt)
     start_rows, start_tilt = losses(base, args.instrument, train)

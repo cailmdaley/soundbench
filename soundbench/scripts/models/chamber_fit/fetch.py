@@ -110,7 +110,7 @@ def main(instruments):
             continue
         out = ROOT/"references/audio/fit/iowa"/name
         out.mkdir(parents=True, exist_ok=True)
-        notes = []
+        notes, taken = [], set()
         for path in RUNS[name]:
             local = ROOT/"references/audio/fit/iowa-runs"/Path(path).name
             local.parent.mkdir(exist_ok=True)
@@ -128,7 +128,8 @@ def main(instruments):
             # Widen each cut into the silence around it (up to 0.4 s), so soft attacks and releases survive.
             bounds = [0] + [(b+a2)//2 for (_, b), (a2, _) in zip(spans, spans[1:])] + [len(x)]
             for k, (pitch, (a, b)) in enumerate(zip(pitches, spans)):
-                if not COMPASS[name][0] <= pitch <= COMPASS[name][1]:
+                # Adjacent runs share their boundary note; the first run's take stands.
+                if not COMPASS[name][0] <= pitch <= COMPASS[name][1] or (pitch, dynamic) in taken:
                     continue
                 note = x[max(bounds[k], a-19200):min(bounds[k+1], b+19200)]
                 feats = note_features(note, 48000, 440*2**((pitch-69)/12))
@@ -140,6 +141,7 @@ def main(instruments):
                 notes.append(dict(path=wav.name, instrument=name, pitch=pitch, dynamic=dynamic,
                                   source_url=BASE+path, source_sha256=digest, start_s=a/48000,
                                   end_s=b/48000, threshold_db=-drop, **feats))
+                taken.add((pitch, dynamic))
             print(f"{path}: {len(pitches)} notes at -{drop:.0f} dB", flush=True)
         (out/"notes.json").write_text(json.dumps(notes, indent=1)+"\n")
         print(f"{name}: {len(notes)} notes -> {out/'notes.json'}", flush=True)

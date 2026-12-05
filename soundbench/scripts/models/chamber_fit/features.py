@@ -3,8 +3,10 @@
 Steady window: the middle of the note, away from attack and release.
 Harmonic levels are dB relative to the total harmonic power of that window;
 `valley_db` is how far the harmonics stand above the noise between them
-(1-6 kHz), a measure of breathiness; `attack_s` is the time from the first
-sound (40 dB under the peak) to within 3 dB of the steady level.
+(1-6 kHz), a measure of breathiness; `attack_s` is the time the note takes
+to rise from 20 dB under its steady level to within 3 dB of it, so a
+recording's noise floor before the note doesn't count as attack (None when
+the floor itself is within 20 dB).
 """
 import numpy as np
 
@@ -22,7 +24,7 @@ def note_features(x, sr, expected_hz, harmonics=24):
     # A silent note, or a runaway one whose energy overflows, has no features.
     if not np.isfinite(db).all() or db.max() < -90 or db.max() > 60:
         return None
-    on = np.flatnonzero(db > db.max()-40)
+    on = np.flatnonzero(db > db.max()-20)
     onset, offset = on[0], on[-1]
     dur = (offset-onset)*HOP/sr
     a = onset + max(int(.15*sr/HOP), int(.25*(offset-onset)))
@@ -52,7 +54,9 @@ def note_features(x, sr, expected_hz, harmonics=24):
             lo, hi = int((h+.35)*f0/bin_hz), int((h+.65)*f0/bin_hz)
             valleys.append(20*np.log10(peaks[h-1]+1e-15) - 20*np.log10(np.median(spec[lo:hi])+1e-15))
     steady = 20*np.log10(np.sqrt(np.mean(seg**2)) + 1e-12)
-    reached = np.flatnonzero(db[onset:] > steady-3)
+    reached = onset + np.flatnonzero(db[onset:] > steady-3)
+    start = np.flatnonzero(db[:reached[0]+1] < steady-20) if len(reached) else []
     return dict(f0=float(f0), cents=float(1200*np.log2(f0/expected_hz)), harmonics=[round(float(v), 2) for v in levels],
                 valley_db=float(np.mean(valleys)) if valleys else None, rms_db=float(steady),
-                attack_s=float(reached[0]*HOP/sr) if len(reached) else float(dur), duration_s=float(dur))
+                attack_s=float((reached[0]-start[-1])*HOP/sr) if len(reached) and len(start) else None,
+                duration_s=float(dur))

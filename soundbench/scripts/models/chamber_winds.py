@@ -31,7 +31,7 @@ COMMON = {"sample_rate", "seed", "output_gain", "compass", "pressure", "pressure
           "noise", "breath_noise", "lowpass_hz", "formant_hz", "formant_db", "tuning_cents"}
 KEYS = {
     "trumpet": COMMON | {"lip_ratio", "lip_q", "zeta", "bell_hz", "bell_q", "bell_gain", "steepening",
-                         "valve_s", "mute"},
+                         "valve_s", "tongue", "mute"},
     "clarinet": COMMON | {"zeta", "loss_hz", "loss_gain", "register_hz", "register_loss", "radiation"},
     "flute": COMMON | {"jet_ratio", "jet_gain", "jet_offset", "jet_lowpass", "loss_hz", "loss_gain", "jet_noise"},
 }
@@ -116,7 +116,8 @@ def plan(rows, seconds, c, instrument, controls=(), track_id=0):
         f = frequency(r["pitch"], c)
         m, _ = fingering(instrument, r["pitch"])
         note_hz[a:nxt], bore_hz[a:nxt], mode[a:nxt] = f, f/m, m
-        level = c["pressure"][0] + (c["pressure"][1]-c["pressure"][0]) * r["velocity"]/127
+        # Velocity is geometric in breath pressure, so pp sits just above threshold.
+        level = c["pressure"][0] * (c["pressure"][1]/c["pressure"][0]) ** (r["velocity"]/127)
         level *= (f/440) ** c["pressure_slope"]
         prev = rows[k-1] if k else None
         legato = prev is not None and (prev["off"] > r["time"] or (slur[a] >= 64 and r["time"]-prev["off"] <= c["slur_s"]))
@@ -128,7 +129,7 @@ def plan(rows, seconds, c, instrument, controls=(), track_id=0):
             env = level + (start-level)*np.exp(-age/c["slur_s"])
         else:
             env = level * (1-np.exp(-age/c["attack_s"]))
-            tongue[a:end] = np.exp(-age/.006)
+            tongue[a:end] = np.exp(-age/.01)
         fall = np.maximum(0, (np.arange(a, end)-b)/sr)
         env *= np.where(fall > 0, np.exp(-fall/(c["release_s"]/4)), 1)
         breath[a:end] = env
@@ -138,8 +139,8 @@ def plan(rows, seconds, c, instrument, controls=(), track_id=0):
     cents = c["vibrato_cents"] * vib * np.sin(2*np.pi*c["vibrato_hz"]*t)
     if c["tremor_cents"]:
         cents = cents + c["tremor_cents"] * bag_tremor(n, sr, c["seed"], track_id)
-    # Pressure smoothing: a player's breath cannot step.
-    alpha = 1-math.exp(-1/(.004*sr))
+    # Pressure smoothing: breath cannot step, though the tongue's release nearly does.
+    alpha = 1-math.exp(-1/(.001*sr))
     breath = lfilter([alpha], [1, alpha-1], breath*pressure)
     level = _cc_lane(controls, 11, n, sr, 127) / 127
     if any(e["control"] == 11 for e in controls):
@@ -181,8 +182,11 @@ def phase_delay(b, a, hz, sr):
 # --- Kernels --------------------------------------------------------------
 
 @njit(cache=True)
-def _brass(delay, lip_hz, mouth, sr, lip_q, zeta, bb, ba, steep):
-    """Lip valve and equivalent-cone bore. Returns the bell's radiated (transmitted) wave."""
+def _brass(delay, lip_hz, mouth, seed, sr, lip_q, zeta, bb, ba, steep):
+    """Lip valve and equivalent-cone bore. Returns the bell's radiated (transmitted) wave.
+
+    `seed` is an extra force on the lips, as a fraction of mouth pressure.
+    """
     size = 8192
     bore = np.zeros(size)
     out = np.zeros(len(delay))
@@ -204,7 +208,7 @@ def _brass(delay, lip_hz, mouth, sr, lip_q, zeta, bb, ba, steep):
         incoming = dcy
         # Lips: a damped mass pushed open by mouth pressure, closed by the mouthpiece's.
         w = 2*np.pi*lip_hz[i]/sr
-        v += w*w*(mouth[i]-P-x) - w/lip_q*v
+        v += w*w*(mouth[i]*(1+seed[i])-P-x) - w/lip_q*v
         x += v
         cflow = zeta*max(0.0, x)
         q = mouth[i] - 2*incoming
@@ -322,7 +326,10 @@ def render(rows, seconds, c, instrument, controls=(), track_id=0):
         # Tune the loop so that the chosen resonance sits on the note.
         delay = sr/bore_hz - phase_delay(bb, ba, note_hz, sr) - phase_delay([1, -1], [1, -.9985], note_hz, sr)
         mouth = p["breath"]*(1+c["noise"]*noise)
-        audio = _brass(delay, note_hz*c["lip_ratio"]*bend, mouth, sr, c["lip_q"], c["zeta"], bb, ba,
+        # The player pitches the note before tonguing it: the release sets the
+        # lips moving at that pitch, and the bore takes over within a few periods.
+        seed = c["tongue"]*p["tongue"]*np.sin(2*np.pi*np.cumsum(note_hz)/sr)
+        audio = _brass(delay, note_hz*c["lip_ratio"]*bend, mouth, seed, sr, c["lip_q"], c["zeta"], bb, ba,
                        c["steepening"])
     elif instrument == "clarinet":
         g = math.exp(-2*np.pi*c["loss_hz"]/sr)
