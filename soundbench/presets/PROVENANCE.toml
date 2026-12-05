@@ -84,6 +84,33 @@ recording_terms = "CC0 1.0"
 relation = "Strum timing in guitar/data/stroke.toml; no waveform is bundled"
 
 [[sets]]
+name = "Electric guitar"
+files = [
+    "electric-guitar/bright.toml",
+    "electric-guitar/default.toml",
+    "electric-guitar/hollow.toml",
+    "electric-guitar/ostrich.toml",
+    "electric-guitar/tremolo.toml",
+    "electric-guitar/twelve-string.toml",
+]
+basis = "Differentiable dry string/pickup fits to EGFxSet Clean Bridge and Neck notes; speaker `combo-10-presence` adapts the Guitar-TECHS P1 DI-to-amp transfer-function fit (tightened 7.2 kHz roll-off); `combo-10`/`combo-12`/`open-back`, bright top-boost voicing, valve drive/sag, hollow-body modes, optical tremolo, dispersive spring tank, ostrich tuning and twelve-string course pairing are physical/design priors"
+limits = "EGFxSet records a Fender Stratocaster; bright top-boost voicing, valve saturation, spring tank, hollow-body coupling, ostrich micro-detuning and twelve-string companion courses are physical/design priors, not authenticated historical gear."
+
+[[sets.sources]]
+creator = "Hegel Pedroza, Gerardo Meza, and Iran R. Roman"
+title = "EGFxSet: Electric guitar tones processed through real effects of distortion, modulation, delay and reverb (Clean and Spring-Reverb subsets)"
+url = "https://zenodo.org/records/7044411"
+recording_terms = "CC BY 4.0"
+relation = "Dry string/pickup and spring-tank calibration; no waveform is bundled"
+
+[[sets.sources]]
+creator = "Hegel Pedroza, Wallace Abreu, Ryan M. Corey, and Iran R. Roman"
+title = "Guitar-TECHS: An Electric Guitar Dataset Covering Techniques, Musical Excerpts, Chords and Scales Using a Diverse Array of Hardware (P1_singlenotes)"
+url = "https://zenodo.org/records/14963133"
+recording_terms = "CC BY 4.0"
+relation = "DI-to-miked-amplifier cabinet and saturation calibration; no waveform is bundled"
+
+[[sets]]
 name = "Upright bass"
 files = [
     "bass/default.toml",

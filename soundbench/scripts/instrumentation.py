@@ -17,14 +17,15 @@ SFZ_INSTRUMENTS = {
     "banjo-thumb": Path("instruments/banjo-thumb.sfz"),
 }
 # Physical models; a model without a sampled counterpart is its own instrument.
-MODELS = frozenset(("banjo", "fiddle", "chimera", "guitar", "mandolin", "dobro", "flabiol", "xeremia", "tambori", "castanyoles", "ximbomba", "piano", "drums", "organ", "pipe-organ", "electric-piano", "electric-bass", "bass", "skinpipe", "tr808", "tr808-bass", "tr909", "linn"))
-MODEL_ONLY_INSTRUMENTS = frozenset(("chimera", "flabiol", "xeremia", "tambori", "castanyoles", "ximbomba", "fiddle", "mandolin", "dobro", "drums", "organ", "pipe-organ", "electric-piano", "electric-bass", "skinpipe", "tr808", "tr808-bass", "tr909", "linn"))
+MODELS = frozenset(("banjo", "fiddle", "chimera", "guitar", "electric-guitar", "mandolin", "dobro", "flabiol", "xeremia", "tambori", "castanyoles", "ximbomba", "piano", "drums", "organ", "pipe-organ", "electric-piano", "electric-bass", "bass", "skinpipe", "tr808", "tr808-bass", "tr909", "linn"))
+MODEL_ONLY_INSTRUMENTS = frozenset(("chimera", "flabiol", "xeremia", "tambori", "castanyoles", "ximbomba", "fiddle", "mandolin", "dobro", "drums", "organ", "pipe-organ", "electric-piano", "electric-bass", "electric-guitar", "skinpipe", "tr808", "tr808-bass", "tr909", "linn"))
 ALIASES = {"piano": "grand", "upright-bass": "bass", "meatbass": "bass"}
 PIANOS = frozenset(("grand", "upright"))
 STEREO_INSTRUMENTS = frozenset(("grand", "upright", "drums", "organ", "pipe-organ", "electric-piano", "tr808", "tr808-bass", "tr909", "linn"))
 PLAYABLE_KEYS = {
     "bass": frozenset(range(12, 66)) | frozenset(range(72, 80)),
     "guitar": frozenset(range(39, 86)),
+    "electric-guitar": frozenset(range(38, 87)),
     "banjo": frozenset((36, 38, 96, 98, 100, 101, 103, 105)) | frozenset(range(41, 46)) | frozenset(range(48, 94)),
     "banjo-thumb": frozenset(range(65, 70)),
 }
@@ -37,12 +38,13 @@ MIX_DEFAULTS = {
     "chimera": (0.0, 0.0), "flabiol": (0.0, -0.2), "xeremia": (0.0, 0.2), "skinpipe": (0.0, -0.1),
     "organ": (0.0, 0.0), "pipe-organ": (0.0, 0.0), "electric-piano": (0.0, 0.0),
     "electric-bass": (0.0, 0.0),
+    "electric-guitar": (0.0, 0.0),
     "tambori": (0.0, 0.0), "castanyoles": (0.0, 0.0), "ximbomba": (0.0, 0.0),
     "drums": (0.0, 0.0),
     "tr808": (0.0, 0.0), "tr808-bass": (0.0, 0.0), "tr909": (0.0, 0.0), "linn": (0.0, 0.0),
 }
 # Instruments whose sustain mechanism is verified by tests/probes. Others use note-off extension.
-CC64_SUSTAIN = frozenset(("grand", "upright", "bass", "guitar", "banjo", "banjo-thumb", "electric-piano"))
+CC64_SUSTAIN = frozenset(("grand", "upright", "bass", "guitar", "electric-guitar", "banjo", "banjo-thumb", "electric-piano"))
 
 
 def aliases(name: str) -> set[str]:

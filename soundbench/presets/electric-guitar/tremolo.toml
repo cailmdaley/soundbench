@@ -1,0 +1,38 @@
+# Clean twangy lead with optical amplitude tremolo and dispersive 3-spring reverb.
+
+inherits = "default"
+
+[engine]
+tail_seconds = 3.0
+output_gain = 1.6
+
+[pickup]
+position = [
+    0.085,
+]
+resonant_hz = 2800.0
+resonant_q = 2.1
+tone = 0.96
+
+[amp]
+preset = "spring-tremolo"
+input_gain = 18.0
+drive = 1.4
+asymmetry = 0.14
+sag = 0.14
+tone = 0.68
+speaker = "open-back"
+
+[amp.tremolo]
+depth = 0.58
+rate_hz = 4.6
+shape = "optical"
+
+[amp.spring]
+mix = 0.36
+decay_s = 2.1
+damping_hz = 3100.0
+highpass_hz = 190.0
+dispersion = -0.6
+chirp_hz = 4200.0
+coupling = 0.45

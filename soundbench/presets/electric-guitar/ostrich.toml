@@ -1,0 +1,57 @@
+# Ostrich D tuning: every string tuned to D across octaves (D4/D4/D3/D3/D2/D2) with micro-detuned drone chorus.
+
+inherits = "default"
+
+[strings]
+open_midi = [
+    62,
+    62,
+    50,
+    50,
+    38,
+    38,
+]
+string_detune_cents = [
+    2.6,
+    -2.4,
+    2.0,
+    -1.8,
+    1.4,
+    -1.6,
+]
+
+[body]
+mix = 0.14
+frequency_hz = [
+    128.0,
+    245.0,
+    440.0,
+    820.0,
+]
+t60_seconds = [
+    0.085,
+    0.065,
+    0.045,
+    0.03,
+]
+weights = [
+    1.0,
+    0.9,
+    0.5,
+    0.25,
+]
+
+[pickup]
+tone = 0.92
+
+[amp]
+preset = "combo-jangle"
+input_gain = 16.0
+drive = 2.0
+asymmetry = 0.16
+sag = 0.18
+tone = 0.62
+speaker = "combo-10-presence"
+
+[engine]
+output_gain = 1.6

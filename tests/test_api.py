@@ -9,7 +9,7 @@ from soundbench import Note, notes_to_midi, render
 from soundbench.api import RENDERERS
 
 PITCHES = {name: 60 for name in RENDERERS}
-PITCHES.update(bass=43, **{"electric-bass": 43, "fiddle": 69, "mandolin": 67, "dobro": 62,
+PITCHES.update(bass=43, **{"electric-bass": 43, "electric-guitar": 62, "fiddle": 69, "mandolin": 67, "dobro": 62,
                          "drums": 36, "tambori": 36, "ximbomba": 48, "flabiol": 84,
                          "tr808": 36, "tr808-bass": 36, "tr909": 36, "linn": 36})
 
