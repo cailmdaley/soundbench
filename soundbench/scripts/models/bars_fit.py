@@ -224,7 +224,9 @@ def main(argv=None):
 def click_features(y, f1, hz, frame=.01, frames=15):
     """The onset's broadband energy above the late noise floor, partial lines removed.
 
-    Returns each 10-ms frame's excess energy above 500 Hz over the first 150 ms
+    A frame's excess is its median bin over the band times the band's bin count,
+    so a recording's weak partials that were never measured as peaks don't count
+    as click. Returns each 10-ms frame's excess energy above 500 Hz over the first 150 ms
     (dB re the fundamental's energy in its first second) and the first frame's
     centroid. The click's level is matched over the first 60 ms.
     """
@@ -247,7 +249,7 @@ def click_features(y, f1, hz, frame=.01, frames=15):
     excess, centroid = [], None
     for i in range(frames):
         e = np.maximum(band(y[i*w:(i+1)*w])-floor, 0)[keep]
-        excess.append(10*np.log10(e.sum()/fund+1e-12))
+        excess.append(10*np.log10(np.median(e)*len(e)/fund+1e-12))
         if i == 0:
             centroid = float(np.sum(freqs[keep]*e)/max(e.sum(), 1e-30))
     return np.array(excess), centroid
