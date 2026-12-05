@@ -444,7 +444,7 @@ files = [
     "celesta/default.toml",
 ]
 basis = "Modal steel-bar model with dampers; partial ratios, levels and decays, and the action's noise, fitted across the compass to a sampled celesta"
-limits = "One instrument at one dynamic; the hammer contact, velocity response and damper release are design priors. The action's noise is measured over the recording's room floor."
+limits = "One instrument at one dynamic; the hammer contact, velocity response and damper release are design priors (the contact's velocity law takes the stiffness exponent of piano-hammer felt). The action's noise is measured over the recording's room floor."
 
 [[sets.sources]]
 creator = "Neil Bickford"

@@ -22,7 +22,7 @@ Each bar carries a small tuning error of its own, the same every time it is stru
 
 | Gesture | MIDI request | Behavior |
 | --- | --- | --- |
-| Soft / normal / bright stroke | Velocities about 30–60 / 60–95 / 95–127 | Continuous: a harder stroke is louder and brighter, because the hammer leaves the bar sooner and excites more of its upper partials. |
+| Soft / normal / bright stroke | Velocities about 30–60 / 60–95 / 95–127 | Continuous: a harder stroke is louder and brighter, because the hammer leaves the bar sooner and excites more of its upper partials; above about C6 the partials already lie past the contact's reach, and a harder stroke is mostly just louder. |
 | Damper release | Note-off | The damper falls and the note fades out over a short release. |
 | Sustain | CC64 ≥64 down, <64 up | Holds released notes until the pedal lifts; then their dampers fall. No half-pedal. |
 | Repeated note | Same key again | Adds a new strike; each strike is damped at its own note-off. |

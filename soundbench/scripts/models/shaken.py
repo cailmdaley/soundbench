@@ -15,7 +15,10 @@ head rings the head.
 
 A hand shakes in alternating strokes: the push and the pull carry different
 energy and fall at slightly different times, and every stroke varies a little
-in level and time. A roll is a fast tremolo of strokes held to note-off.
+in level and time. `hand.level_db` and `hand.pull_level` act on a stroke's
+energy (`level_db` is its spread in dB of energy); the sound's power goes as
+energy^1.5, so its level varies about 1.5 times as much. A roll is a fast
+tremolo of strokes held to note-off.
 
 Handclaps follow Peltola et al. (2007): each clap is a short burst of air from
 the cavity between the palms, a noise impulse through that cavity's resonance,
@@ -87,7 +90,10 @@ def _collide(injection, keep, rest, rate, uniform, choice, size):
     """Collisions (sample, object fraction, impulse) from the energy the hand injects.
 
     Energy decays by `keep` per sample; above `rest`, collisions arrive at
-    rate*sqrt(E) per second with a random size proportional to sqrt(E).
+    rate*sqrt(E) per second with a random size proportional to sqrt(E). A
+    sample whose expected count p exceeds one holds floor(p) collisions, one
+    more with probability frac(p); they sound together as one impulse of the
+    same total power (sqrt(count) times one collision's size).
     """
     n = len(injection)
     at = np.empty(max(16, n//64), np.int64)
@@ -98,12 +104,14 @@ def _collide(injection, keep, rest, rate, uniform, choice, size):
     for i in range(n):
         energy = energy*keep+injection[i]
         root = math.sqrt(energy)
-        if energy > rest and uniform[i] < rate*root/48000.:
+        expected = rate*root/48000.
+        hits = math.floor(expected)+(uniform[i] < expected-math.floor(expected))
+        if energy > rest and hits > 0:
             if count == len(at):
                 at = np.concatenate((at, np.empty(len(at), np.int64)))
                 which = np.concatenate((which, np.empty(len(which))))
                 impulse = np.concatenate((impulse, np.empty(len(impulse))))
-            at[count], which[count], impulse[count] = i, choice[i], root*size[i]
+            at[count], which[count], impulse[count] = i, choice[i], root*size[i]*math.sqrt(hits)
             count += 1
     return at[:count], which[:count], impulse[:count]
 
@@ -119,9 +127,11 @@ def draws(seed, track_id, n):
 
 
 def stroke(n, sr, at, width_ms, energy):
-    """Raised-cosine energy injection centred on `at` seconds, summing to `energy`."""
+    """Raised-cosine energy injection centred on `at` seconds, summing to `energy`.
+
+    A stroke too close to the start of the render to be centred starts at zero."""
     width = max(2, round(width_ms*sr/1000))
-    start = round(at*sr)-width//2
+    start = max(0, round(at*sr)-width//2)
     pulse = np.sin(np.pi*(np.arange(width)+.5)/width)**2
     out = np.zeros(n)
     a, b = max(0, start), min(n, start+width)
@@ -189,7 +199,8 @@ def particle_render(rows, seconds, c, track_id=0):
         if mine.any():
             force = np.zeros(n)
             np.add.at(force, at[mine], impulse[mine])
-            out += modal_signal(force, f*tuning[j], t60, w, SR)
+            keep = f*tuning[j] < .45*SR
+            out += modal_signal(force, f[keep]*tuning[j], t60[keep], w[keep], SR)
     total = np.zeros(n)
     np.add.at(total, at, impulse)
     out += p["shell_gain"]*modal_signal(total, p["shell_frequencies"], p["shell_t60"], p["shell_weights"], SR)
@@ -210,11 +221,11 @@ def clap_render(rows, seconds, c, track_id=0):
         rng = note_rng(e["seed"], track_id, row["time"], SR, row["pitch"])
         level = (row["velocity"]/127)**k["velocity_exponent"]/math.sqrt(k["clappers"])
         for person in range(k["clappers"]):
-            at = row["time"]+bias[person]+rng.normal(0, k["timing_ms"]/3000)
-            start = max(0, round(at*SR))
-            size = min(n-start, burst+round(.25*SR))
-            if size <= 0:
-                continue
+            # A clap is drawn whole and then placed, so the render's length never
+            # changes it; a clapper who lands before the render starts loses the
+            # front of their clap.
+            start = round((row["time"]+bias[person]+rng.normal(0, k["timing_ms"]/3000))*SR)
+            size = burst+round(.25*SR)
             t = np.arange(size)/SR
             # Air leaves the closing cavity in a few milliseconds.
             envelope = np.exp(-t/(k["burst_ms"]/1000))*(1-np.exp(-t/.0003))
@@ -231,7 +242,10 @@ def clap_render(rows, seconds, c, track_id=0):
             skin = np.diff(rng.normal(size=size+1)*np.r_[envelope, 0.])
             slap = lfilter([(1-a)**2], [1, -2*a, a*a], skin)
             gain = level*loud[person]*10**(rng.normal(0, k["level_db"]/2)/20)
-            out[start:start+size] += gain*(air+k["slap_gain"]*slap)
+            clap = gain*(air+k["slap_gain"]*slap)
+            lo, hi = max(0, start), min(n, start+size)
+            if hi > lo:
+                out[lo:hi] += clap[lo-start:hi-start]
     return out
 
 

@@ -48,17 +48,22 @@ HIGH = butter(4, 1500, "highpass", fs=SR, output="sos")
 LOW = butter(4, 1500, "lowpass", fs=SR, output="sos")
 
 
-def load(path, seconds=1.2):
-    y, sr = sf.read(path, always_2d=True)
-    y = y.mean(1)
-    if sr != SR:
-        y = resample_poly(y, SR, sr)
-    # The gesture starts where the 10-ms level above 1.5 kHz first comes within
-    # 20 dB of its peak: handling noise below that doesn't count.
+def align(y, seconds=1.2):
+    """The gesture from 20 ms before its onset, `seconds` long.
+
+    The onset is where the 10-ms level above 1.5 kHz first comes within 20 dB
+    of its peak: handling noise below that doesn't count. Recordings and the
+    model's renders are aligned the same way."""
     frames = np.sqrt(np.maximum(uniform_filter1d(sosfiltfilt(HIGH, y)**2, 480), 0))
     onset = int(np.flatnonzero(frames > frames.max()*.1)[0])
     y = y[max(0, onset-int(.02*SR)):]
     return np.r_[y, np.zeros(max(0, int(seconds*SR)-len(y)))][:int(seconds*SR)]
+
+
+def load(path):
+    y, sr = sf.read(path, always_2d=True)
+    y = y.mean(1)
+    return align(resample_poly(y, SR, sr) if sr != SR else y)
 
 
 def envelope(y, sos, frame=.005):
@@ -149,7 +154,7 @@ PARAMS = {  # name: (section, key, log-scaled, lower, upper)
     "rate": ("particles", "rate", True, 100., 200000.),
     "decay_ms": ("particles", "decay_ms", True, 3., 400.),
     "rest": ("particles", "rest", True, 1e-5, 1.),
-    "ring": ("particles", "t60", True, .05, 3.),
+    "ring": ("particles", "t60", True, .005, 3.),
     "spread_cents": ("particles", "spread_cents", False, 0., 600.),
     "shell_gain": ("particles", "shell_gain", True, 1e-3, 10.),
     "stroke_ms": ("hand", "stroke_ms", True, 2., 120.),
@@ -183,9 +188,8 @@ def apply(x, names, c):
 
 
 def render_take(take, c, seconds=1.2):
-    rows = [dict(time=.02, off=.02+take.get("hold", .1), pitch=take["pitch"], velocity=take["velocity"])]
-    y = shaken.render(rows, seconds, c)
-    return y
+    rows = [dict(time=.1, off=.1+take.get("hold", .1), pitch=take["pitch"], velocity=take["velocity"])]
+    return align(shaken.render(rows, seconds+.1, c), seconds)
 
 
 def loss(c, takes, targets, level_offset):
@@ -377,8 +381,14 @@ def clap_features(y):
 
 
 def clap_take(c, clappers, count=24, period=.4):
+    """`count` claps by `clappers` people.
+
+    A lone clapper has the population's own hand (no draw of their own resonance
+    or Q), so a fit to one person's claps sets the population's centre."""
     c = copy.deepcopy(c)
     c["claps"]["clappers"] = clappers
+    if clappers == 1:
+        c["claps"]["spread_cents"] = c["claps"]["q_spread"] = 0.
     rows = [dict(time=.05+i*period, off=.1+i*period, pitch=60, velocity=100) for i in range(count)]
     return shaken.render(rows, .3+count*period, c)
 
@@ -387,7 +397,7 @@ def fit_claps(a):
     c = shaken.load_config("handclaps")
     takes = json.loads(a.takes.read_text())
     for i, take in enumerate(takes):
-        take["held_out"] = i % 3 == 1
+        take.setdefault("held_out", i % 3 == 1)
         y, sr = sf.read(take["path"], always_2d=True)
         y = y.mean(1)
         take["features"] = clap_features(resample_poly(y, SR, sr) if sr != SR else y)
@@ -404,7 +414,7 @@ def fit_claps(a):
         trial["claps"]["timing_ms"] = 0.
         return trial
     def solo_loss(trial, group_of):
-        m = clap_features(clap_take(trial, 1))
+        m = clap_features(clap_take(trial, 1, count=48))
         total = 0.
         for t in group_of:
             f = t["features"]

@@ -23,10 +23,11 @@ All keys select gestures; there are no keyswitches, pitch bends or CCs.
 | 60 (C4) | `c'` | Shake: one stroke of the hand | Ignored after the stroke | 50–100 |
 | 61 (C♯4) | `cis'` | Palm on the head: the head sounds and the jingles jump | Ignored after the hit | 40–90 |
 | 62 (D4) | `d'` | Shake roll: a fast tremolo of alternating strokes | The hand stops at note-off | 40–90 |
-| 63 (D♯4) | `dis'` | Fingertip tap: stirs the jingles lightly, no head tone | Ignored after the tap | 50–110 |
+| 63 (D♯4) | `dis'` | Fingertip tap: stirs the jingles lightly, no head tone | Ignored after the tap | 60–110 |
 
 All other keys fail.
-Velocity 1–127 is continuous; the ranges above come from the model's level response, not from listening.
+Velocity 1–127 is continuous above a threshold; the ranges above come from the model's level response, not from listening.
+Below the threshold a stroke doesn't lift the jingles and they stay silent: a shake below about velocity 26, a tap below about 50, and a roll below about 20; a palm below about 27 sounds the head alone.
 The tap is much quieter than a shake at the same velocity.
 
 ## Push and pull
@@ -51,7 +52,7 @@ There is no choke or damping gesture.
 
 Not yet heard by a human; checked only by measurement against recordings.
 The stem is mono, with fixed gain and no normalization: eighth-note shakes at velocity 76 with the backbeat at 112 sit near −27 LUFS, and velocity 127 peaks near −6 dBFS.
-For a pop backbeat, accent the shake (key 60 at 100–115) rather than the palm: the palm brings the head's low ring, a thump the album's tambourine doesn't have.
+For a pop backbeat, accent the shake (key 60 at 100–115) rather than the palm: the palm brings the head's low ring, a thump a pop tambourine's backbeat doesn't have.
 The preset is fitted to a concert tambourine's palm hits and shake rolls.
 Its jingles ring about half a second, so eighth notes blend into a continuous shimmer; a pop player's strokes are separated by silence.
 Against a real player's eighths, loudness-matched, it carries no more energy above 10 kHz and somewhat less between 5 and 10 kHz: it is the darker of the two.

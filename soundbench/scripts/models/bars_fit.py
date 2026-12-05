@@ -3,7 +3,8 @@
     uv run soundbench fit-bars celesta --notes notes.json --out build/celesta-fit
 
 `notes.json` lists {"path", "pitch"} for local recordings of single struck
-notes at one dynamic; every third note by pitch is held out of the fit. For
+notes at one dynamic. A note marked "held_out" is held out of the fit;
+unmarked, every third note by pitch is. For
 each note the fitter measures the spectral peaks of its first 150 ms (ratio
 to the fundamental, level relative to it) and each peak's decay. Peaks are
 linked across neighbouring notes into branches, and the strongest branches
@@ -155,9 +156,9 @@ def main(argv=None):
     notes = sorted(json.loads(a.notes.read_text()), key=lambda n: n["pitch"])
     for i, note in enumerate(notes):
         note["f1"], note["peaks"] = measure(load(note["path"]), note["pitch"], a.floor_db)
-        note["held_out"] = i % 3 == 1
+        note.setdefault("held_out", i % 3 == 1)
     # A take with several times the usual number of peaks carries noise (an action thump, a room sound).
-    usual = np.median([len(n["peaks"]) for n in notes])
+    usual = np.median([len(n["peaks"]) for n in notes if not n["held_out"]])
     for n in notes:
         n["noisy"] = bool(len(n["peaks"]) > 3*usual)
     train = [n for n in notes if not n["held_out"] and not n["noisy"]]

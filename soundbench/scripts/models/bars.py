@@ -113,15 +113,19 @@ def strike(pitch, velocity, n, c, rng):
 
 
 def damper_times(rows, controls, seconds):
-    """When each bar's damper falls: at note-off, or when the pedal next lifts."""
-    pedal = sorted((t, v >= 64) for t, cc, v in controls if cc == 64)
+    """When each bar's damper falls: at note-off, or when the pedal next lifts.
+
+    Pedal events keep their input order within a tick. A pedal change at the
+    note-off's own time comes after the note-off, as in a MIDI file.
+    """
+    pedal = sorted(((t, v >= 64) for t, cc, v in controls if cc == 64), key=lambda p: p[0])
     falls = []
     for row in rows:
         down = False
         for t, state in pedal:
-            if t <= row["off"]:
+            if t < row["off"]:
                 down = state
-        falls.append(row["off"] if not down else next((t for t, state in pedal if t > row["off"] and not state), seconds))
+        falls.append(row["off"] if not down else next((t for t, state in pedal if t >= row["off"] and not state), seconds))
     return falls
 
 

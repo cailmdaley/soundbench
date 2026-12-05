@@ -68,11 +68,19 @@ class ShakenTests(unittest.TestCase):
                     self.assertLess(np.max(abs(y[-4800:])), peak*1e-3)
 
     def test_louder_with_velocity(self):
+        # Across each gesture's useful velocities (its playing sheet): every one
+        # sounds, and each is louder than the last.
+        useful = {("tambourine", 60): (50, 100), ("tambourine", 61): (40, 90), ("tambourine", 62): (40, 90),
+                  ("tambourine", 63): (60, 110), ("shaker", 60): (50, 110), ("shaker", 62): (40, 100),
+                  ("handclaps", 60): (60, 127)}
         for instrument, keys in shaken.KEYS.items():
             c = shaken.load_config(instrument)
             for pitch in keys:
+                low, high = useful[instrument, pitch]
                 with self.subTest(instrument=instrument, pitch=pitch):
-                    levels = [level_db(shaken.render([note(pitch, v)], 1.5, c)) for v in (30, 60, 90, 120)]
+                    ys = [shaken.render([note(pitch, v)], 1.5, c) for v in np.linspace(low, high, 4).round()]
+                    self.assertTrue(all(np.max(abs(y)) > 1e-4 for y in ys))
+                    levels = [level_db(y) for y in ys]
                     self.assertTrue(all(b > a+1 for a, b in zip(levels, levels[1:])), levels)
 
     def test_harder_stroke_rattles_longer(self):
@@ -121,12 +129,15 @@ class ShakenTests(unittest.TestCase):
         push, pull = np.mean(frames[0::2]), np.mean(frames[1::2])
         self.assertGreater(push, pull+1)
 
-    def test_roll_stops_at_note_off(self):
+    def test_roll_lasts_until_note_off(self):
         for instrument in PARTICLES:
             c = shaken.load_config(instrument)
-            y = shaken.render([note(62, 90, .05, 1.05)], 2.5, c)
+            long = shaken.render([note(62, 90, .05, 1.05)], 2.5, c)
+            short = shaken.render([note(62, 90, .05, .15)], 2.5, c)
+            during, after = slice(int(.6*SR), int(1.*SR)), slice(int(1.6*SR), int(2.*SR))
             with self.subTest(instrument=instrument):
-                self.assertGreater(level_db(y[int(.4*SR):int(.9*SR)]), level_db(y[int(1.6*SR):int(2.*SR)])+30)
+                self.assertGreater(level_db(long[during]), level_db(short[during])+20)
+                self.assertGreater(level_db(long[during]), level_db(long[after])+30)
 
     def test_overlapping_gestures_add(self):
         c = shaken.load_config("tambourine")
@@ -178,17 +189,26 @@ class BarTests(unittest.TestCase):
                     bars.render([note(pitch)], 1., bars.load_config(instrument))
 
     def test_velocity_louder_and_brighter(self):
+        # Brightness: the upper partials' energy re the fundamental's, measured on
+        # the rendered audio once the click has faded.
         for instrument in BARS:
             c = bars.load_config(instrument)
             low, high = bars.COMPASS[instrument]
-            pitch = (low+high)//2
+            # Low in the compass, where the fundamental sits below the contact's
+            # corner and the partials above it.
+            pitch = low+6
+            f1 = 440*2**((pitch-69)/12)
             with self.subTest(instrument=instrument):
                 ys = [bars.render([note(pitch, v, 0., 1.)], 1.5, c) for v in (30, 70, 110)]
                 levels = [level_db(y) for y in ys]
                 self.assertTrue(all(b > a+2 for a, b in zip(levels, levels[1:])), levels)
-                f, _, soft = bars.partials(pitch, c, 30)
-                _, _, hard = bars.partials(pitch, c, 110)
-                self.assertTrue(np.all(hard[1:]/hard[0] >= soft[1:]/soft[0]))
+                brightness = []
+                for y in ys:
+                    seg = y[int(.05*SR):int(.3*SR)]
+                    spec = np.abs(np.fft.rfft(seg*np.hanning(len(seg))))**2
+                    freqs = np.fft.rfftfreq(len(seg), 1/SR)
+                    brightness.append(10*np.log10(spec[freqs > 1.5*f1].sum()/spec[abs(freqs-f1) < .03*f1].sum()))
+                self.assertTrue(all(b > a+1 for a, b in zip(brightness, brightness[1:])), brightness)
 
     def test_no_partial_outlasts_the_fundamental(self):
         for instrument in BARS:
@@ -215,12 +235,39 @@ class BarTests(unittest.TestCase):
         np.testing.assert_array_equal(held[:SR], lifted[:SR])
         self.assertLess(level_db(lifted[int(1.4*SR):int(1.6*SR)]), level_db(held[int(1.4*SR):int(1.6*SR)])-40)
 
+    def test_pedal_changes_at_a_note_off_come_after_it(self):
+        rows = [note(60, 90, 0., 1.), note(61, 90, 1., 2.)]
+        # Pedal pressed as the first note is released catches only the second.
+        self.assertEqual(bars.damper_times(rows, [(1., 64, 127), (2.5, 64, 0)], 4.), [1., 2.5])
+        # Re-pedalled at the barline: the lift damps the first note.
+        self.assertEqual(bars.damper_times(rows, [(0., 64, 127), (1., 64, 0), (1., 64, 127), (3., 64, 0)], 4.), [1., 3.])
+        # Down then up on one tick, in that order, leaves the pedal up; up then down leaves it down.
+        self.assertEqual(bars.damper_times(rows[:1], [(.5, 64, 127), (.5, 64, 0)], 4.), [1.])
+        self.assertEqual(bars.damper_times(rows[:1], [(.5, 64, 0), (.5, 64, 127), (3., 64, 0)], 4.), [3.])
+
     def test_repeated_and_overlapping_notes(self):
-        c = bars.load_config("glockenspiel")
-        one = bars.render([note(88, 90, 0., .2)], 2., c)
-        two = bars.render([note(88, 90, 0., .2), note(88, 90, .3, .5)], 2., c)
-        np.testing.assert_array_equal(one[:int(.29*SR)], two[:int(.29*SR)])
-        np.testing.assert_array_equal(bars.render([note(88, 90, 0., .2)], 2., c), one)
+        for instrument, pitch in (("glockenspiel", 88), ("celesta", 76)):
+            c = bars.load_config(instrument)
+            one = bars.render([note(pitch, 90, 0., .6)], 2., c)
+            with self.subTest(instrument=instrument):
+                np.testing.assert_array_equal(bars.render([note(pitch, 90, 0., .6)], 2., c), one)
+                # A second stroke while the first still sounds adds to it (same bar and a neighbour).
+                for other in (pitch, pitch+1):
+                    two = bars.render([note(pitch, 90, 0., .6), note(other, 90, .3, .9)], 2., c)
+                    np.testing.assert_array_equal(one[:int(.29*SR)], two[:int(.29*SR)])
+                    after = slice(int(.32*SR), int(.55*SR))
+                    self.assertGreater(level_db(two[after]), level_db(one[after])+3)
+                    alone = bars.render([note(other, 90, .3, .9)], 2., c)
+                    np.testing.assert_allclose(two, one+alone, atol=1e-12)
+
+    def test_seeded(self):
+        for instrument in BARS:
+            c = bars.load_config(instrument)
+            rows = [note(76, 90, 0., .5)]
+            other = copy.deepcopy(c)
+            other["engine"]["seed"] += 1
+            with self.subTest(instrument=instrument):
+                self.assertFalse(np.array_equal(bars.render(rows, 1., c), bars.render(rows, 1., other)))
 
 
 class RouteTests(unittest.TestCase):
