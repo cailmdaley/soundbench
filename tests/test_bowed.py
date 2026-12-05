@@ -69,14 +69,16 @@ def test_pizzicato_rings_at_pitch_and_decays():
     assert late < early*.5 and late > early*1e-3
 
 
-def test_dynamics_control_is_louder_and_brighter():
+def test_dynamics_control_moves_level_and_stays_clean():
+    from soundbench.scripts.bowed_fit import harmonic_levels, tilt
     c = config('viola')
     def note(level):
         return fiddle.render([dict(time=0, off=1.5, pitch=60, velocity=90, vibrato=0, dynamics=level)], 1.8, config=c, channels=1)[0, 24000:62400]
     soft, loud = note(.3), note(1.)
     assert rms(loud) > 3*rms(soft)
-    centroid = lambda y: np.sum(np.abs(np.fft.rfft(y))*np.fft.rfftfreq(len(y), 1/SR))/np.sum(np.abs(np.fft.rfft(y)))
-    assert centroid(loud) > centroid(soft)
+    assert fiddle.fiddle_player.tone_quality(loud, 60)['harmonic_fraction'] > .9
+    f0 = 440*2**((60-69)/12)
+    assert tilt(*harmonic_levels(loud, f0)) > tilt(*harmonic_levels(soft, f0))
     # A crescendo through one held note under the controller.
     rows = [dict(time=0, off=3., pitch=60, velocity=90, vibrato=0, dynamics=.3, controls=[(t, 'dynamics', .3+.7*t/2.5) for t in np.arange(0, 2.6, .1)])]
     y = fiddle.render(rows, 3.2, config=c, channels=1)[0]

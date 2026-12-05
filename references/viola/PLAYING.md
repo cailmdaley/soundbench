@@ -27,7 +27,7 @@ Each string plays its open pitch to 24 semitones above, so the compass is MIDI 4
 
 ## What a viola score uses
 
-- **Dynamics:** CC11 (or the note key `dynamics`, 0–1, 0.75 neutral) is the bow arm: louder plays a faster bow nearer the bridge, so loud is also brighter, the way a player gets it. It moves held notes, so a CC11 ramp is a crescendo or diminuendo through one long note. Velocity stays a level at note-on.
+- **Dynamics:** CC11 (or the note key `dynamics`, 0–1, 0.75 neutral) is the bow arm: louder plays a faster bow nearer the bridge, moving level smoothly over roughly 12 dB while keeping Helmholtz motion clean. It moves held notes, so a CC11 ramp is a crescendo or diminuendo through one long note. Velocity stays a level at note-on.
 - **Long notes turn the bow** every `stroke_seconds` (about 3 s, slightly uneven), with a short dip in bow speed; notes that start together share the bow. A note's `stroke_seconds` overrides it; 0 holds one stroke.
 - **Vibrato** arrives late in long notes: it waits, then grows in over the preset's ramp. Notes shorter than `vibrato_after` seconds have none. CC1 sets the depth as on the fiddle.
 - **Pizzicato:** CC28 ≥ 64 before note-on (or `pizz=True`) plucks the string with a fingertip near the end of the fingerboard; the note-off lifts the finger. Velocity sets how hard.
