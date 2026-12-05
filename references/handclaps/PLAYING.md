@@ -8,7 +8,7 @@ claps = { model = "handclaps", gain_db = 0, pan = 0 }
 clappers = 6      # 1–32 people
 timing_ms = 12    # 0–50: how far each person sits off the beat
 # seed = 7        # picks the group: each person's hands, lean and level
-# output_gain = 6.0    # the default; lower it if the renderer refuses a clipping stem
+# output_gain = 7.2    # the default; lower it if the renderer refuses a clipping stem
 ```
 
 Each clap is a short burst of air from the cavity between the palms, sounding that cavity's resonance, plus the slap of skin on skin.
