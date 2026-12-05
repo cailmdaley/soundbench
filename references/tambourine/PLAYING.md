@@ -23,11 +23,11 @@ All keys select gestures; there are no keyswitches, pitch bends or CCs.
 | 60 (C4) | `c'` | Shake: one stroke of the hand | Ignored after the stroke | 50–100 |
 | 61 (C♯4) | `cis'` | Palm on the head: the head sounds and the jingles jump | Ignored after the hit | 40–90 |
 | 62 (D4) | `d'` | Shake roll: a fast tremolo of alternating strokes | The hand stops at note-off | 40–90 |
-| 63 (D♯4) | `dis'` | Fingertip tap: stirs the jingles lightly, no head tone | Ignored after the tap | 60–110 |
+| 63 (D♯4) | `dis'` | Fingertip tap: stirs the jingles lightly, no head tone | Ignored after the tap | 50–110 |
 
 All other keys fail.
 Velocity 1–127 is continuous above a threshold; the ranges above come from the model's level response, not from listening.
-A stroke too soft to lift the jingles leaves them silent: a shake or roll below about velocity 4, a tap below about 13.
+A stroke too soft to lift the jingles leaves them silent: a shake below about velocity 21, a roll below about 9, a tap below about 35.
 The tap is much quieter than a shake at the same velocity.
 
 ## Push and pull

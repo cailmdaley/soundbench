@@ -23,7 +23,8 @@ There are no keyswitches, pitch bends or CCs.
 | 62 (D4) | `d'` | Roll: a fast tremolo of alternating strokes | The hand stops at note-off | 40–100 |
 
 All other keys fail.
-Velocity 1–127 is continuous; the ranges above come from the model's level response, not from listening.
+Velocity is continuous above a threshold; the ranges above come from the model's level response, not from listening.
+A stroke too soft to lift the beads leaves them silent: a shake below about velocity 5, a roll below about 3.
 
 ## Push and pull
 
