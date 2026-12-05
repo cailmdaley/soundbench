@@ -215,6 +215,13 @@ def test_long_note_turns_cover_full_duration_and_preserve_slur_direction():
                dict(time=10., off=12., pitch=52, velocity=90, string=2, slur=True, stroke_seconds=3.5)]
     p_latched, _ = fiddle.plan(latched, 13., c_cello, 1)
     assert p_latched[0]['strokes'] == [] and not p_latched[1]['slur']
+    # stroke_seconds=0 on a slurred continuation holds one uninterrupted stroke; pizzicato cannot start a bow slur.
+    hold_slur, _ = fiddle.plan([dict(time=0, off=1., pitch=50, velocity=90, string=2, stroke_seconds=3.5),
+                                dict(time=1., off=11., pitch=52, velocity=90, string=2, slur=True, stroke_seconds=0.)], 12., c_cello, 1)
+    assert hold_slur[1]['strokes'] == []
+    pizz_arco, _ = fiddle.plan([dict(time=0, off=1., pitch=50, velocity=90, string=2, pizz=True),
+                                dict(time=1., off=11., pitch=52, velocity=90, string=2, slur=True, stroke_seconds=3.5)], 12., c_cello, 1)
+    assert not pizz_arco[1]['slur'] and len(pizz_arco[1]['strokes']) >= 2
 
 
 @pytest.mark.parametrize('instrument, pitch', [('viola', 48), ('viola', 62), ('cello', 36), ('cello', 50)])

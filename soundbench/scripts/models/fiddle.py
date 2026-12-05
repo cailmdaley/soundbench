@@ -432,16 +432,17 @@ def plan(rows, seconds, config, owners, player=True):
         style = row.get('bow_style', 'normal')
         played = bool(row.get('player', player)) and style != 'raw'
         pizz = bool(row.get('pizz', False))
-        slur = bool(row.get('slur', False)) and seg_end[s] > 0 and abs(seg_end[s]-row['time']) <= .015
-        crossing = bool(row.get('slur', False)) and not slur and any(
+        slur = not pizz and bool(row.get('slur', False)) and seg_end[s] > 0 and abs(seg_end[s]-row['time']) <= .015
+        crossing = not pizz and bool(row.get('slur', False)) and not slur and any(
             k != s and seg_end[k] > 0 and abs(seg_end[k]-row['time']) <= .015 for k in range(4))
         stroke = float(row.get('stroke_seconds', P['stroke_seconds']))
         if stroke and not .3 <= stroke <= 20 or not 0 <= row.get('drive', 0) <= 1:
             raise ValueError('stroke_seconds 0 or .3..20; drive 0..1')
-        seg_end[s] = row['off']
+        if not pizz:
+            seg_end[s] = row['off']
         meta.append((played and not pizz, slur, crossing, stroke))
     use_bow_timeline = any(bowed and stroke > 0 for bowed, _, _, stroke in meta)
-    global_turns = []
+    explicit_turns, global_turns = [], []
     if use_bow_timeline:
         onsets = []
         for row, (bowed, slur, crossing, _) in zip(ordered, meta):
@@ -450,16 +451,16 @@ def plan(rows, seconds, config, owners, player=True):
                     onsets.append(row['time'])
         for idx_o, t0 in enumerate(onsets):
             if idx_o > 0:
+                explicit_turns.append(t0)
                 global_turns.append(t0)
             t_next = onsets[idx_o+1] if idx_o+1 < len(onsets) else None
-            active_rows = [(r, st) for r, (bowed, _, _, st) in zip(ordered, meta)
-                           if bowed and r['off'] > t0+1e-6 and (t_next is None or r['time'] < t_next-1e-6)]
-            if not active_rows:
+            turning_rows = [(r, st) for r, (bowed, _, _, st) in zip(ordered, meta)
+                            if bowed and st > 0 and r['off'] > t0+1e-6 and (t_next is None or r['time'] < t_next-1e-6)]
+            if not turning_rows:
                 continue
-            max_off = max(r['off'] for r, _ in active_rows)
+            max_off = max(r['off'] for r, _ in turning_rows)
             span_end = min(max_off, t_next) if t_next is not None else max_off
-            stroke_len = next((st for r, st in active_rows if st > 0 and abs(r['time']-t0) <= .015),
-                              next((st for _, st in active_rows if st > 0), 0.))
+            stroke_len = next((st for r, st in turning_rows if abs(r['time']-t0) <= .015), turning_rows[0][1])
             if stroke_len > 0 and span_end-t0 > stroke_len*.3:
                 count = max(64, int(2*max(1., span_end-t0)/stroke_len)+16)
                 lengths = np.random.default_rng([c['engine']['seed'], 7919, round(t0*48000)]).lognormal(0, .15, count)*stroke_len
@@ -488,12 +489,13 @@ def plan(rows, seconds, config, owners, player=True):
         on, off = round(row['time']*48000), round(row['off']*48000)
         if off-on < 1:
             raise ValueError('note shorter than one sample')
-        slur = bool(row.get('slur', False)) and end[s] > 0 and abs(end[s]-row['time']) <= .015
+        pizz = bool(row.get('pizz', False))
+        slur = not pizz and bool(row.get('slur', False)) and end[s] > 0 and abs(end[s]-row['time']) <= .015
         # A slur onto another string: the same stroke rolls across, no bow change.
-        crossing = bool(row.get('slur', False)) and not slur and any(
+        crossing = not pizz and bool(row.get('slur', False)) and not slur and any(
             k != s and end[k] > 0 and abs(end[k]-row['time']) <= .015 for k in range(4))
         # A connected bow change: the previous stroke on this string ends as this begins.
-        joined = not slur and not crossing and end[s] > 0 and abs(end[s]-row['time']) <= .015
+        joined = not pizz and not slur and not crossing and end[s] > 0 and abs(end[s]-row['time']) <= .015
         if use_bow_timeline:
             directions[s] = bow_dir_at(row['time'])
         elif crossing:
@@ -502,13 +504,13 @@ def plan(rows, seconds, config, owners, player=True):
             if abs(stroke_start-row['time']) > .015:
                 bow, stroke_start = -bow, row['time']
             directions[s] = bow
-        end[s] = row['off']
+        if not pizz:
+            end[s] = row['off']
         assignment.append({'time': row['time'], 'pitch': row['pitch'], 'string': s+1, 'owner': owner, 'slur': slur, 'crossing': crossing})
         style = row.get('bow_style', 'normal')
         if style not in ('normal', 'surface', 'crunch', 'raw'):
             raise ValueError('bow_style must be normal, surface, crunch or raw')
         played = bool(row.get('player', player)) and style != 'raw'
-        pizz = bool(row.get('pizz', False))
         vibrato = float(row.get('vibrato', P['vibrato_cents'] if played and not pizz and off-on > round(P['vibrato_after']*48000) else 0))
         vibrato_delay = float(row.get('vibrato_delay', P['vibrato_delay']))
         vibrato_rate = float(row.get('vibrato_rate', P['vibrato_rate']))
@@ -555,7 +557,8 @@ def plan(rows, seconds, config, owners, player=True):
         rolled = not continued and any(k != s and abs(t0-row['off']) <= .015 for t0, k in slur_starts)
         strokes = []
         if use_bow_timeline and played and not pizz:
-            strokes = [turn-row['time'] for turn in global_turns if row['time']+1e-6 < turn < row['off']-1e-6]
+            source_turns = global_turns if meta[row_index][3] > 0 else explicit_turns
+            strokes = [turn-row['time'] for turn in source_turns if row['time']+1e-6 < turn < row['off']-1e-6]
         start_direction = directions[s]
         # The player changes bow quickly between connected strokes, rather
         # than lifting and setting down again as at a phrase start.
