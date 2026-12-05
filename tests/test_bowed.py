@@ -158,12 +158,13 @@ def test_long_note_turns_cover_full_duration_and_preserve_slur_direction():
     _, _, speed, *_ = fiddle.controls(rows, 8., c_cello, 1)
     before, after = float(speed[1, round(5.8*SR)]), float(speed[1, round(6.2*SR)])
     assert before != 0. and np.sign(before) == np.sign(after)
-    # Staggered onsets before vs after the turn reverse from the bow's direction at onset time, not the future direction.
+    # Staggered onsets before vs after an executed turn reverse from the bow's actual direction at onset time.
     pre_stag, _ = fiddle.plan([dict(time=0, off=6., pitch=50, velocity=90, string=2, stroke_seconds=3.5),
                                dict(time=max(.5, turn_t-1.), off=6., pitch=57, velocity=90, string=1, stroke_seconds=0.)], 7., c_cello, 1)
     assert pre_stag[1]['direction'] == -pre_stag[0]['direction']
     post_stag, _ = fiddle.plan([dict(time=0, off=6., pitch=50, velocity=90, string=2, stroke_seconds=3.5),
-                                dict(time=min(5.5, turn_t+1.), off=6., pitch=57, velocity=90, string=1, stroke_seconds=0.)], 7., c_cello, 1)
+                                dict(time=min(5.5, turn_t+1.5), off=6., pitch=57, velocity=90, string=1, stroke_seconds=0.)], 7., c_cello, 1)
+    assert any(abs(t-turn_t) < 1e-6 for t in post_stag[0]['strokes'])
     assert post_stag[1]['direction'] == pre_stag[0]['direction']
     # Successive long slurs add their turns to the shared bow timeline for a following crossing or connected change.
     chain_base = [dict(time=0, off=6., pitch=50, velocity=90, string=2, stroke_seconds=3.5),
@@ -201,6 +202,19 @@ def test_long_note_turns_cover_full_duration_and_preserve_slur_direction():
     _, _, u_speed, *_ = fiddle.controls(unequal, 7., c_cello, 1)
     i29 = round(2.9*SR)
     assert u_speed[0, i29] != 0. and u_speed[1, i29] != 0. and np.sign(u_speed[0, i29]) == np.sign(u_speed[1, i29])
+    # A detached melody bow change over a held drone turns the held drone too.
+    det = [dict(time=0, off=12., pitch=69, velocity=90, string=1, stroke_seconds=3.0),
+           dict(time=0, off=2., pitch=62, velocity=90, string=2, stroke_seconds=3.0),
+           dict(time=2., off=5., pitch=64, velocity=90, string=2, stroke_seconds=3.0)]
+    _, _, det_speed, *_ = fiddle.controls(det, 13., c_viola, 1)
+    for t_chk in (1.0, 2.2, 4.5):
+        i = round(t_chk*SR)
+        assert det_speed[0, i] != 0. and det_speed[1, i] != 0. and np.sign(det_speed[0, i]) == np.sign(det_speed[1, i]), t_chk
+    # A disconnected slur=True after a gap starts its own stroke and never extends the earlier stroke.
+    latched = [dict(time=0, off=3., pitch=50, velocity=90, string=2, stroke_seconds=3.5),
+               dict(time=10., off=12., pitch=52, velocity=90, string=2, slur=True, stroke_seconds=3.5)]
+    p_latched, _ = fiddle.plan(latched, 13., c_cello, 1)
+    assert p_latched[0]['strokes'] == [] and not p_latched[1]['slur']
 
 
 @pytest.mark.parametrize('instrument, pitch', [('viola', 48), ('viola', 62), ('cello', 36), ('cello', 50)])
