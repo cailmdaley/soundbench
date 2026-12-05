@@ -115,7 +115,7 @@ def calibrate_tuning(c, instrument):
     for _ in range(2):
         for p in range(low, high+1):
             m = model_features(c, instrument, p, "mf")
-            if m is not None and abs(m["cents"]) < 60:
+            if m is not None and abs(m["cents"]) < 90:
                 c["tuning_cents"][p-low] = round(c["tuning_cents"][p-low] - m["cents"], 1)
     return c
 

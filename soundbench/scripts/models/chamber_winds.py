@@ -120,8 +120,10 @@ def plan(rows, seconds, c, instrument, controls=(), track_id=0):
         level = c["pressure"][0] * (c["pressure"][1]/c["pressure"][0]) ** (r["velocity"]/127)
         level *= (f/440) ** c["pressure_slope"]
         prev = rows[k-1] if k else None
+        nxt_row = rows[k+1] if k+1 < len(rows) else None
         legato = prev is not None and (prev["off"] > r["time"] or (slur[a] >= 64 and r["time"]-prev["off"] <= c["slur_s"]))
-        end = min(n, nxt, b + round(c["release_s"]*sr))
+        slur_out = nxt_row is not None and (r["off"] > nxt_row["time"] or (slur[nxt] >= 64 and nxt_row["time"]-r["off"] <= c["slur_s"]))
+        end = min(n, nxt) if slur_out else min(n, nxt, b + round(c["release_s"]*sr))
         age = np.arange(end-a) / sr
         if legato:
             # Breath glides to the new note's level; the oscillator keeps running.
@@ -130,8 +132,9 @@ def plan(rows, seconds, c, instrument, controls=(), track_id=0):
         else:
             env = level * (1-np.exp(-age/c["attack_s"]))
             tongue[a:end] = np.exp(-age/.01)
-        fall = np.maximum(0, (np.arange(a, end)-b)/sr)
-        env *= np.where(fall > 0, np.exp(-fall/(c["release_s"]/4)), 1)
+        if not slur_out:
+            fall = np.maximum(0, (np.arange(a, end)-b)/sr)
+            env *= np.where(fall > 0, np.exp(-fall/(c["release_s"]/4)), 1)
         breath[a:end] = env
     pressure = _cc_lane(controls, 2, n, sr, 96) / 96
     vib = _cc_lane(controls, 1, n, sr, 0) / 127
