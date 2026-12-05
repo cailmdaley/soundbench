@@ -53,9 +53,9 @@ def align(y, seconds=1.2):
 
     The onset is where the 10-ms level above 1.5 kHz first comes within 20 dB
     of its peak: handling noise below that doesn't count. Recordings and the
-    model's renders are aligned the same way."""
+    model's renders are aligned the same way (a silent render from its start)."""
     frames = np.sqrt(np.maximum(uniform_filter1d(sosfiltfilt(HIGH, y)**2, 480), 0))
-    onset = int(np.flatnonzero(frames > frames.max()*.1)[0])
+    onset = int(np.argmax(frames >= frames.max()*.1))
     y = y[max(0, onset-int(.02*SR)):]
     return np.r_[y, np.zeros(max(0, int(seconds*SR)-len(y)))][:int(seconds*SR)]
 
