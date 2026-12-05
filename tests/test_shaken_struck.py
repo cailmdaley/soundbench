@@ -112,7 +112,7 @@ class ShakenTests(unittest.TestCase):
         self.assertLess(sounding(shake, 30), sounding(palm, 30)-.06)
         from scipy.signal import find_peaks
         w = 240
-        for sp, count, min_rise in ((.1875, 24, 25.), (60/116/4, 32, 16.)):
+        for sp, count, min_rise in ((.1875, 24, 28.), (60/116/4, 32, 16.)):
             rows = [note(60, 112 if i % 4 == 2 else 76, .02+i*sp, .08+i*sp) for i in range(count)]
             y = shaken.render(rows, .4+count*sp, c)
             e = 10*np.log10(np.mean(y[:len(y)//w*w].reshape(-1, w)**2, axis=1)+1e-30)
@@ -131,8 +131,8 @@ class ShakenTests(unittest.TestCase):
         self.assertLess(level_db(low), level_db(hi)-25.)
         palm = shaken.render([note(61, 115, .05, .15)], 1.5, c)
         head = sosfiltfilt(butter(4, [150, 1500], "bandpass", fs=SR, output="sos"), palm)
-        self.assertLess(sounding(head, 30), .35)
-        self.assertLess(level_db(head[int(.6*SR):int(.9*SR)]), level_db(head[int(.05*SR):int(.15*SR)])-40.)
+        self.assertLess(sounding(head, 30), .22)
+        self.assertLess(level_db(head[int(.5*SR):int(.8*SR)]), level_db(head[int(.05*SR):int(.15*SR)])-40.)
 
     def test_repeatable_and_seeded(self):
         for instrument, keys in shaken.KEYS.items():
@@ -172,7 +172,6 @@ class ShakenTests(unittest.TestCase):
 
     def test_overlapping_gestures_add(self):
         c = shaken.load_config("tambourine")
-        c["particles"]["friction"] = 0.
         a = shaken.render([note(61, 100, .05, .5)], 2., c)
         b = shaken.render([note(61, 100, .05, .5), note(63, 60, .3, .6)], 2., c)
         np.testing.assert_array_equal(a[:int(.29*SR)], b[:int(.29*SR)])

@@ -11,10 +11,10 @@ sample plus a constant dry (Coulomb) friction on the pins (`friction`), settling
 to zero in finite time at every velocity without a dead zone; after a shake
 stroke or roll ends, the hand arrests the frame (`arrest`), adding damping that
 separates rhythmic strokes while leaving free palm hits and taps to ring out.
-Each jingle pair rings through a two-zero bandpass modal bank (zeros at DC and
-Nyquist, matching a small unbaffled metal disc's roll-off below its plate modes),
-tuned slightly differently from its neighbours; a bead rings its own modes and
-the shell. The frame or shell also hears every collision, and a palm on the
+Each jingle pair rings through a two-zero bandpass modal bank (zeros at DC for
+a +6 dB/oct low-frequency roll-off and at Nyquist, approximating a small disc's
+weak low-frequency radiation), tuned slightly differently from its neighbours;
+a bead rings its own modes and the shell. The frame or shell also hears every collision, and a palm on the
 tambourine's head rings the head.
 
 A hand shakes in alternating strokes: the push and the pull carry different
