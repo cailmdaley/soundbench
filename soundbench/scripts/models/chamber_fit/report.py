@@ -82,7 +82,9 @@ def main():
             e = envelope_db(x)
             ax[3].plot(np.arange(len(e))*.01, e - e.max(), label=label)
         ax[3].set_ylim(-60, 3); ax[3].set_xlabel("s"); ax[3].set_ylabel("dB re peak"); ax[3].legend(fontsize=8)
-        ax[3].set_title(f"envelope; attack {fr['attack_s']*1000:.0f} vs {fm['attack_s']*1000:.0f} ms", fontsize=9)
+        ra = f"{fr['attack_s']*1000:.0f}" if fr["attack_s"] is not None else "?"
+        ma = f"{fm['attack_s']*1000:.0f}" if fm["attack_s"] is not None else "?"
+        ax[3].set_title(f"envelope; attack {ra} vs {ma} ms", fontsize=9)
         fig.tight_layout()
         stem = f"{args.instrument}-{note['pitch']}-{note['dynamic']}"
         fig.savefig(args.out/f"{stem}.png", dpi=90); plt.close(fig)

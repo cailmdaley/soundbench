@@ -67,7 +67,7 @@ def fingering(instrument, pitch):
     octave's fingerings; third octave on the third and fourth modes.
     """
     if instrument == "trumpet":
-        for k in TRUMPET_PARTIALS[::-1]:
+        for k in TRUMPET_PARTIALS:
             valves = round(TRUMPET_PEDAL + 12*math.log2(k)) - pitch
             if 0 <= valves <= 6:
                 return k, pitch - 12*math.log2(k)
@@ -173,10 +173,20 @@ def bell(c, sr):
 
 def phase_delay(b, a, hz, sr):
     """Phase delay in samples of a digital filter at the given frequencies."""
-    w = 2*np.pi*np.asarray(hz, dtype=float)/sr
+    hz = np.asarray(hz, dtype=float)
+    scalar = hz.ndim == 0
+    if not scalar and hz.size > 0 and hz.min() == hz.max():
+        val = phase_delay(b, a, float(hz.flat[0]), sr)
+        return np.full_like(hz, val)
+    w = 2*np.pi*hz/sr
     z = np.exp(-1j*w)
-    h = np.polyval(np.asarray(b)[::-1], z) / np.polyval(np.asarray(a)[::-1], z)
-    return -np.angle(h) / w
+    num = np.zeros_like(z)
+    for coeff in b[::-1]:
+        num = num*z + coeff
+    den = np.zeros_like(z)
+    for coeff in a[::-1]:
+        den = den*z + coeff
+    return -np.angle(num / den) / w
 
 
 # --- Kernels --------------------------------------------------------------
@@ -214,7 +224,7 @@ def _brass(delay, lip_hz, mouth, seed, sr, lip_q, zeta, bb, ba, wall, steep):
         w = 2*np.pi*lip_hz[i]/sr
         v += w*w*(mouth[i]*(1+seed[i])-P-x) - w/lip_q*v
         x += v
-        cflow = zeta*max(0.0, x)
+        cflow = zeta * 0.5 * (x + np.sqrt(x*x + 0.0009))
         q = mouth[i] - 2*incoming
         s = .5*(-cflow+np.sqrt(cflow*cflow+4*abs(q)))
         flow = cflow*s if q >= 0 else -cflow*s
@@ -323,18 +333,23 @@ def render(rows, seconds, c, instrument, controls=(), track_id=0):
     n = len(p["breath"])
     bend = 2 ** (p["cents"]/1200)
     noise = wind_noise(rows, n, sr, c["seed"], track_id, 0)
+    # Mouth pressure turbulence is low-frequency; normalize one-pole lowpass to unit RMS.
+    t_alpha = 1 - math.exp(-2*math.pi*500/sr)
+    mouth_noise = lfilter([t_alpha], [1, t_alpha-1], noise) / math.sqrt(t_alpha / (2 - t_alpha))
     if instrument == "trumpet":
         bb, ba = bell(c, sr)
         bore_hz = glide(p["bore_hz"], c["valve_s"], sr)
         note_hz = glide(p["note_hz"], c["slur_s"]/3, sr)
         # Tune the loop so that the chosen resonance sits on the note.
         delay = sr/bore_hz - phase_delay(bb, ba, note_hz, sr) - phase_delay([1, -1], [1, -.9985], note_hz, sr)
-        mouth = p["breath"]*(1+c["noise"]*noise)
+        mouth = p["breath"]*(1+c["noise"]*mouth_noise)
         # The player pitches the note before tonguing it: the release sets the
         # lips moving at that pitch, and the bore takes over within a few periods.
         seed = c["tongue"]*p["tongue"]*np.sin(2*np.pi*np.cumsum(note_hz)/sr)
         audio = _brass(delay, note_hz*c["lip_ratio"]*bend, mouth, seed, sr, c["lip_q"], c["zeta"], bb, ba,
                        c["bell_gain"], c["steepening"])
+        # The flaring horn's radiation high-pass meets its bell cutoff; flat above ka ~ 1.
+        audio = sosfilt(butter(1, c["bell_hz"], btype="highpass", fs=sr, output="sos"), audio)
     elif instrument == "clarinet":
         g = math.exp(-2*np.pi*c["loss_hz"]/sr)
         lb, la = np.array([c["loss_gain"]*(1-g), 0.0]), np.array([1.0, -g])
@@ -346,7 +361,7 @@ def render(rows, seconds, c, instrument, controls=(), track_id=0):
         # The register hole sits at the sounding mode's pressure node nearest the reed.
         upper = np.where(mode > 1, sr/(4*note_hz), one_way/2)
         hole = np.where(mode > 1, c["register_hz"], 0.0)
-        audio = _clarinet(upper, one_way-upper, hole, c["register_loss"], p["breath"], c["noise"]*noise, sr, c["zeta"], lb, la)
+        audio = _clarinet(upper, one_way-upper, hole, c["register_loss"], p["breath"], c["noise"]*mouth_noise, sr, c["zeta"], lb, la)
         # Open holes radiate the reed's upper partials beyond the lattice cutoff.
         hp = sosfilt(butter(1, c["loss_hz"], btype="highpass", fs=sr, output="sos"), audio)
         audio = audio + c["radiation"]*hp
@@ -363,8 +378,6 @@ def render(rows, seconds, c, instrument, controls=(), track_id=0):
         jet_noise = c["jet_noise"]*wind_noise(rows, n, sr, c["seed"], track_id, 1, normal=True)
         jet_smooth = 1-np.exp(-2*np.pi*c["jet_lowpass"]*note_hz/sr)
         audio = _flute(delay, jet_delay, jet_smooth, speed, jet_noise, sr, c["jet_gain"], c["jet_offset"], lb, la)
-    # Far away, the pressure is the rate of change of the radiated flow (unit gain at 1 kHz).
-    audio = np.diff(audio, prepend=0.0) * sr/(2*np.pi*1000)
     if instrument == "trumpet":
         # A mute in the bell is a resonator: its transmission has peaks and troughs.
         for hz, db, q in c["mute"]:
@@ -375,7 +388,7 @@ def render(rows, seconds, c, instrument, controls=(), track_id=0):
     air = sosfilt(butter(2, [1500, 12000], btype="bandpass", fs=sr, output="sos"),
                   wind_noise(rows, n, sr, c["seed"], track_id, 8171, normal=True))
     audio = audio + c["breath_noise"]*air*np.sqrt(p["breath"])*(1+3*p["tongue"])
-    audio = sosfilt(butter(2, c["lowpass_hz"], fs=sr, output="sos"), audio)
+    audio = sosfilt(butter(3, c["lowpass_hz"], fs=sr, output="sos"), audio)
     audio = audio * c["output_gain"] * p["level"]
     if not np.isfinite(audio).all():
         raise ValueError(f"unstable {instrument} render")

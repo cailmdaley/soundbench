@@ -19,26 +19,26 @@ import json
 from pathlib import Path
 import numpy as np
 import tomli_w
-from scipy.optimize import differential_evolution
+from scipy.optimize import differential_evolution, minimize
 from soundbench.scripts.models import chamber_winds as cw
 from soundbench.scripts.models.chamber_fit.features import note_features
 
 VELOCITY = {"pp": 32, "mf": 72, "ff": 112}
-FLOOR = -50.0
+FLOOR = -65.0
 SPACE = {
-    "trumpet": {"lip_ratio": (.6, .98), "lip_q": (1.5, 12), "zeta": (.1, 1.5), "bell_hz": (500, 2500),
-                "bell_q": (.5, 1.5), "bell_gain": (.65, .95), "steepening": (0, 3), "tongue": (.5, 6),
+    "trumpet": {"lip_ratio": (.895, .97), "lip_q": (2.5, 12), "zeta": (.1, 1.5), "bell_hz": (500, 2500),
+                "bell_q": (.5, 1.5), "bell_gain": (.70, .90), "steepening": (0, 3), "tongue": (.5, 6),
                 "pressure.0": (.03, .6), "pressure.1": (.4, 2.5), "pressure_slope": (-.3, 1.5),
-                "formant_hz": (500, 3500), "formant_db": (-6, 12), "attack_s": (.001, .04),
-                "breath_noise": (0, .003), "noise": (0, .1)},
-    "clarinet": {"zeta": (.1, .8), "loss_hz": (800, 5000), "loss_gain": (.85, .995), "register_hz": (300, 2500),
-                 "register_loss": (.05, .95), "radiation": (0, 4), "pressure.0": (.3, .7), "pressure.1": (.45, 1.3),
+                "formant_hz": (500, 3500), "formant_db": (-6, 12), "lowpass_hz": (1800, 8000),
+                "attack_s": (.001, .012), "breath_noise": (0, .01), "noise": (0, .15)},
+    "clarinet": {"zeta": (.1, .8), "loss_hz": (600, 5000), "loss_gain": (.85, .995), "register_hz": (300, 2500),
+                 "register_loss": (.05, .95), "radiation": (0, 4), "pressure.0": (.25, .75), "pressure.1": (.45, 1.3),
                  "pressure_slope": (-.5, .5), "formant_hz": (500, 3500), "formant_db": (-6, 12),
-                 "attack_s": (.002, .06), "breath_noise": (0, .003), "noise": (0, .1)},
-    "flute": {"jet_ratio": (.3, .7), "jet_gain": (.05, 1.5), "jet_offset": (-.6, .6), "jet_lowpass": (1.2, 8),
-              "loss_hz": (1000, 9000), "loss_gain": (.85, .995), "pressure.0": (.02, .5), "pressure.1": (.2, 2.5),
+                 "lowpass_hz": (1500, 8000), "attack_s": (.002, .05), "breath_noise": (0, .03), "noise": (0, .15)},
+    "flute": {"jet_ratio": (.3, .7), "jet_gain": (.05, 1.0), "jet_offset": (0.0, 1.5), "jet_lowpass": (1.2, 8),
+              "loss_hz": (800, 9000), "loss_gain": (.80, .995), "pressure.0": (.02, .6), "pressure.1": (.2, 2.5),
               "pressure_slope": (-.5, 1.5), "formant_hz": (500, 3500), "formant_db": (-6, 12),
-              "attack_s": (.002, .08), "breath_noise": (0, .05), "jet_noise": (0, .2)},
+              "lowpass_hz": (1500, 8000), "attack_s": (.002, .06), "breath_noise": (0, .05), "jet_noise": (0, .2)},
 }
 
 
@@ -53,13 +53,13 @@ def configure(base, names, x):
     return c
 
 
-def model_features(c, instrument, pitch, dynamic, seconds=.6):
+def model_features(c, instrument, pitch, dynamic, seconds=1.0):
     audio = cw.render([dict(time=.05, off=.05+seconds, pitch=pitch, velocity=VELOCITY[dynamic])],
                       seconds+.3, c, instrument)
     return note_features(audio, 48000, 440*2**((pitch-69)/12))
 
 
-def losses(c, instrument, notes, tilt=None):
+def losses(c, instrument, notes, tilt=None, max_cents=50):
     """Per-note loss terms and the shared tilt (fitted if not given)."""
     rows = []
     for note in notes:
@@ -68,7 +68,7 @@ def losses(c, instrument, notes, tilt=None):
     # Shared tilt: least squares of the harmonic residual on log2(f/1 kHz) above 1 kHz.
     num = den = 0.0
     for note, m in rows:
-        if m is None or abs(m["cents"]) > 50:
+        if m is None or abs(m["cents"]) > max_cents:
             continue
         n = min(len(m["harmonics"]), len(note["harmonics"]))
         x = np.maximum(0, np.log2(np.arange(1, n+1)*note["f0"]/1000))
@@ -79,7 +79,7 @@ def losses(c, instrument, notes, tilt=None):
     level = {(note["pitch"], note["dynamic"]): (note["rms_db"], m["rms_db"]) for note, m in rows if m}
     out = []
     for note, m in rows:
-        if m is None or abs(m["cents"]) > 50:
+        if m is None or abs(m["cents"]) > max_cents:
             out.append(dict(pitch=note["pitch"], dynamic=note["dynamic"], spoke=False, total=400.0))
             continue
         n = min(len(m["harmonics"]), len(note["harmonics"]))
@@ -101,8 +101,8 @@ def losses(c, instrument, notes, tilt=None):
 def objective(x, base, names, instrument, notes):
     c = configure(base, names, x)
     try:
-        rows, _ = losses(c, instrument, notes)
-    except ValueError:
+        rows, _ = losses(c, instrument, notes, max_cents=85)
+    except (ValueError, FloatingPointError):
         return 1e4
     return float(np.mean([r["total"] for r in rows]))
 
@@ -136,11 +136,15 @@ def main():
     ap.add_argument("instrument", choices=list(SPACE))
     ap.add_argument("--notes", type=Path, required=True)
     ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument("--maxiter", type=int, default=60)
-    ap.add_argument("--popsize", type=int, default=10)
+    ap.add_argument("--maxiter", type=int, default=80)
+    ap.add_argument("--popsize", type=int, default=12)
     ap.add_argument("--workers", type=int, default=-1)
+    ap.add_argument("--seeds", type=int, nargs="+", default=[1, 2])
+    ap.add_argument("--polish", action="store_true", default=True)
     args = ap.parse_args()
     base = cw.load_config(args.instrument)
+    uncalibrated = copy.deepcopy(base)
+    uncalibrated["tuning_cents"] = [0.0] * len(base["tuning_cents"])
     notes = [n for n in json.loads(args.notes.read_text())
              if base["compass"][0] <= n["pitch"] <= base["compass"][1]]
     train = [n for n in notes if (n["pitch"]-base["compass"][0]) % 3 == 0]
@@ -150,26 +154,41 @@ def main():
     start = [float(np.clip(base[k.split(".")[0]][int(k.split(".")[1])] if "." in k else base[k], *b))
              for k, b in zip(names, bounds)]
     args.out.mkdir(parents=True, exist_ok=True)
-    history = []
-    def progress(xk, convergence):
-        history.append(dict(x=list(map(float, xk)), convergence=float(convergence)))
-        (args.out/"progress.json").write_text(json.dumps(history[-1]))
-        print(f"generation {len(history)}: convergence {convergence:.3f}", flush=True)
-    result = differential_evolution(objective, bounds, args=(base, names, args.instrument, train),
-                                    x0=start, maxiter=args.maxiter, popsize=args.popsize, workers=args.workers,
-                                    updating="deferred", polish=False, seed=1, callback=progress, tol=1e-4)
-    fitted = configure(base, names, result.x)
+    best_x, best_fun, total_nfev = None, float("inf"), 0
+    for s in args.seeds:
+        history = []
+        def progress(xk, convergence):
+            history.append(dict(seed=s, x=list(map(float, xk)), convergence=float(convergence)))
+            (args.out/"progress.json").write_text(json.dumps(history[-1]))
+            if len(history) % 10 == 0 or len(history) == 1:
+                print(f"seed {s} gen {len(history)}: convergence {convergence:.3f}", flush=True)
+        result = differential_evolution(objective, bounds, args=(uncalibrated, names, args.instrument, train),
+                                        x0=start if s == args.seeds[0] else None,
+                                        maxiter=args.maxiter, popsize=args.popsize, workers=args.workers,
+                                        updating="deferred", polish=False, seed=s, callback=progress, tol=1e-4)
+        total_nfev += int(result.nfev)
+        print(f"seed {s} done: fun={result.fun:.2f} (nfev={result.nfev})", flush=True)
+        if result.fun < best_fun:
+            best_x, best_fun = result.x.copy(), float(result.fun)
+    if args.polish:
+        pol = minimize(objective, best_x, args=(uncalibrated, names, args.instrument, train),
+                       method="Powell", bounds=bounds, options=dict(maxfev=800, ftol=1e-3))
+        total_nfev += int(pol.nfev)
+        if pol.fun < best_fun:
+            best_x, best_fun = pol.x.copy(), float(pol.fun)
+        print(f"polish done: fun={best_fun:.2f} (nfev={pol.nfev})", flush=True)
+    fitted = configure(uncalibrated, names, best_x)
     fitted = set_level(calibrate_tuning(fitted, args.instrument), args.instrument)
     train_rows, tilt = losses(fitted, args.instrument, train)
     held_rows, _ = losses(fitted, args.instrument, held, tilt)
     start_rows, start_tilt = losses(base, args.instrument, train)
     (args.out/"preset.toml").write_text(tomli_w.dumps(fitted))
-    summary = dict(instrument=args.instrument, parameters=dict(zip(names, map(float, result.x))), tilt_db_per_octave=tilt,
+    summary = dict(instrument=args.instrument, parameters=dict(zip(names, map(float, best_x))), tilt_db_per_octave=tilt,
                    train_loss=float(np.mean([r["total"] for r in train_rows])),
                    held_loss=float(np.mean([r["total"] for r in held_rows])),
                    start_loss=float(np.mean([r["total"] for r in start_rows])),
                    silent_train=sum(not r["spoke"] for r in train_rows), silent_held=sum(not r["spoke"] for r in held_rows),
-                   train=train_rows, held=held_rows, evaluations=int(result.nfev))
+                   train=train_rows, held=held_rows, evaluations=total_nfev)
     (args.out/"fit.json").write_text(json.dumps(summary, indent=1)+"\n")
     print(f"{args.instrument}: train {summary['train_loss']:.1f} (start {summary['start_loss']:.1f}), "
           f"held out {summary['held_loss']:.1f}; tilt {tilt:+.2f} dB/oct; silent {summary['silent_train']}+{summary['silent_held']}")

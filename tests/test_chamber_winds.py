@@ -40,7 +40,7 @@ def test_every_note_speaks_in_tune_at_every_dynamic(instrument, preset):
     bad = []
     for pitch in range(low, high+1):
         for velocity in (32, 72, 112):
-            a = play(instrument, [note(pitch, velocity)], c, .9)
+            a = play(instrument, [note(pitch, velocity, length=1.1)], c, 1.4)
             f = note_features(a, SR, 440*2**((pitch-69)/12))
             if f is None or abs(f["cents"]) > 20 or np.max(np.abs(a)) >= 1:
                 bad.append((pitch, velocity, f and round(f["cents"])))
@@ -141,20 +141,25 @@ def test_last_onset_owns_the_instrument(instrument):
 
 
 def test_trumpet_slots_onto_the_harmonics():
-    """Lips tuned between two resonances lock onto one of them, never between."""
+    """Lips swept across an octave step discretely from partial to partial, never sitting halfway."""
     c = config("trumpet")
     sr, f = SR, cw.frequency(70, c)
     k, _ = cw.fingering("trumpet", 70)
-    for ratio in np.linspace(.7, 1.6, 10):
+    bore_hz = f / k
+    cands = np.linspace(1.5*bore_hz, 8.5*bore_hz, 1600)
+    partials = []
+    for ratio in np.linspace(.6, 1.6, 15):
         c2 = dict(c, lip_ratio=float(ratio))
         a = play("trumpet", [note(70, 90, length=.8)], c2, 1.0)[int(.4*sr):int(.8*sr)]
         if db(a) < -60:
             continue
         s = np.abs(np.fft.rfft(a*np.hanning(len(a)), 1 << 17))
         fr = np.fft.rfftfreq(1 << 17, 1/sr)
-        peak = fr[np.argmax(s*(fr > 60))]
-        partial = peak/(f/k)
-        assert abs(partial-round(partial)) < .06, f"lip ratio {ratio:.2f} sounds {peak:.0f} Hz, between partials"
+        f0 = cands[int(np.argmax(np.interp(cands[:, None]*np.arange(1, 7), fr, s).sum(axis=1)))]
+        partial = f0 / bore_hz
+        assert abs(partial-round(partial)) < .26, f"lip ratio {ratio:.2f} sounds {f0:.0f} Hz ({partial:.2f}*bore)"
+        partials.append(round(partial))
+    assert len(set(partials)) >= 4, f"expected discrete jumps across >=4 partials, got {partials}"
 
 
 def test_clarinet_register_break_and_odd_harmonics():

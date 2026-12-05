@@ -15,7 +15,14 @@ NFFT = 1 << 16
 
 
 def envelope_db(x):
-    frames = np.sqrt(np.convolve(x**2, np.ones(HOP)/HOP, "same")[::HOP] + 1e-20)
+    x2 = np.asarray(x, dtype=float) ** 2
+    c = np.empty(len(x2) + 1)
+    c[0] = 0.0
+    np.cumsum(x2, out=c[1:])
+    idx = np.arange(0, len(x2), HOP)
+    lo = np.maximum(0, idx - HOP // 2)
+    hi = np.minimum(len(x2), idx + HOP - HOP // 2)
+    frames = np.sqrt((c[hi] - c[lo]) / HOP + 1e-20)
     return 20*np.log10(frames)
 
 
@@ -38,7 +45,7 @@ def note_features(x, sr, expected_hz, harmonics=24):
     freqs = np.fft.rfftfreq(NFFT, 1/sr)
     cents = np.arange(-100, 100.5, .5)
     cands = expected_hz*2**(cents/1200)
-    score = [np.sum(np.interp(np.outer(c, np.arange(1, 7)), freqs, spec)) for c in cands]
+    score = np.interp(cands[:, None]*np.arange(1, 7), freqs, spec).sum(axis=1)
     f0 = cands[int(np.argmax(score))]
     count = min(harmonics, int(min(10000, sr/2-200)/f0))
     bin_hz = freqs[1]
