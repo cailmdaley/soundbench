@@ -41,7 +41,7 @@ def test_every_note_speaks_in_tune_at_every_dynamic(instrument, preset):
     for pitch in range(low, high+1):
         for velocity in (32, 72, 112):
             a = play(instrument, [note(pitch, velocity)], c, .9)
-            f = note_features(a, SR, cw.frequency(pitch, c) / 2**(c["tuning_cents"][pitch-low]/1200))
+            f = note_features(a, SR, 440*2**((pitch-69)/12))
             if f is None or abs(f["cents"]) > 20 or np.max(np.abs(a)) >= 1:
                 bad.append((pitch, velocity, f and round(f["cents"])))
     assert not bad, f"{instrument}/{preset} notes off pitch, silent or clipping: {bad}"
