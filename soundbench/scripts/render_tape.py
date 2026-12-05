@@ -89,14 +89,35 @@ def source_gain(signal, points):
 def main(argv=None):
     manifest = json.loads(Path((argv or sys.argv[1:])[0]).read_text())
     cfg = nagra.preset_config(nagra.load_config(manifest.get("machine") or nagra.CONFIG), manifest.get("preset"))
+    stereo_chain = int(cfg.get("channels", 1)) == 2
     stems = []
+    stem_defaults = {"pans": {}, "room_sends": {}, "send_levels": {}, "distances": {}}
     for s in manifest['stems']:
         signal = mono(s['wav']) * np.float32(10 ** (s['gain_db'] / 20))
         if 'source_gain_points' in s:
             signal = source_gain(signal, s['source_gain_points'])
         stems.append((s['name'], signal))
-    ir = nagra.room_ir(Path(manifest["ir"]), cfg["room"]["ir_skip_ms"]) if manifest["ir"] else np.zeros(1)
-    rolls = manifest["rolls"] or {"A": {}}
+        if 'pan' in s:
+            stem_defaults["pans"][s['name']] = float(s['pan'])
+        if 'room_send' in s:
+            stem_defaults["room_sends"][s['name']] = float(s['room_send'])
+        if 'send' in s:
+            stem_defaults["send_levels"][s['name']] = float(s['send'])
+        if 'distance_m' in s:
+            stem_defaults["distances"][s['name']] = float(s['distance_m'])
+    if manifest["ir"]:
+        ir = (nagra.room_ir_stereo(Path(manifest["ir"]), cfg["room"]["ir_skip_ms"])
+              if stereo_chain else nagra.room_ir(Path(manifest["ir"]), cfg["room"]["ir_skip_ms"]))
+    else:
+        ir = None if stereo_chain else np.zeros(1)
+    rolls = copy.deepcopy(manifest["rolls"] or {"A": {}})
+    if stereo_chain:
+        for roll in rolls.values():
+            for key, defaults in stem_defaults.items():
+                if defaults:
+                    merged_map = dict(defaults)
+                    merged_map.update(roll.get(key, {}))
+                    roll[key] = merged_map
     y, report = nagra.render(stems, rolls, manifest["changes"], cfg, ir, manifest["seed"])
     if manifest.get("ending"):
         if any(change['roll'] == 'stop' for change in manifest['changes']):
@@ -108,8 +129,21 @@ def main(argv=None):
             roll.setdefault("room", {})["tone_dbfs"] = -300.0
             roll.setdefault("tape", {})["hiss_dbfs"] = -300.0
         music, _ = nagra.render(stems, quiet_rolls, manifest["changes"], quiet_cfg, ir, manifest["seed"])
-        y, report["ending"] = finish_program(y, music, nagra.SAMPLE_RATE, manifest["ending"])
+        if stereo_chain:
+            # Measure musical decay on the noise-free render, then fade room tone and
+            # tape hiss directly at their injection points (avoiding nonlinear subtraction).
+            _, end_info = finish_program(y, music, nagra.SAMPLE_RATE, manifest["ending"])
+            faded_cfg = copy.deepcopy(cfg)
+            faded_cfg["_noise_fade"] = (end_info["hiss_fade_start_s"], end_info["hiss_fade_s"])
+            y, report = nagra.render(stems, rolls, manifest["changes"], faded_cfg, ir, manifest["seed"])
+            y = y[: round(end_info["end_s"] * nagra.SAMPLE_RATE)]
+            end_info["method"] = "direct noise-injection fade after measured musical decay"
+            report["ending"] = end_info
+        else:
+            y, report["ending"] = finish_program(y, music, nagra.SAMPLE_RATE, manifest["ending"])
     if manifest.get("transfer", False):
+        if y.ndim != 1:
+            raise ValueError("transfer stereo layer applies only to mono tape presets")
         y = nagra.transfer_stereo(y, cfg["transfer"])
         report["transfer"] = cfg["transfer"]
     report["preset"] = manifest.get("preset")

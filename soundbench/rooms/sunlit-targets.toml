@@ -1,0 +1,157 @@
+# Mix targets for Sunlit, anchored by measurements of 26 tracks across four reference records:
+#   - The Velvet Underground & Nico (1966, stereo & mono)
+#   - The Velvet Underground (1969, Lou Reed "Closet Mix")
+#   - Belle and Sebastian — Tigermilk (1996)
+#   - Belle and Sebastian — If You're Feeling Sinister (1996)
+#
+# All spectral bands are Welch PSD (nperseg = 8192, 48 kHz mono sum) in dB re total power,
+# matching the studio's check.py convention. Targets are diagnostic bands for the desk, not
+# automated pass/fail gates.
+
+schema = 1
+name = "Sunlit album recording & master targets"
+
+[album]
+description = "Envelope shared across all four reference records; keeps warmth, bass weight and vintage HF rolloff without harshness."
+bands_40_125_db = [-9.0, -4.0]
+bands_125_300_db = [-8.5, -3.0]
+bands_300_2000_db = [-7.5, -2.5]
+bands_2000_4000_db = [-19.5, -10.0]
+bands_4000_8000_db = [-24.5, -15.0]
+bands_8000_16000_db = [-33.0, -18.0]
+centroid_hz = [300.0, 950.0]
+lra_lu = [3.0, 12.0]
+plr_db = [9.5, 16.0]
+side_mid_db = [-16.0, -4.5]
+low_side_mid_max_db = -8.0
+
+[preset.four-track]
+reference = "The Velvet Underground & Nico (1966, stereo)"
+bands_40_125_db = [-8.5, -4.0]
+bands_125_300_db = [-9.0, -4.0]
+bands_300_2000_db = [-8.0, -3.0]
+bands_2000_4000_db = [-18.0, -10.0]
+bands_4000_8000_db = [-22.0, -14.5]
+bands_8000_16000_db = [-30.0, -21.0]
+centroid_hz = [450.0, 1050.0]
+lra_lu = [2.5, 6.5]
+plr_db = [9.5, 12.5]
+side_mid_db = [-15.0, -7.0]
+low_side_mid_max_db = -10.0
+p999_over_p95 = [1.35, 1.68]
+rt60_s = [0.65, 1.35]
+
+[preset.closet]
+reference = "The Velvet Underground (1969, Closet Mix)"
+bands_40_125_db = [-9.0, -3.5]
+bands_125_300_db = [-7.0, -3.0]
+bands_300_2000_db = [-9.0, -3.5]
+bands_2000_4000_db = [-24.0, -12.5]
+bands_4000_8000_db = [-28.0, -19.5]
+bands_8000_16000_db = [-36.0, -26.0]
+centroid_hz = [220.0, 680.0]
+lra_lu = [3.5, 11.5]
+plr_db = [11.5, 16.0]
+side_mid_db = [-9.5, -3.5]
+low_side_mid_max_db = -8.0
+p999_over_p95 = [1.50, 1.85]
+rt60_s = [0.20, 0.70]
+
+[preset.hall]
+reference = "Belle and Sebastian — Tigermilk & If You're Feeling Sinister (1996)"
+bands_40_125_db = [-9.0, -4.5]
+bands_125_300_db = [-8.5, -3.5]
+bands_300_2000_db = [-6.5, -2.5]
+bands_2000_4000_db = [-18.0, -11.5]
+bands_4000_8000_db = [-24.0, -16.5]
+bands_8000_16000_db = [-28.0, -18.5]
+centroid_hz = [450.0, 900.0]
+lra_lu = [5.5, 13.5]
+plr_db = [12.0, 16.5]
+side_mid_db = [-16.0, -8.5]
+low_side_mid_max_db = -10.0
+p999_over_p95 = [1.60, 1.95]
+rt60_s = [0.75, 1.65]
+
+# Measured album medians from the 26-track survey (whole-record diagnostic proxies).
+[evidence.vu_nico_stereo]
+tracks = 5
+bands_db = [-5.9, -6.8, -5.1, -14.1, -20.1, -23.0]
+centroid_hz = 632.0
+side_mid_db = -9.4
+low_side_mid_db = -13.7
+lra_lu = 3.7
+plr_db = 10.7
+p999_over_p95 = 1.57
+stop_rt60_broadband_s = 0.91
+stop_rt60_broadband_n = 3
+stop_rt60_mid_s = 1.13
+stop_rt60_mid_n = 3
+hf_rt60_ratio = 0.74
+noise_floor_rel_db = -56.9
+
+[evidence.vu_nico_mono]
+tracks = 5
+bands_db = [-7.0, -7.8, -4.2, -12.1, -21.3, -29.8]
+centroid_hz = 743.0
+side_mid_db = -61.7
+low_side_mid_db = -68.0
+lra_lu = 4.6
+plr_db = 11.1
+p999_over_p95 = 1.55
+stop_rt60_broadband_s = 1.11
+stop_rt60_broadband_n = 3
+stop_rt60_mid_s = 1.68
+stop_rt60_mid_n = 2
+hf_rt60_ratio = 0.92
+noise_floor_rel_db = -51.1
+
+[evidence.vu_1969_closet]
+tracks = 6
+bands_db = [-6.4, -4.5, -5.6, -18.6, -21.9, -32.3]
+centroid_hz = 399.0
+side_mid_db = -6.5
+low_side_mid_db = -10.2
+lra_lu = 5.2
+plr_db = 14.1
+p999_over_p95 = 1.62
+stop_rt60_broadband_s = 1.30
+stop_rt60_broadband_n = 5
+stop_rt60_mid_s = 0.70
+stop_rt60_mid_n = 3
+hf_rt60_ratio = 1.10
+noise_floor_rel_db = -61.6
+notes = "Broadband stop decay (1.30 s) includes sustained guitar chord ring-outs on ballads; mid-band stops are shorter (median 0.70 s, Beginning To See The Light 0.28 s)."
+
+[evidence.tigermilk]
+tracks = 4
+bands_db = [-6.3, -3.9, -5.8, -17.2, -24.2, -17.4]
+centroid_hz = 599.0
+side_mid_db = -9.0
+low_side_mid_db = -13.9
+lra_lu = 8.9
+plr_db = 13.2
+p999_over_p95 = 1.63
+stop_rt60_broadband_s = 0.75
+stop_rt60_broadband_n = 3
+stop_rt60_mid_s = 0.82
+stop_rt60_mid_n = 2
+hf_rt60_ratio = 0.98
+noise_floor_rel_db = -54.1
+notes = "Three non-Jeepster YouTube uploads show elevated 4-8 kHz Side (+6.5 dB) and 8-16 kHz energy; treat Sinister as primary HF/width anchor for hall."
+
+[evidence.sinister]
+tracks = 6
+bands_db = [-6.5, -6.9, -3.0, -14.3, -20.7, -24.0]
+centroid_hz = 611.0
+side_mid_db = -12.9
+low_side_mid_db = -14.3
+lra_lu = 7.8
+plr_db = 14.4
+p999_over_p95 = 1.81
+stop_rt60_broadband_s = 1.09
+stop_rt60_broadband_n = 6
+stop_rt60_mid_s = 0.70
+stop_rt60_mid_n = 4
+hf_rt60_ratio = 0.49
+noise_floor_rel_db = -40.4

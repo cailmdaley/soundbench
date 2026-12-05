@@ -48,6 +48,6 @@ The playing sheet under `references/` documents each instrument's controls and p
 | `linn` | 36 | `default` | A procedural approximation of the LM-1 hits, not a ROM or sample set. |
 | `chimera` | 60 | singers `bass`, `baritone`, `tenor`, `alto`, `soprano` and their characters, in a `[singing]` block | An articulatory singer (branched airway, aerodynamic glottis) from the CHIMERA fork in `vendor/chimera`; build it with Cargo first. Bodies are provisional, not fitted singers. |
 
-The room, microphone and tape stage (`soundbench.scripts.models.nagra`, settings in `soundbench/rooms/nagra.toml`) is approved and plays on Era with its `stage` and `basement` presets.
-Its geometry, saturation and noise include unmeasured priors, and it ships no recorded impulse response.
+The room, microphone, reverb-send and tape stage (`soundbench.scripts.models.nagra`, settings in `soundbench/rooms/nagra.toml`, control sheet in `references/recording-chains/PLAYING.md`) provides mono presets `stage` and `basement` (approved, on Era) and stereo studio presets `four-track`, `closet` and `hall` (reference-informed settings anchored to whole-record proxies of 1966–1996 indie/rock recordings; unreviewed).
+Its geometry, transport wow/flutter and internal plate/spring dispersion are documented priors; it ships no recorded impulse response (and synthesizes a diffused room tail when no IR is supplied).
 The shared valve amplifier, loudspeaker cabinet, optical tremolo and dispersive spring tank (`soundbench.scripts.models.amplifier`, settings in `soundbench/rooms/amplifier.toml`) serves electric instruments without bundled impulse responses.

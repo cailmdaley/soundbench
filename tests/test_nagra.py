@@ -208,6 +208,278 @@ class NagraTests(unittest.TestCase):
         self.assertGreater(measured, 3)
         self.assertLess(measured, 12)
 
+    def test_mono_presets_render_byte_exact(self):
+        import hashlib, platform
+        rng = np.random.default_rng(42)
+        t = np.arange(SR * 2) / SR
+        s1 = 0.2 * np.sin(2 * np.pi * 220 * t) * np.exp(-0.5 * t)
+        s2 = 0.15 * np.sin(2 * np.pi * 550 * t) * np.exp(-0.8 * t)
+        ir = rng.normal(size=SR) * np.exp(-np.arange(SR) / SR * np.log(1000))
+        ir /= np.linalg.norm(ir)
+        cfg_base = nagra.load_config()
+        darwin_arm64 = {
+            None: "ea4a44169e30cb60d659bda71713b0e116de9c387d75e715abb67c803ec3cbd8",
+            "stage": "938c21ddfa0259cfb9917dc1efd60ac763dd7500c6638571003e0102a4b88802",
+            "basement": "ac78b1788162eb3daaf65e042d8a62cba912de318be228e7adc065adc9139c4a",
+        }
+        for preset, digest in darwin_arm64.items():
+            cfg = nagra.preset_config(cfg_base, preset)
+            y, _ = nagra.render(
+                [("a", s1), ("b", s2)],
+                {"A": {"distances": {"a": 1.2, "b": 2.5}}},
+                [], cfg, ir, 1969, SR,
+            )
+            # Direct mono path identity holds on every platform/BLAS.
+            direct_rng = np.random.default_rng(np.random.SeedSequence([1969, 0x7A9E]))
+            roll_ir = nagra.shape_room_ir(ir, cfg["room"].get("rt60_s"), SR)
+            rec = nagra.record(nagra.mic([s1, s2], [1.2, 2.5], cfg, roll_ir, direct_rng, SR), cfg, SR)
+            y_direct, _ = nagra.splice({"A": rec}, [], {"A": cfg}, direct_rng, SR)
+            np.testing.assert_array_equal(y, y_direct)
+            if sys.platform == "darwin" and platform.machine() == "arm64":
+                self.assertEqual(hashlib.sha256(y.tobytes()).hexdigest(), digest)
+            if preset == "stage":
+                ys = nagra.transfer_stereo(y, cfg["transfer"], SR)
+                if sys.platform == "darwin" and platform.machine() == "arm64":
+                    self.assertEqual(
+                        hashlib.sha256(ys.tobytes()).hexdigest(),
+                        "cab046389953de7001c08dce82300a877a62b0f3b11100207aa1c7e8abaebce6",
+                    )
+
+    def test_preset_names_lists_mono_and_stereo_presets(self):
+        names = nagra.preset_names()
+        for expected in ("stage", "basement", "four-track", "closet", "hall"):
+            self.assertIn(expected, names)
+
+    def test_stereo_presets_seed_reproducibility_and_width_ordering(self):
+        cfg_base = nagra.load_config()
+        sr = SR
+        t = np.arange(sr) / sr
+        s1 = 0.2 * np.sin(2 * np.pi * 330 * t) * np.exp(-0.4 * t)
+        s2 = 0.2 * np.sin(2 * np.pi * 660 * t) * np.exp(-0.5 * t)
+        stems = [("left_guitar", s1), ("right_piano", s2), ("center_bass", 0.2 * np.sin(2 * np.pi * 110 * t))]
+        roll = {"A": {"pans": {"left_guitar": -0.35, "right_piano": 0.35, "center_bass": 0.0}}}
+        widths = {}
+        for name in ("four-track", "closet", "hall"):
+            cfg = nagra.preset_config(cfg_base, name)
+            y1, rep = nagra.render(stems, roll, [], cfg, None, 1969, sr)
+            y2, _ = nagra.render(stems, roll, [], cfg, None, 1969, sr)
+            y3, _ = nagra.render(stems, roll, [], cfg, None, 1970, sr)
+            self.assertEqual(y1.ndim, 2)
+            self.assertEqual(y1.shape[1], 2)
+            self.assertTrue(np.all(np.isfinite(y1)))
+            self.assertEqual(rep["channels"], 2)
+            np.testing.assert_array_equal(y1, y2)
+            self.assertFalse(np.array_equal(y1, y3))
+            m = 0.5 * (y1[:, 0] + y1[:, 1])
+            s = 0.5 * (y1[:, 0] - y1[:, 1])
+            widths[name] = 10 * np.log10((np.dot(s, s) + 1e-30) / (np.dot(m, m) + 1e-30))
+        self.assertGreater(widths["closet"], widths["four-track"] + 2.0)
+        self.assertGreater(widths["closet"], widths["hall"] + 1.5)
+
+    def test_stereo_low_mono_centers_bass_without_collapsing_mids(self):
+        cfg = nagra.preset_config(nagra.load_config(), "closet")
+        cfg["room"]["wet_db"] = -300.0
+        cfg["room"]["tone_dbfs"] = None
+        cfg["tape"]["hiss_dbfs"] = -300.0
+        cfg["tape"]["crosstalk_db"] = -200.0
+        cfg["wow"]["cents"] = cfg["flutter"]["cents"] = 0.0
+        sr = SR
+        t = np.arange(sr) / sr
+        low = 0.2 * np.sin(2 * np.pi * 65 * t)
+        mid = 0.2 * np.sin(2 * np.pi * 800 * t)
+        roll = {"A": {"pans": {"bass": -0.5, "guitar": 0.5}}}
+        y, _ = nagra.render([("bass", low), ("guitar", mid)], roll, [], cfg, np.zeros((1, 2)), 7, sr)
+        m, s = 0.5 * (y[:, 0] + y[:, 1]), 0.5 * (y[:, 0] - y[:, 1])
+        # Bandpass 40-100 Hz vs 500-1200 Hz
+        lo_sos = nagra.butter_sos(2, [40, 100], "bandpass", sr)
+        hi_sos = nagra.butter_sos(2, [500, 1200], "bandpass", sr)
+        from scipy.signal import sosfilt
+        sm_lo = 10 * np.log10(np.sum(sosfilt(lo_sos, s) ** 2) / (np.sum(sosfilt(lo_sos, m) ** 2) + 1e-30))
+        sm_hi = 10 * np.log10(np.sum(sosfilt(hi_sos, s) ** 2) / (np.sum(sosfilt(hi_sos, m) ** 2) + 1e-30))
+        self.assertLess(sm_lo, sm_hi - 3.0)
+
+    def test_shape_room_ir_hf_damping_decays_highs_faster_than_mids(self):
+        sr = 24_000
+        rng = np.random.default_rng(11)
+        t = np.arange(sr * 3) / sr
+        ir = np.column_stack([rng.normal(size=len(t)), rng.normal(size=len(t))]) * np.exp(-t * np.log(1000) / 1.5)[:, None]
+        shaped = nagra.shape_room_ir(ir, rt60_s=1.2, sr=sr, hf_damping_hz=1800, hf_rt60_ratio=0.45)
+        from scipy.signal import sosfilt
+        lo = sosfilt(nagra.butter_sos(2, [300, 1400], "bandpass", sr), shaped[:, 0])
+        hi = sosfilt(nagra.butter_sos(2, [2500, 7000], "bandpass", sr), shaped[:, 0])
+
+        def measure_rt60(sig):
+            e = np.cumsum((sig ** 2)[::-1])[::-1]
+            db = 10 * np.log10(np.maximum(e / e[0], 1e-30))
+            mask = (db <= -5) & (db >= -25)
+            return -60 / np.polyfit(np.flatnonzero(mask) / sr, db[mask], 1)[0]
+
+        rt_lo = measure_rt60(lo)
+        rt_hi = measure_rt60(hi)
+        self.assertAlmostEqual(rt_lo, 1.2, delta=0.12)
+        self.assertLess(rt_hi, rt_lo * 0.65)
+
+    def test_plate_and_spring_sends_produce_distinct_finite_tails(self):
+        sr = 16_000
+        rng = np.random.default_rng(3)
+        plate = nagra.reverb_send_ir({"kind": "plate", "rt60_s": 1.0, "width": 0.2}, rng, sr)
+        spring = nagra.reverb_send_ir({"kind": "spring", "rt60_s": 1.0, "width": 0.6}, rng, sr)
+        none = nagra.reverb_send_ir({"kind": "none"}, rng, sr)
+        self.assertEqual(plate.shape[1], 2)
+        self.assertEqual(spring.shape[1], 2)
+        self.assertEqual(none.shape, (1, 2))
+        self.assertEqual(np.count_nonzero(none), 0)
+        self.assertTrue(np.all(np.isfinite(plate)) and np.all(np.isfinite(spring)))
+        self.assertAlmostEqual(np.sqrt(np.sum(plate ** 2) / 2), 1.0, places=5)
+        self.assertAlmostEqual(np.sqrt(np.sum(spring ** 2) / 2), 1.0, places=5)
+        with self.assertRaisesRegex(ValueError, "unknown reverb send kind"):
+            nagra.reverb_send_ir({"kind": "cathedral"}, rng, sr)
+
+    def test_four_track_compresses_peaks_more_than_hall(self):
+        sr = SR
+        t = np.arange(sr * 2) / sr
+        # Bursty percussive+tonal probe with loud and quiet sections
+        env = np.where(t < 1.0, 0.15, 0.65) * (1.0 + 3.0 * np.exp(-((t % 0.25) / 0.015)))
+        sig = env * np.sin(2 * np.pi * 440 * t)
+        cfg_base = nagra.load_config()
+        crests = {}
+        for name in ("four-track", "hall"):
+            cfg = nagra.preset_config(cfg_base, name)
+            y, _ = nagra.render([("probe", sig)], {"A": {}}, [], cfg, np.zeros((1, 2)), 9, sr)
+            mono = 0.5 * (y[:, 0] + y[:, 1])
+            rms = np.sqrt(np.mean(mono ** 2))
+            crests[name] = 20 * np.log10(np.max(np.abs(mono)) / (rms + 1e-20))
+        self.assertLess(crests["four-track"], crests["hall"] - 0.8)
+
+    def test_render_tape_stereo_ending_and_transfer_rejection(self):
+        import json, tempfile
+        from scipy.io import wavfile
+        from soundbench.scripts import render_tape
+        sr = SR
+        t = np.arange(sr * 3) / sr
+        tone = np.zeros(sr * 6, dtype=np.float32)
+        tone[: len(t)] = (0.2 * np.sin(2 * np.pi * 440 * t)).astype(np.float32)
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_p = Path(tmp)
+            stem_wav = tmp_p / "stem.wav"
+            wavfile.write(stem_wav, sr, (tone * (2 ** 31 - 1)).astype("<i4"))
+            out_wav = tmp_p / "out.wav"
+            manifest = {
+                "stems": [{"name": "guitar", "wav": str(stem_wav), "gain_db": 0.0, "pan": -0.4, "room_send": 0.4, "send": 0.5}],
+                "rolls": {"A": {}},
+                "changes": [],
+                "seed": 123,
+                "ir": None,
+                "preset": "closet",
+                "output": str(out_wav),
+                "ending": {"below_median_db": -35, "tail_s": 1.5, "hiss_fade_s": 0.5},
+            }
+            mpath = tmp_p / "m.json"
+            mpath.write_text(json.dumps(manifest))
+            render_tape.main([str(mpath)])
+            rate, pcm = wavfile.read(out_wav)
+            self.assertEqual(rate, sr)
+            self.assertEqual(pcm.ndim, 2)
+            self.assertEqual(pcm.shape[1], 2)
+            self.assertFalse(np.array_equal(pcm[:, 0], pcm[:, 1]))
+            # Transfer stereo layer is mono-only
+            manifest["transfer"] = True
+            mpath.write_text(json.dumps(manifest))
+            with self.assertRaisesRegex(ValueError, "mono tape presets"):
+                render_tape.main([str(mpath)])
+
+    def test_sunlit_targets_load_and_compare(self):
+        from soundbench.scripts import mix_targets
+        album = mix_targets.load_targets()
+        self.assertIn("bands_2000_4000_db", album)
+        for p in ("four-track", "closet", "hall"):
+            t = mix_targets.load_targets(preset=p)
+            self.assertIn("side_mid_db", t)
+            self.assertIn("lra_lu", t)
+            self.assertIn("rt60_s", t)
+        rows = mix_targets.compare_to_targets(
+            {"bands_40_125_db": -6.5, "low_side_mid_db": -12.0}, album
+        )
+        by_key = {r["metric"]: r for r in rows}
+        self.assertTrue(by_key["bands_40_125_db"]["in_band"])
+        self.assertTrue(by_key["low_side_mid_db"]["in_band"])
+
+    def test_shape_room_ir_preserves_stereo_correlation_and_flat_lr4_crossover(self):
+        sr = 24_000
+        rng = np.random.default_rng(17)
+        t = np.arange(sr * 2) / sr
+        base = rng.normal(size=len(t)) * np.exp(-t * np.log(1000) / 0.5)
+        side = rng.normal(size=len(t)) * np.exp(-t * np.log(1000) / 0.5) * 0.3
+        ir = np.column_stack((base + side, base - side))
+        corr_in = float(np.corrcoef(ir[:, 0], ir[:, 1])[0, 1])
+        # Both lengthening (0.5 -> 1.2) and shortening (0.5 -> 0.25) preserve high correlation.
+        for target in (1.2, 0.25):
+            shaped = nagra.shape_room_ir(ir, rt60_s=target, sr=sr)
+            corr_out = float(np.corrcoef(shaped[:, 0], shaped[:, 1])[0, 1])
+            self.assertGreater(corr_out, corr_in - 0.05)
+        # LR4 crossover sums 0.00 dB flat at fc when ratio=1 (verified directly on impulse).
+        fc = 2000.0
+        imp = np.zeros(4096); imp[0] = 1.0
+        lp2 = nagra.butter_sos(2, fc, "lowpass", sr)
+        hp2 = nagra.butter_sos(2, fc, "highpass", sr)
+        from scipy.signal import sosfilt
+        summed = sosfilt(lp2, sosfilt(lp2, imp)) + sosfilt(hp2, sosfilt(hp2, imp))
+        mag_db = 20 * np.log10(np.abs(np.fft.rfft(summed)) + 1e-30)
+        self.assertLess(float(np.max(np.abs(mag_db))), 0.05)
+
+    def test_bformat_decoding_respects_fuma_and_ambix_axes(self):
+        import tempfile
+        from scipy.io import wavfile
+        sr = SR
+        n = sr // 2
+        t = np.arange(n) / sr
+        sig = np.exp(-t * 15) * np.sin(2 * np.pi * 500 * t)
+        # Pure front (W + X, zero Y) in FuMa must decode to identical L and R.
+        fuma_front = np.column_stack((sig, sig, np.zeros(n), np.zeros(n)))
+        fuma_side = np.column_stack((sig, np.zeros(n), sig, np.zeros(n)))
+        ambix_front = np.column_stack((sig, np.zeros(n), np.zeros(n), sig))
+        with tempfile.TemporaryDirectory() as tmp:
+            p1, p2, p3 = Path(tmp) / "ff.wav", Path(tmp) / "fs.wav", Path(tmp) / "af.wav"
+            for p, arr in ((p1, fuma_front), (p2, fuma_side), (p3, ambix_front)):
+                wavfile.write(p, sr, arr.astype(np.float32))
+            y_ff = nagra.room_ir_stereo(p1, 0.0, sr, bformat="fuma")
+            y_fs = nagra.room_ir_stereo(p2, 0.0, sr, bformat="fuma")
+            y_af = nagra.room_ir_stereo(p3, 0.0, sr, bformat="ambix")
+            np.testing.assert_allclose(y_ff[:, 0], y_ff[:, 1], atol=1e-6)
+            np.testing.assert_allclose(y_af[:, 0], y_af[:, 1], atol=1e-6)
+            self.assertGreater(np.linalg.norm(y_fs[:, 0] - y_fs[:, 1]), 0.3)
+            # Mono IR file stays 1D so _ensure_stereo_ir decorrelates it to stereo.
+            pm = Path(tmp) / "mono.wav"
+            wavfile.write(pm, sr, sig.astype(np.float32))
+            ir_m = nagra.room_ir_stereo(pm, 0.0, sr)
+            self.assertEqual(ir_m.ndim, 1)
+            ir_st = nagra._ensure_stereo_ir(ir_m, {"stereo_width": 0.7}, np.random.default_rng(1), sr)
+            self.assertGreater(np.linalg.norm(ir_st[:, 0] - ir_st[:, 1]), 0.1)
+
+    def test_bus_compressor_attack_invariant_to_preceding_silence(self):
+        sr = SR
+        t_cfg = {"comp_ratio": 2.5, "comp_threshold_db": -20.0, "comp_attack_ms": 25.0, "comp_release_ms": 220.0}
+        step = np.full((sr // 2, 2), 0.3, dtype=np.float64)
+        padded = np.vstack((np.zeros((sr, 2), dtype=np.float64), step))
+        y_start = nagra._bus_compress_stereo(step, t_cfg, sr)
+        y_after = nagra._bus_compress_stereo(padded, t_cfg, sr)[sr:]
+        np.testing.assert_allclose(y_start, y_after, atol=1e-12)
+
+    def test_spring_send_echo_trains_dominate_and_disperse(self):
+        sr = SR
+        from scipy.signal import group_delay, sosfilt
+        disp = nagra._allpass_dispersion_sos(sr, n_sections=24, f_center=1700.0, radius=0.86)
+        freqs = np.linspace(300.0, 4000.0, 200)
+        gd_tot = np.zeros_like(freqs)
+        for sec in disp:
+            _, gd = group_delay((sec[:3], sec[3:]), w=freqs, fs=sr)
+            gd_tot += gd
+        spread_ms = float((np.max(gd_tot) - np.min(gd_tot)) / sr * 1000.0)
+        self.assertGreater(spread_ms, 5.0)
+        ir = nagra.reverb_send_ir({"kind": "spring", "rt60_s": 1.2, "width": 0.55}, np.random.default_rng(42), sr)
+        self.assertTrue(np.all(np.isfinite(ir)))
+        self.assertAlmostEqual(np.sqrt(np.sum(ir ** 2) / 2), 1.0, places=5)
+
 
 if __name__ == "__main__":
     unittest.main()
