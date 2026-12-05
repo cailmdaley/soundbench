@@ -37,7 +37,7 @@ The playing sheet under `references/` documents each instrument's controls and p
 | `castanyoles` | 60 | `default`: fitted to orchestral castanets | Approved, on Era. Mallorcan construction is not established. |
 | `ximbomba` | 48 | `default`: fitted to a Mallorcan ximbomba; `austria`: an Austrian friction drum whose hand lifts between strokes | On Era (`default`). Local authenticity isn't established. |
 | `drums` | 36 | `default`: modelled kit; `open`: an undamped kick; `rock`: fitted to a recorded rock kit; `tucker`: mallets on an unmuffled kick, low floor tom and loose snare, no cymbals | Brushes and cymbals approximate; no listening approval recorded. |
-| `tambourine` | 60 | `default`: a concert tambourine's jingles and head, fitted to recordings | Not yet heard; checked by measurement against recordings. Shake, palm, roll and fingertip tap; the tap isn't fitted. |
+| `tambourine` | 60 | `default`: brass jingles with dry friction and post-stroke hand arrest, plus a damped modal head, fitted to recordings | Not yet heard; checked by measurement against recordings. Shake, palm, roll and fingertip tap; the tap isn't fitted. |
 | `shaker` | 60 | `default`: a small bead shaker, fitted to recordings, whose pull lands softer and later than its push | Not yet heard; checked by measurement against recordings. Shake and roll only. |
 | `handclaps` | 60 | `default`: a small group, fitted to solo and group claps; `clappers` and `timing_ms` set the group | Not yet heard; checked by measurement against recordings. Quiet at default gain; one clap style. |
 | `glockenspiel` | 84 | `default`: hard plastic mallets, fitted to recorded notes | Not yet heard; checked by measurement against recordings. MIDI 72–112; no dampers; one mallet at one fitted dynamic. |

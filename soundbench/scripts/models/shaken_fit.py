@@ -46,26 +46,36 @@ from soundbench.scripts.models import shaken
 SR = 48000
 HIGH = butter(4, 1500, "highpass", fs=SR, output="sos")
 LOW = butter(4, 1500, "lowpass", fs=SR, output="sos")
+HEAD = butter(4, [150, 1500], "bandpass", fs=SR, output="sos")
 
 
-def align(y, seconds=1.2):
+def align(y, seconds=1.2, backtrack=True):
     """The gesture from 20 ms before its onset, `seconds` long.
 
-    The onset is where the 10-ms level above 1.5 kHz first comes within 20 dB
-    of its peak: handling noise below that doesn't count. A recording trimmed
-    closer than 20 ms before its onset is padded with silence. Recordings and
-    the model's renders are aligned the same way (a silent render from its start)."""
+    For isolated hits and shakes (`backtrack=True`), the onset is found by
+    backtracking from the peak of the 10-ms high-band level to the last frame
+    below -20 dB of that peak, ignoring earlier handling rattles. For held
+    rolls (`backtrack=False`), the onset is the first frame within 20 dB of the
+    peak. Recordings and renders are aligned the same way."""
     frames = np.sqrt(np.maximum(uniform_filter1d(sosfiltfilt(HIGH, y)**2, 480), 0))
-    onset = int(np.argmax(frames >= frames.max()*.1))
+    peak = frames.max()
+    if peak <= 0:
+        onset = 0
+    elif backtrack:
+        pk = int(frames.argmax())
+        pre = np.flatnonzero(frames[:pk+1] < peak*.1)
+        onset = int(pre[-1]+1) if len(pre) else 0
+    else:
+        onset = int(np.argmax(frames >= peak*.1))
     lead = int(.02*SR)
     y = np.r_[np.zeros(max(0, lead-onset)), y[max(0, onset-lead):]]
     return np.r_[y, np.zeros(max(0, int(seconds*SR)-len(y)))][:int(seconds*SR)]
 
 
-def load(path):
+def load(path, backtrack=True, seconds=1.2):
     y, sr = sf.read(path, always_2d=True)
     y = y.mean(1)
-    return align(resample_poly(y, SR, sr) if sr != SR else y)
+    return align(resample_poly(y, SR, sr) if sr != SR else y, seconds=seconds, backtrack=backtrack)
 
 
 def envelope(y, sos, frame=.005):
@@ -99,8 +109,8 @@ def colour(y):
     return levels-levels.mean(), float(np.mean(peaks))
 
 
-def features(y):
-    hi, lo = envelope(y, HIGH), envelope(y, LOW)
+def features(y, low_sos=LOW):
+    hi, lo = envelope(y, HIGH), envelope(y, low_sos)
     shape, tonality = colour(y)
     return dict(high=hi, low=lo, grain=graininess(y), shape=shape, tonality=tonality)
 
@@ -154,19 +164,21 @@ def resonances(ys, lo_hz, hi_hz, count, start=.1, end=.5):
 
 
 PARAMS = {  # name: (section, key, log-scaled, lower, upper)
-    "rate": ("particles", "rate", True, 100., 1e6),
+    "rate": ("particles", "rate", True, 1e3, 5e5),
     "decay_ms": ("particles", "decay_ms", True, 3., 400.),
     "rest": ("particles", "rest", True, 1e-5, 1.),
+    "friction": ("particles", "friction", True, 1e-2, 5.),
+    "arrest": ("hand", "arrest", True, .1, 80.),
     "ring": ("particles", "t60", True, .005, 3.),
     "spread_cents": ("particles", "spread_cents", False, 0., 600.),
-    "shell_gain": ("particles", "shell_gain", True, 1e-3, 10.),
-    "stroke_ms": ("hand", "stroke_ms", True, 2., 120.),
-    "velocity_exponent": ("hand", "velocity_exponent", False, .5, 6.),
+    "shell_gain": ("particles", "shell_gain", True, 1e-4, 10.),
+    "stroke_ms": ("hand", "stroke_ms", True, 6., 120.),
+    "velocity_exponent": ("hand", "velocity_exponent", False, .5, 4.5),
     "roll_level": ("hand", "roll_level", True, .05, 4.),
     "head_gain": ("head", "gain", True, 1e-3, 1e3),
     "jingle_energy": ("head", "jingle_energy", True, .05, 100.),
     "palm_ms": ("head", "palm_ms", True, .3, 10.),
-    "palm_velocity_exponent": ("head", "velocity_exponent", False, .5, 6.),
+    "palm_velocity_exponent": ("head", "velocity_exponent", False, .5, 4.5),
     "head_ring": ("head", "t60", True, .05, 3.),
 }
 
@@ -193,49 +205,85 @@ def apply(x, names, c):
 
 def render_take(take, c, seconds=1.2):
     rows = [dict(time=.1, off=.1+take.get("hold", .1), pitch=take["pitch"], velocity=take["velocity"])]
-    return align(shaken.render(rows, seconds+.1, c), seconds)
+    return align(shaken.render(rows, seconds+.1, c), seconds, backtrack=take["pitch"] != 62)
 
 
-def loss(c, takes, targets, level_offset):
+def loss(c, takes, targets, level_offset, low_sos=LOW, rendered=None):
     total = 0.
-    for take, target in zip(takes, targets):
-        y = render_take(take, c)
-        f = features(y)
-        for band, weight in (("high", 1.), ("low", .5)):
-            a, b = f[band]+level_offset, target[band]
-            use = (a > -90) | (b > -90)
-            total += weight*np.mean(np.clip(np.abs(a[use]-b[use]), 0, 30)**2)
+    for idx, (take, target) in enumerate(zip(takes, targets)):
+        f = rendered[idx] if rendered is not None else features(render_take(take, c), low_sos=low_sos)
+        offset = level_offset[take.get("group", "default")] if isinstance(level_offset, dict) else level_offset
+        floor_db = take.get("floor_db")
+        n_frames = int(take.get("eval_seconds", 1.2)/.005)
+        for band, weight in (("high", 1.), ("low", take.get("low_weight", .5))):
+            if weight <= 0:
+                continue
+            a, b = f[band][:n_frames]+offset, target[band][:n_frames]
+            if floor_db is not None:
+                floor = b.max()-floor_db
+                ac, bc = np.maximum(a, floor), np.maximum(b, floor)
+                use = (ac > floor) | (bc > floor)
+                if use.any():
+                    total += weight*np.mean(np.clip(np.abs(ac[use]-bc[use]), 0, 30)**2)
+            else:
+                use = (a > -90) | (b > -90)
+                total += weight*np.mean(np.clip(np.abs(a[use]-b[use]), 0, 30)**2)
         total += 4*(f["grain"]-target["grain"])**2
-        total += np.mean(np.clip(np.abs(f["shape"]-target["shape"]), 0, 20)**2)
-        total += 4*(f["tonality"]-target["tonality"])**2
+        if take.get("colour_weight", 1.) > 0:
+            total += take.get("colour_weight", 1.)*np.mean(np.clip(np.abs(f["shape"]-target["shape"]), 0, 20)**2)
+            total += 4*take.get("colour_weight", 1.)*(f["tonality"]-target["tonality"])**2
     return total/len(takes)
 
 
 class Objective:
     """The training loss of a parameter vector; picklable for parallel workers.
 
-    The recordings' absolute level is unknown: one offset, re-estimated from the
-    loudest train take's high-band peak, aligns every take."""
+    The recordings' absolute level is unknown: one offset per source group,
+    re-estimated from that group's loudest train take's high-band peak, aligns
+    every take."""
 
-    def __init__(self, names, c, takes, targets, train):
-        self.names, self.c, self.takes, self.targets, self.train = names, c, takes, targets, train
+    def __init__(self, names, c, takes, targets, train, low_sos=LOW):
+        self.names, self.c, self.takes, self.targets, self.train, self.low_sos = names, c, takes, targets, train, low_sos
+
+    def _offsets_from(self, feats):
+        groups = {}
+        for k, i in enumerate(self.train):
+            g = self.takes[i].get("group", "default")
+            groups.setdefault(g, []).append((k, i))
+        offsets = {}
+        for g, pairs in groups.items():
+            # Align each recording session on its active high-band frames (> peak - 20 dB)
+            # rather than one 5-ms transient spike.
+            diffs = []
+            for k, i in pairs:
+                n_frames = int(self.takes[i].get("eval_seconds", 1.2)/.005)
+                b = self.targets[i]["high"][:n_frames]
+                a = feats[k]["high"][:n_frames]
+                act = b > b.max()-20
+                if act.any():
+                    diffs.append(b[act]-a[act])
+            offsets[g] = float(np.median(np.concatenate(diffs))) if diffs else 0.
+        return offsets if len(offsets) > 1 or "default" not in offsets else offsets["default"]
 
     def offset(self, c):
-        i = max(self.train, key=lambda i: self.targets[i]["high"].max())
-        return float(self.targets[i]["high"].max()-features(render_take(self.takes[i], c))["high"].max())
+        feats = [features(render_take(self.takes[i], c), low_sos=self.low_sos) for i in self.train]
+        return self._offsets_from(feats)
 
     def __call__(self, x):
         trial = apply(x, self.names, self.c)
-        return loss(trial, [self.takes[i] for i in self.train], [self.targets[i] for i in self.train], self.offset(trial))
+        feats = [features(render_take(self.takes[i], trial), low_sos=self.low_sos) for i in self.train]
+        offsets = self._offsets_from(feats)
+        return loss(trial, [self.takes[i] for i in self.train], [self.targets[i] for i in self.train], offsets, low_sos=self.low_sos, rendered=feats)
 
 
 def equalize(c, objective, rounds=4):
     """Scale each mode's weight by the train takes' mean colour error in its band."""
     c = copy.deepcopy(c)
     p = c["particles"]
-    real = np.mean([objective.targets[i]["shape"] for i in objective.train], axis=0)
+    colour_train = [i for i in objective.train if objective.takes[i].get("colour_weight", 1.) > 0] or objective.train
+    real = np.mean([objective.targets[i]["shape"] for i in colour_train], axis=0)
     for _ in range(rounds):
-        model = np.mean([features(render_take(objective.takes[i], c))["shape"] for i in objective.train], axis=0)
+        model = np.mean([features(render_take(objective.takes[i], c), low_sos=objective.low_sos)["shape"] for i in colour_train], axis=0)
         error = np.clip(real-model, -12, 12)
         for prefix in ("", "shell_"):
             band = np.clip(np.searchsorted(EDGES, p[prefix+"frequencies"])-1, 0, len(error)-1)
@@ -260,54 +308,67 @@ def main(argv=None):
     for take in takes:
         n = seen[take["pitch"]] = seen.get(take["pitch"], -1)+1
         take.setdefault("held_out", n % 3 == 1)
-    audio = [load(t["path"]) for t in takes]
+    audio = [load(t["path"], backtrack=t["pitch"] != 62) for t in takes]
     train = [i for i, t in enumerate(takes) if not t["held_out"]]
+    low_sos = HEAD if a.instrument == "tambourine" else LOW
     pt = c["particles"]
-    f, t60, w = resonances([audio[i] for i in train], 1500, 20000, a.modes)
+    colour_train = [i for i in train if takes[i].get("colour_weight", 1.) > 0] or train
+    f, t60, w = resonances([audio[i] for i in colour_train], 2500 if a.instrument == "tambourine" else 1500, 20000, a.modes, .02, .25)
     pt.update(frequencies=f, t60=t60, weights=w)
-    names = ["rate", "decay_ms", "rest", "ring", "spread_cents", "stroke_ms", "velocity_exponent"]
+    if a.instrument == "tambourine":
+        names = ["rate", "decay_ms", "friction", "arrest", "ring", "spread_cents", "stroke_ms", "velocity_exponent", "shell_gain"]
+    else:
+        names = ["rate", "decay_ms", "rest", "ring", "spread_cents", "stroke_ms", "velocity_exponent"]
     # A roll's energy relative to a shake is fitted only when both were recorded.
     if {60, 62} <= {takes[i]["pitch"] for i in train}:
         names.append("roll_level")
     if a.instrument == "tambourine":
-        palms = [audio[i] for i in train if takes[i]["pitch"] == 61]
-        # The head's own ring, before the recordings' room and handling floor.
-        hf, ht, hw = resonances(palms, 80, 1500, 6, .02, .2)
+        palms = [audio[i] for i in train if takes[i]["pitch"] == 61 and takes[i].get("low_weight", .5) > 0]
+        # The head's own ring (150-1500 Hz), before the recordings' room and handling floor.
+        hf, ht, hw = resonances(palms, 150, 1500, 6, .02, .25)
         c["head"].update(frequencies=hf, t60=ht, weights=hw)
         names += ["head_gain", "jingle_energy", "palm_ms", "palm_velocity_exponent", "head_ring"]
     else:
         names += ["shell_gain"]
-    targets = [features(y) for y in audio]
+    targets = [features(y, low_sos=low_sos) for y in audio]
     # Start with the objects rattling for a few tenths of a second and settling.
-    c["particles"].update(decay_ms=100., rest=.01)
+    saved_jitter = (c["hand"]["level_db"], c["hand"]["timing_ms"])
+    if a.instrument == "tambourine":
+        c["particles"].update(decay_ms=80., friction=.35)
+        c["hand"].update(arrest=6., stroke_ms=12., roll_level=.3, level_db=0., timing_ms=0.)
+        c["head"].update(jingle_energy=1.5)
+    else:
+        c["particles"].update(decay_ms=100., rest=.01)
     def start(n):
         if n in ("ring", "head_ring"):
             return 0.
         v = c[PARAMS[n][0]][PARAMS[n][1]]
         return math.log(v) if PARAMS[n][2] else v
     x0 = np.array([start(n) for n in names])
-    objective = Objective(names, c, takes, targets, train)
+    objective = Objective(names, c, takes, targets, train, low_sos=low_sos)
     bounds = [(math.log(PARAMS[n][3]), math.log(PARAMS[n][4])) if PARAMS[n][2] else PARAMS[n][3:] for n in names]
     # A global search (the loss has many local minima: a short rattle with a long
     # ring can mimic a long rattle with a short one), then a local polish.
     found = differential_evolution(objective, bounds, x0=np.clip(x0, *np.array(bounds).T), maxiter=a.iterations,
-                                   popsize=10, tol=1e-3, seed=1, polish=False, workers=-1, updating="deferred")
+                                   popsize=8, tol=1e-3, seed=1, polish=False, workers=-1, updating="deferred", disp=True)
     result = minimize(objective, found.x, method="Nelder-Mead", options=dict(maxiter=600, xatol=1e-3, fatol=1e-3))
     evaluations = found.nfev+result.nfev
     c = apply(result.x, names, c)
     c = equalize(c, objective)
     gain = objective.offset(c)
     def score(indices):
-        return float(loss(c, [takes[i] for i in indices], [targets[i] for i in indices], gain)) if indices else None
+        return float(loss(c, [takes[i] for i in indices], [targets[i] for i in indices], gain, low_sos=low_sos)) if indices else None
     held = [i for i, t in enumerate(takes) if t["held_out"]]
     report = dict(instrument=a.instrument, fitted=names, loss_train=score(train), loss_held_out=score(held),
-                  start_loss=objective(x0), evaluations=evaluations, particles=c["particles"], hand=c["hand"],
+                  start_loss=objective(x0), evaluations=evaluations, particles=c["particles"], hand=copy.deepcopy(c["hand"]),
                   head=c.get("head"), takes=[dict(path=t["path"], pitch=t["pitch"], velocity=t["velocity"],
                   held_out=t["held_out"], grain=targets[i]["grain"],
-                  model_grain=features(render_take(t, c))["grain"]) for i, t in enumerate(takes)])
+                  model_grain=features(render_take(t, c), low_sos=low_sos)["grain"]) for i, t in enumerate(takes)])
+    figure(a.out/"figure.png", takes, audio, c, gain, low_sos=low_sos)
+    c["hand"]["level_db"], c["hand"]["timing_ms"] = saved_jitter
+    report["hand"] = c["hand"]
     (a.out/"report.json").write_text(json.dumps(report, indent=1))
     write_preset(a.out/"preset.toml", c)
-    figure(a.out/"figure.png", takes, audio, c, gain)
     print(json.dumps({k: report[k] for k in ("loss_train", "loss_held_out", "start_loss", "evaluations")}, indent=1))
     return 0
 
@@ -322,25 +383,26 @@ def write_preset(path, c):
     path.write_text("\n".join(lines))
 
 
-def figure(path, takes, audio, c, gain):
+def figure(path, takes, audio, c, gain, low_sos=LOW):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     from scipy.signal import stft
     fig, ax = plt.subplots(len(takes), 3, figsize=(17, 2.6*len(takes)), squeeze=False)
     for row, take, real in zip(ax, takes, audio):
-        model = render_take(take, c)*10**(gain/20)
+        g = gain[take.get("group", "default")] if isinstance(gain, dict) else gain
+        model = render_take(take, c)*10**(g/20)
         for a, y, title in ((row[0], real, f"{Path(take['path']).stem}{' (held out)' if take['held_out'] else ''}"), (row[1], model, f"model: key {take['pitch']}, velocity {take['velocity']}")):
             f, t, z = stft(y, SR, nperseg=1024, noverlap=1024-128)
             P = 20*np.log10(np.abs(z)+1e-9)
             a.pcolormesh(t, f, P, vmin=P.max()-90, vmax=P.max(), shading="auto", cmap="magma")
             a.set(yscale="symlog", ylim=(100, 22000), title=title)
-        fr, fm = features(real), features(model)
+        fr, fm = features(real, low_sos=low_sos), features(model, low_sos=low_sos)
         t = np.arange(len(fr["high"]))*.005
         row[2].plot(t, fr["high"], "k", lw=.8, label=f"recording >1.5 kHz (grain {fr['grain']:.1f} dB)")
         row[2].plot(t, fm["high"], "tab:orange", lw=.8, label=f"model >1.5 kHz (grain {fm['grain']:.1f} dB)")
-        row[2].plot(t, fr["low"], "k:", lw=.8, label="recording <1.5 kHz")
-        row[2].plot(t, fm["low"], ":", c="tab:orange", lw=.8, label="model <1.5 kHz")
+        row[2].plot(t, fr["low"], "k:", lw=.8, label="recording low")
+        row[2].plot(t, fm["low"], ":", c="tab:orange", lw=.8, label="model low")
         top = max(fr["high"].max(), fm["high"].max())
         row[2].set(ylim=(top-80, top+5), xlabel="s", ylabel="dB")
         row[2].legend(fontsize=6)
