@@ -113,7 +113,7 @@ class KitTests(unittest.TestCase):
         self.assertIn("drums", STEREO_INSTRUMENTS)
 
     def test_all_presets_forte_no_clipping(self):
-        for name in ("default", "open", "rock"):
+        for name in ("default", "open", "rock", "tucker"):
             path = ROOT/f"presets/drums/{name}.toml"
             c = load_config(path)
             for p in (36, 38, 42, 46, 60):

@@ -222,7 +222,7 @@ files = [
 ]
 basis = "Mallets on an unmuffled, unported bass drum, a floor tom and a loose-wired snare, in the manner of Moe Tucker's standing mallet kit. Bass-drum tuning, gain, ring, hardness and beater, floor-tom tuning, ring and gain, and snare gain fitted to the band tables and ring of her drums on the htdemucs drum stems of The Velvet Underground & Nico (1967): I'm Waiting for the Man 0:20-1:10 and Heroin 1:40-2:20; mallet and wire level then set by a scan to the same stems' 1-4 kHz bands"
 sources = []
-limits = "Measured from a lossy transcode of the LP through source separation, which leaks the Heroin drone at 70-85 Hz into the stem. On both records every beat is the same stroke, so the backbeat's 11 dB lift over the bass drum is a choice, not a measurement. The model's strokes are darker above 300 Hz and its beat rings about 55 ms in 150-400 Hz where the records' ring 25 ms (WFTM) and 165 ms (Heroin)."
+limits = "Measured from a lossy transcode of the LP through source separation, which leaks the Heroin drone at 70-85 Hz into the stem. On both records every beat is the same stroke, so the backbeat's 11 dB lift over the bass drum is a choice, not a measurement. On a kick-with-tom-and-snare backbeat pattern, the preset is darker than I'm Waiting for the Man at 300-1000 Hz (by ~6 dB) and 4-16 kHz (by ~13 dB) while matching 1-4 kHz within 2 dB, and brighter than Heroin above 1 kHz (by ~3 dB at 1-2 kHz, ~9 dB at 2-4 kHz, and ~10 dB at 4-16 kHz, where Heroin's stem rolls off steeply). Its beat rings about 55 ms in 150-400 Hz where the records ring 25 ms (WFTM) and 165 ms (Heroin)."
 
 [[sets]]
 name = "Drum machines"

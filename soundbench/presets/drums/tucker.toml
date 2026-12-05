@@ -6,7 +6,7 @@ inherits = "default"
 # stems): the strokes' energy sits around 100-300 Hz with little under 60 Hz.
 
 [engine]
-output_gain = 0.58
+output_gain = 0.48
 
 [kick]
 fundamental_hz = 107.0
