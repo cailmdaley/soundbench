@@ -93,7 +93,7 @@ files = [
     "electric-guitar/tremolo.toml",
     "electric-guitar/twelve-string.toml",
 ]
-basis = "Differentiable dry string/pickup fits to EGFxSet Clean Bridge and Neck notes; speaker open-back resonance, mid-scoop and 4.2-5.0 kHz cone-breakup presence peak calibrated to Guitar-TECHS DI-to-amp transfer functions; bright top-boost voicing, valve drive/sag, hollow-body modes, optical tremolo, dispersive spring tank, ostrich tuning and twelve-string course pairing are physical/design priors"
+basis = "Differentiable dry string/pickup fits to EGFxSet Clean Bridge and Neck notes; speaker `combo-10-presence` adapts the Guitar-TECHS P1 DI-to-amp transfer-function fit (tightened 7.2 kHz roll-off); `combo-10`/`combo-12`/`open-back`, bright top-boost voicing, valve drive/sag, hollow-body modes, optical tremolo, dispersive spring tank, ostrich tuning and twelve-string course pairing are physical/design priors"
 limits = "EGFxSet records a Fender Stratocaster; bright top-boost voicing, valve saturation, spring tank, hollow-body coupling, ostrich micro-detuning and twelve-string companion courses are physical/design priors, not authenticated historical gear."
 
 [[sets.sources]]

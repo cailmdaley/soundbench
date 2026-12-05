@@ -12,5 +12,5 @@ drive = 1.25
 asymmetry = 0.12
 sag = 0.1
 tone = 0.78
-bright = 0.85
-speaker = "combo-10"
+bright = 0.78
+speaker = "combo-10-presence"

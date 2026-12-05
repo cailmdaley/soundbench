@@ -21,6 +21,12 @@ CONFIG = ROOMS / "amplifier.toml"
 
 SPEAKER_PRESETS = {
     "combo-10": dict(
+        highpass_hz=125.0, resonance_hz=165.0, resonance_db=3.2, resonance_q=1.1,
+        mid_dip_hz=535.0, mid_dip_db=-2.6, mid_dip_q=0.85,
+        presence_hz=3200.0, presence_db=2.2, presence_q=1.0,
+        lowpass_hz=5600.0, lowpass_order=3,
+    ),
+    "combo-10-presence": dict(
         highpass_hz=155.0, resonance_hz=162.0, resonance_db=6.0, resonance_q=1.1,
         mid_dip_hz=1350.0, mid_dip_db=-5.5, mid_dip_q=0.75,
         presence_hz=4400.0, presence_db=9.5, presence_q=1.1,
@@ -141,16 +147,17 @@ def tone_stack_stage(y, tone=0.65, bright=0.0, sr=SR):
     base = sosfilt(np.vstack(sos_parts), y, axis=1)
 
     b_arr = np.asarray(bright, dtype=np.float64)
+    tb_full = np.vstack([
+        _highshelf_sos(3400.0, 12.0, slope=0.85, sr=sr),
+        _peaking_sos(5400.0, 6.5, 1.3, sr=sr),
+    ])
     if b_arr.ndim == 0:
         b_val = float(np.clip(b_arr, 0.0, 1.0))
         if b_val <= 1e-6:
             return base[0] if mono else base
-        # Continuous top-boost treble/presence circuit (Vox Top-Boost / Fender bright cap)
-        tb_sos = np.vstack([
-            _highshelf_sos(3400.0, 12.0 * b_val, slope=0.85, sr=sr),
-            _peaking_sos(5400.0, 6.5 * b_val, 1.3, sr=sr),
-        ])
-        out = sosfilt(tb_sos, base, axis=1)
+        # Linear dry/wet blend matches the per-sample CC75 path identically at every value.
+        boosted = sosfilt(tb_full, base, axis=1)
+        out = base * (1.0 - b_val) + boosted * b_val
         return out[0] if mono else out
 
     if b_arr.shape != (n,):
@@ -158,11 +165,6 @@ def tone_stack_stage(y, tone=0.65, bright=0.0, sr=SR):
     b_arr = np.clip(b_arr, 0.0, 1.0)
     if float(np.max(b_arr)) <= 1e-6:
         return base[0] if mono else base
-    # Smooth per-sample crossfade between base tone and full top-boost voicing.
-    tb_full = np.vstack([
-        _highshelf_sos(3400.0, 12.0, slope=0.85, sr=sr),
-        _peaking_sos(5400.0, 6.5, 1.3, sr=sr),
-    ])
     boosted = sosfilt(tb_full, base, axis=1)
     out = base * (1.0 - b_arr[None, :]) + boosted * b_arr[None, :]
     return out[0] if mono else out

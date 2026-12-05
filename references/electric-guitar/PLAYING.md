@@ -29,8 +29,8 @@ guitar = 1                       # optional track pin, 1 = highest string
 
 | Preset | Pickup & body | Amp, speaker & effects | Idiom |
 |---|---|---|---|
-| `default` | Bridge-leaning single coil, fitted to EGFxSet Clean Bridge; open bright tone | Clean small valve combo (`combo-10` speaker with Guitar-TECHS calibrated 4.4 kHz presence peak), stays clean on soft picking | Clean jangle (as-fitted) for arpeggios and eighth-note rhythm strums |
-| `bright` | Same bridge pickup as `default` | Small valve combo with Vox/Fender top-boost bright voicing (`bright = 0.85`) | Mix-ready bright jangle with 3–6 kHz chime matching classic combo records |
+| `default` | Bridge-leaning single coil, fitted to EGFxSet Clean Bridge; open bright tone | Clean small valve combo (`combo-10-presence` speaker adapting the Guitar-TECHS P1 4.4 kHz presence peak), stays clean on soft picking | Clean jangle (as-fitted) for arpeggios and eighth-note rhythm strums |
+| `bright` | Same bridge pickup as `default` | Small valve combo with Vox/Fender top-boost bright voicing (`bright = 0.78`) | Mix-ready bright jangle with 3–6 kHz chime matching classic combo records |
 | `hollow` | Neck pickup, fitted to EGFxSet Clean Neck, with subtle hollow-body modal resonance | Warmer valve push (`combo-12` speaker) with soft even-harmonic edge when hit hard | Warm hollow-body rhythm and quiet duet lines |
 | `tremolo` | Clean bridge/middle pickup with mild bite | Open-back combo + optical amplitude tremolo (~4.6 Hz) + dispersive 3-spring reverb | Singing single-note lead lines |
 | `ostrich` | All six strings tuned to D across octaves (`[62, 62, 50, 50, 38, 38]`) with ±2–3 cent chorus detune | Clean-to-warm valve combo | Hypnotic Velvet Underground drone strumming and single-finger barre riffs |
@@ -92,6 +92,6 @@ speed_ms = 24
 
 - Velocities **55–95** stay crystal clean on `default` and `tremolo`; **95–120** gently thicken the small valve amp and engage rectifier sag.
 - On `hollow`, velocities **85–115** bring out its soft even-harmonic edge; keep quiet duet notes around **50–78**.
-- The loudspeaker cabinet carries a calibrated cone-breakup presence peak (~4.2–5.0 kHz) and rolls off cleanly above ~7 kHz, keeping jangle articulate through 3–6 kHz without ultrasonic fizz.
-- Magnetic pickups use traveling-wave spatial comb + Gaussian polepiece aperture + bilinear RLC coil resonance; pickup-to-string magnetic pull ("stratitis"), acoustic cabinet-to-string feedback, and natural harmonics are not modelled.
-- Listening status: dry bridge/neck strings and pickups fitted to EGFxSet Clean, speaker low-resonance/mid-scoop/presence-peak calibrated to Guitar-TECHS DI→amp, bright top-boost/valve/spring/tremolo/hollow-body/12-string settings are physical priors; awaiting human listening verdict.
+- The `combo-10-presence` loudspeaker cabinet carries a ~4.4 kHz cone-breakup presence peak and rolls off cleanly above ~7 kHz, keeping jangle articulate through 3–6 kHz without ultrasonic fizz.
+- Magnetic pickups use traveling-wave spatial comb + Gaussian polepiece aperture + bilinear RLC coil resonance; the two string polarizations share the same pitch (two-stage decay without inter-polarization beating); pickup-to-string magnetic pull ("stratitis"), acoustic cabinet-to-string feedback, and natural harmonics are not modelled.
+- Listening status: dry bridge/neck strings and pickups fitted to EGFxSet Clean, `combo-10-presence` adapts the Guitar-TECHS P1 DI→amp speaker fit, other speakers and bright top-boost/valve/spring/tremolo/hollow-body/12-string settings are physical priors; awaiting human listening verdict.

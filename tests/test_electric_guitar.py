@@ -83,9 +83,18 @@ class AmplifierStageTests(unittest.TestCase):
     def test_speaker_presence_peak_and_tames_high_frequency_fizz(self):
         rng = np.random.default_rng(42)
         noise = rng.standard_normal(SR)
-        cab = speaker_stage(noise, "combo-10")
         f = np.fft.rfftfreq(len(noise), 1.0 / SR)
         sp_in = np.abs(np.fft.rfft(noise)) ** 2
+
+        # Classic combo-10 preserves its warm HF roll-off (used by bowed-strings drone viola).
+        cab10 = speaker_stage(noise, "combo-10")
+        sp10 = np.abs(np.fft.rfft(cab10)) ** 2
+        mid10 = np.mean(sp10[(f >= 400) & (f <= 2000)]) / np.mean(sp_in[(f >= 400) & (f <= 2000)])
+        hi10 = np.mean(sp10[(f >= 8000) & (f <= 16000)]) / np.mean(sp_in[(f >= 8000) & (f <= 16000)])
+        self.assertLess(10 * np.log10(hi10 / mid10), -15.0)
+
+        # Guitar-TECHS-adapted combo-10-presence carries a 4.4 kHz presence peak while taming >10 kHz.
+        cab = speaker_stage(noise, "combo-10-presence")
         sp_out = np.abs(np.fft.rfft(cab)) ** 2
         mid = np.mean(sp_out[(f >= 400) & (f <= 2000)]) / np.mean(sp_in[(f >= 400) & (f <= 2000)])
         pres = np.mean(sp_out[(f >= 3800) & (f <= 5200)]) / np.mean(sp_in[(f >= 3800) & (f <= 5200)])
@@ -98,11 +107,15 @@ class AmplifierStageTests(unittest.TestCase):
         t = np.arange(SR // 2) / SR
         x1 = 0.14 * np.sin(2 * np.pi * 220 * t) * np.exp(-2.0 * t)
         x2 = 0.12 * np.sin(2 * np.pi * 330 * t) * np.exp(-1.8 * t)
-        cfg = load_amp_preset("combo-clean")
+        cfg = load_amp_preset("combo-jangle")
         bright_arr = np.linspace(0.0, 1.0, len(t))
         split = amplify(np.vstack([x1, x2]), cfg, bright=bright_arr)
         joint = amplify(x1 + x2, cfg, bright=bright_arr)
         np.testing.assert_allclose(split.sum(axis=0), joint, atol=1e-11)
+        # Scalar bright and constant per-sample array must match identically.
+        y_scalar = amplify(x1, cfg, bright=0.45)
+        y_const = amplify(x1, cfg, bright=np.full(len(t), 0.45))
+        np.testing.assert_allclose(y_scalar, y_const, atol=1e-12)
 
     def test_tremolo_modulates_envelope(self):
         t = np.arange(SR) / SR
@@ -303,24 +316,37 @@ class ElectricGuitarTests(unittest.TestCase):
         win, hop = 2048, 480
         w = np.hanning(win)
         freqs = np.fft.rfftfreq(win, 1.0 / SR)
+
+        def partial_dips(cfg, s, pitch):
+            y = render(note(0.0, 2.0, pitch, 100, s, 1, let_ring=True), 2.0, config=cfg, bypass_amp=True)[0]
+            f0 = 440.0 * 2.0 ** ((pitch - 69.0) / 12.0)
+            n_frames = (len(y) - win) // hop
+            dips = []
+            for h in range(4, 11):
+                idx = int(np.argmin(np.abs(freqs - f0 * h)))
+                lo, hi = max(1, idx - 2), min(len(freqs) - 1, idx + 3)
+                mag = [float(np.max(np.abs(np.fft.rfft(y[i * hop:i * hop + win] * w))[lo:hi])) for i in range(n_frames)]
+                db = 20.0 * np.log10(np.array(mag) + 1e-12)
+                sub = db[int(0.15 * SR / hop):int(1.7 * SR / hop)]
+                dip = np.minimum(np.maximum.accumulate(sub), np.maximum.accumulate(sub[::-1])[::-1]) - sub
+                dips.append(float(np.max(dip)))
+            return dips
+
         for name in ("default", "hollow"):
             c = self.presets[name]
             for s, pitch in ((1, 67), (2, 62)):
-                y = render(note(0.0, 2.0, pitch, 100, s, 1, let_ring=True), 2.0, config=c, bypass_amp=True)[0]
-                f0 = 440.0 * 2.0 ** ((pitch - 69.0) / 12.0)
-                n_frames = (len(y) - win) // hop
-                dips = []
-                for h in range(4, 11):
-                    idx = int(np.argmin(np.abs(freqs - f0 * h)))
-                    lo, hi = max(1, idx - 2), min(len(freqs) - 1, idx + 3)
-                    mag = [float(np.max(np.abs(np.fft.rfft(y[i * hop:i * hop + win] * w))[lo:hi])) for i in range(n_frames)]
-                    db = 20.0 * np.log10(np.array(mag) + 1e-12)
-                    sub = db[int(0.15 * SR / hop):int(1.7 * SR / hop)]
-                    dip = np.minimum(np.maximum.accumulate(sub), np.maximum.accumulate(sub[::-1])[::-1]) - sub
-                    dips.append(float(np.max(dip)))
-                # No coherent sweep across adjacent partials H4..H9; median dip near 0 dB.
+                dips = partial_dips(c, s, pitch)
                 self.assertLess(max(dips[:6]), 3.0, (name, s, pitch, dips))
                 self.assertLess(float(np.median(dips)), 1.5, (name, s, pitch, dips))
+
+        # Positive control: detuned slow second polarization must trigger the same diagnostic.
+        c_pos = copy.deepcopy(self.presets["default"])
+        c_pos["strings"]["polarization_cents"] = [2.5] * 6
+        c_pos["strings"]["polarization_rate"] = [0.22] * 6
+        c_pos["strings"]["polarization_mix"] = [0.15] * 6
+        dips_pos = partial_dips(c_pos, 1, 67)
+        self.assertGreater(max(dips_pos[:6]), 8.0, dips_pos)
+        self.assertGreater(float(np.median(dips_pos)), 5.0, dips_pos)
 
     def test_bright_top_boost_preset_and_cc75(self):
         # Bright voicing boosts 3-6 kHz energy cleanly over default while suppressing >8 kHz fizz.

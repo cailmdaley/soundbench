@@ -315,11 +315,11 @@ tone = 1.0
 tone_min_hz = 480.0
 
 [amp]
-preset = "combo-clean"
+preset = "combo-jangle"
 input_gain = 18.0
 drive = 1.2
 asymmetry = 0.12
 sag = 0.1
 tone = 0.72
 bright = 0.0
-speaker = "combo-10"
+speaker = "combo-10-presence"

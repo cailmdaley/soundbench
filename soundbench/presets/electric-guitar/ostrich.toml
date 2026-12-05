@@ -45,13 +45,13 @@ weights = [
 tone = 0.92
 
 [amp]
-preset = "combo-clean"
+preset = "combo-jangle"
 input_gain = 16.0
 drive = 2.0
 asymmetry = 0.16
 sag = 0.18
 tone = 0.62
-speaker = "combo-10"
+speaker = "combo-10-presence"
 
 [engine]
 output_gain = 1.6
