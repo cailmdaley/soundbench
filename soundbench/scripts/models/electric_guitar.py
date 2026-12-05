@@ -138,7 +138,7 @@ def load_config(path=CONFIG):
         raise ValueError("invalid pickup RLC or tone parameters")
     allowed_amp = {
         "preset", "bypass", "input_gain", "drive", "asymmetry", "sag",
-        "sag_threshold", "sag_attack_ms", "sag_release_ms", "tone", "speaker",
+        "sag_threshold", "sag_attack_ms", "sag_release_ms", "tone", "bright", "speaker",
         "output_trim", "tremolo", "spring",
     }
     if not isinstance(a, dict) or (set(a) - allowed_amp):
@@ -331,7 +331,7 @@ def _hollow_body(force_2d, body_cfg, sr=SR):
 
 
 def render(events, seconds, owners=1, config=None, *,
-           bypass_amp=False, tone=None, drive=None, input_gain=None,
+           bypass_amp=False, tone=None, drive=None, input_gain=None, bright=None,
            tremolo_depth=None, tremolo_rate_hz=None, spring_mix=None):
     """Render 11-column guitar events through waveguides, magnetic pickups and amp.
 
@@ -584,6 +584,7 @@ def render(events, seconds, owners=1, config=None, *,
             out, c["amp"], sr=SR,
             drive=drive,
             input_gain=input_gain,
+            bright=bright,
             tremolo_depth=tremolo_depth,
             tremolo_rate_hz=tremolo_rate_hz,
             spring_mix=spring_mix,

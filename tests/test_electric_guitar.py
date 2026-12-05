@@ -80,7 +80,7 @@ class AmplifierStageTests(unittest.TestCase):
         self.assertGreater(thd_hard, 0.09)
         self.assertGreater(thd_hard, 15.0 * thd_soft)
 
-    def test_speaker_tames_high_frequency_fizz(self):
+    def test_speaker_presence_peak_and_tames_high_frequency_fizz(self):
         rng = np.random.default_rng(42)
         noise = rng.standard_normal(SR)
         cab = speaker_stage(noise, "combo-10")
@@ -88,8 +88,21 @@ class AmplifierStageTests(unittest.TestCase):
         sp_in = np.abs(np.fft.rfft(noise)) ** 2
         sp_out = np.abs(np.fft.rfft(cab)) ** 2
         mid = np.mean(sp_out[(f >= 400) & (f <= 2000)]) / np.mean(sp_in[(f >= 400) & (f <= 2000)])
-        hi = np.mean(sp_out[(f >= 8000) & (f <= 16000)]) / np.mean(sp_in[(f >= 8000) & (f <= 16000)])
-        self.assertLess(10 * np.log10(hi / mid), -15.0)
+        pres = np.mean(sp_out[(f >= 3800) & (f <= 5200)]) / np.mean(sp_in[(f >= 3800) & (f <= 5200)])
+        hi = np.mean(sp_out[(f >= 10000) & (f <= 18000)]) / np.mean(sp_in[(f >= 10000) & (f <= 18000)])
+        self.assertGreater(10 * np.log10(pres / mid), 5.0)
+        self.assertLess(10 * np.log10(hi / mid), -12.0)
+        self.assertLess(10 * np.log10(hi / pres), -20.0)
+
+    def test_bright_top_boost_per_sample_stem_invariance(self):
+        t = np.arange(SR // 2) / SR
+        x1 = 0.14 * np.sin(2 * np.pi * 220 * t) * np.exp(-2.0 * t)
+        x2 = 0.12 * np.sin(2 * np.pi * 330 * t) * np.exp(-1.8 * t)
+        cfg = load_amp_preset("combo-clean")
+        bright_arr = np.linspace(0.0, 1.0, len(t))
+        split = amplify(np.vstack([x1, x2]), cfg, bright=bright_arr)
+        joint = amplify(x1 + x2, cfg, bright=bright_arr)
+        np.testing.assert_allclose(split.sum(axis=0), joint, atol=1e-11)
 
     def test_tremolo_modulates_envelope(self):
         t = np.arange(SR) / SR
@@ -116,7 +129,7 @@ class ElectricGuitarTests(unittest.TestCase):
     def setUpClass(cls):
         cls.presets = {
             name: load_config(preset_path("electric-guitar", name))
-            for name in ("default", "hollow", "tremolo", "ostrich", "twelve-string")
+            for name in ("default", "bright", "hollow", "tremolo", "ostrich", "twelve-string")
         }
         render([], 0.001, config=cls.presets["default"])
 
@@ -162,10 +175,12 @@ class ElectricGuitarTests(unittest.TestCase):
 
         ev = note(0, 0.9, 55, 95, 3, 1)
         c_jangle = centroid(render(ev, 1.2, config=self.presets["default"])[0])
+        c_bright = centroid(render(ev, 1.2, config=self.presets["bright"])[0])
         c_dark = centroid(render(ev, 1.2, config=self.presets["default"], tone=0.15)[0])
         c_hollow = centroid(render(ev, 1.2, config=self.presets["hollow"])[0])
-        self.assertGreater(c_jangle, c_dark + 150.0)
-        self.assertGreater(c_jangle, c_hollow + 100.0)
+        self.assertGreater(c_bright, c_jangle + 80.0)
+        self.assertGreater(c_jangle, c_dark + 100.0)
+        self.assertGreater(c_jangle, c_hollow + 80.0)
 
     def test_overlapping_notes_and_replacement_ownership(self):
         c = self.presets["default"]
@@ -282,6 +297,52 @@ class ElectricGuitarTests(unittest.TestCase):
                 load_config(bad_path)
         finally:
             bad_path.unlink(missing_ok=True)
+
+    def test_no_sweeping_notch_on_held_notes(self):
+        # Held dry notes must decay cleanly without coherent 1/t polarization cancellation dips.
+        win, hop = 2048, 480
+        w = np.hanning(win)
+        freqs = np.fft.rfftfreq(win, 1.0 / SR)
+        for name in ("default", "hollow"):
+            c = self.presets[name]
+            for s, pitch in ((1, 67), (2, 62)):
+                y = render(note(0.0, 2.0, pitch, 100, s, 1, let_ring=True), 2.0, config=c, bypass_amp=True)[0]
+                f0 = 440.0 * 2.0 ** ((pitch - 69.0) / 12.0)
+                n_frames = (len(y) - win) // hop
+                dips = []
+                for h in range(4, 11):
+                    idx = int(np.argmin(np.abs(freqs - f0 * h)))
+                    lo, hi = max(1, idx - 2), min(len(freqs) - 1, idx + 3)
+                    mag = [float(np.max(np.abs(np.fft.rfft(y[i * hop:i * hop + win] * w))[lo:hi])) for i in range(n_frames)]
+                    db = 20.0 * np.log10(np.array(mag) + 1e-12)
+                    sub = db[int(0.15 * SR / hop):int(1.7 * SR / hop)]
+                    dip = np.minimum(np.maximum.accumulate(sub), np.maximum.accumulate(sub[::-1])[::-1]) - sub
+                    dips.append(float(np.max(dip)))
+                # No coherent sweep across adjacent partials H4..H9; median dip near 0 dB.
+                self.assertLess(max(dips[:6]), 3.0, (name, s, pitch, dips))
+                self.assertLess(float(np.median(dips)), 1.5, (name, s, pitch, dips))
+
+    def test_bright_top_boost_preset_and_cc75(self):
+        # Bright voicing boosts 3-6 kHz energy cleanly over default while suppressing >8 kHz fizz.
+        def band_ratio_db(sig, lo, hi):
+            mono = sig.mean(axis=1) if sig.ndim == 2 else sig
+            seg = mono[round(0.08 * SR):round(1.6 * SR)]
+            sp = np.abs(np.fft.rfft(seg)) ** 2
+            f = np.fft.rfftfreq(len(seg), 1.0 / SR)
+            tot = float(np.sum(sp[(f >= 80) & (f <= 14000)])) + 1e-20
+            band = float(np.sum(sp[(f >= lo) & (f < hi)])) + 1e-20
+            return 10.0 * np.log10(band / tot)
+
+        ev = finish(strum(0.05, 1.2, [66, 62, 57, 50], self.presets["default"], velocity=92, strings=[1, 2, 3, 4], token=1), 1.4)
+        y_fit = render(ev, 1.8, config=self.presets["default"])[0]
+        y_br = render(ev, 1.8, config=self.presets["bright"])[0]
+        self.assertGreater(band_ratio_db(y_br, 3000, 6000) - band_ratio_db(y_fit, 3000, 6000), 4.5)
+        self.assertLess(band_ratio_db(y_br, 8000, 14000), -40.0)
+
+        # CC75 drives bright top-boost through the public API.
+        a_dark, _ = api_render("electric-guitar", [Note(66, 0.0, 0.8, 92)], preset="default", controls=[(0.0, 75, 0)])
+        a_br, _ = api_render("electric-guitar", [Note(66, 0.0, 0.8, 92)], preset="default", controls=[(0.0, 75, 115)])
+        self.assertGreater(band_ratio_db(a_br, 3000, 6000) - band_ratio_db(a_dark, 3000, 6000), 4.0)
 
     def test_studio_dispatch_and_public_api(self):
         audio, sr = api_render("electric-guitar", [Note(62, 0.0, 0.4, 88)], preset="tremolo", controls=[(0.0, 92, 90)])

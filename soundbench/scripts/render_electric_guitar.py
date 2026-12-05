@@ -335,7 +335,7 @@ def main():
     data = json.loads(args.manifest.read_text())
     options = data["settings"].get("electric_guitar_model", {})
     allowed_opts = {
-        "preset", "output_gain", "tuning", "capo", "tone", "drive",
+        "preset", "output_gain", "tuning", "capo", "tone", "bright", "drive",
         "tremolo_depth", "tremolo_rate_hz", "spring_mix", "bypass_amp",
     }
     if set(options) - allowed_opts:
@@ -349,6 +349,8 @@ def main():
         c["engine"]["output_gain"] = gain
     if "tone" in options:
         c["pickup"]["tone"] = float(options["tone"])
+    if "bright" in options:
+        c["amp"]["bright"] = float(options["bright"])
     if "drive" in options:
         c["amp"]["drive"] = float(options["drive"])
     if "bypass_amp" in options:
@@ -379,6 +381,7 @@ def main():
     trem_depth = _cc_curve(performed, indices, tempo, 92, n_samples, amp_eff.get("tremolo", {}).get("depth", 0.0), lambda v: v / 127.0)
     trem_rate = _cc_curve(performed, indices, tempo, 94, n_samples, amp_eff.get("tremolo", {}).get("rate_hz", 4.6), lambda v: 0.5 + 9.5 * v / 127.0)
     expr_curve = _cc_curve(performed, indices, tempo, 11, n_samples, 1.0, lambda v: v / 127.0)
+    bright_curve = _cc_curve(performed, indices, tempo, 75, n_samples, amp_eff.get("bright", 0.0), lambda v: v / 127.0)
     in_base = float(amp_eff.get("input_gain", 1.0))
     push_scale = _cc_curve(performed, indices, tempo, 1, n_samples, 1.0, lambda v: 0.7 + 2.3 * v / 127.0)
     input_gain_curve = (in_base * push_scale) if push_scale is not None else None
@@ -397,6 +400,7 @@ def main():
         events, seconds, len(indices), c,
         tone=tone_override,
         input_gain=input_gain_curve,
+        bright=bright_curve,
         tremolo_depth=trem_depth,
         tremolo_rate_hz=trem_rate,
         spring_mix=spring_curve,

@@ -9,11 +9,12 @@ Presets cannot coexist inside one render; split tracks across models or separate
 guitar = { model = "electric-guitar", gain_db = 0, pan = 0.2 }
 
 [electric_guitar_model]
-preset = "default"               # clean jangle; or "hollow", "tremolo", "ostrich", "twelve-string"
+preset = "default"               # clean jangle (as-fitted); or "bright", "hollow", "tremolo", "ostrich", "twelve-string"
 # output_gain = 1.0              # optional absolute engine gain override, not dB
 # tuning = "standard"            # standard, drop-d, dadgad, open-d, open-g, ostrich-d, or six MIDI opens
 # capo = 0                       # 0..12; score still uses sounding pitches
 # tone = 0.85                    # optional pickup tone override (0..1)
+# bright = 0.85                  # optional amplifier top-boost bright voicing (0..1)
 # drive = 1.5                    # optional valve amp drive override (>=0)
 # tremolo_depth = 0.55           # optional optical tremolo depth (0..1)
 # tremolo_rate_hz = 4.6          # optional optical tremolo rate (0.1..20 Hz)
@@ -28,7 +29,8 @@ guitar = 1                       # optional track pin, 1 = highest string
 
 | Preset | Pickup & body | Amp, speaker & effects | Idiom |
 |---|---|---|---|
-| `default` | Bridge-leaning single coil, fitted to EGFxSet Clean Bridge; open bright tone | Clean small valve combo (`combo-10` speaker), stays clean on soft picking | Clean jangle for arpeggios and eighth-note rhythm strums |
+| `default` | Bridge-leaning single coil, fitted to EGFxSet Clean Bridge; open bright tone | Clean small valve combo (`combo-10` speaker with Guitar-TECHS calibrated 4.4 kHz presence peak), stays clean on soft picking | Clean jangle (as-fitted) for arpeggios and eighth-note rhythm strums |
+| `bright` | Same bridge pickup as `default` | Small valve combo with Vox/Fender top-boost bright voicing (`bright = 0.85`) | Mix-ready bright jangle with 3–6 kHz chime matching classic combo records |
 | `hollow` | Neck pickup, fitted to EGFxSet Clean Neck, with subtle hollow-body modal resonance | Warmer valve push (`combo-12` speaker) with soft even-harmonic edge when hit hard | Warm hollow-body rhythm and quiet duet lines |
 | `tremolo` | Clean bridge/middle pickup with mild bite | Open-back combo + optical amplitude tremolo (~4.6 Hz) + dispersive 3-spring reverb | Singing single-note lead lines |
 | `ostrich` | All six strings tuned to D across octaves (`[62, 62, 50, 50, 38, 38]`) with ±2–3 cent chorus detune | Clean-to-warm valve combo | Hypnotic Velvet Underground drone strumming and single-finger barre riffs |
@@ -58,6 +60,7 @@ When spring reverb is active (`spring_mix > 0`), the renderer automatically exte
 |---|---|---|
 | CC64 | < 64 off / ≥ 64 hold | Sustain / let-ring |
 | CC74 | 0..127 → 0..1 | Passive pickup tone control (initial value on track) |
+| CC75 | 0..127 → 0..1 | Amplifier top-boost bright voicing (smoothed 15 ms) |
 | CC91 | 0..127 → 0..1 | Spring reverb wet mix (smoothed 15 ms) |
 | CC92 | 0..127 → 0..1 | Optical tremolo depth (smoothed 15 ms) |
 | CC94 | 0..127 → 0.5..10.0 Hz | Optical tremolo rate (smoothed 15 ms) |
@@ -89,6 +92,6 @@ speed_ms = 24
 
 - Velocities **55–95** stay crystal clean on `default` and `tremolo`; **95–120** gently thicken the small valve amp and engage rectifier sag.
 - On `hollow`, velocities **85–115** bring out its soft even-harmonic edge; keep quiet duet notes around **50–78**.
-- The loudspeaker cabinet rolls off above ~4.5–5 kHz, keeping jangle focused in 1–4 kHz without shrill treble fizz.
+- The loudspeaker cabinet carries a calibrated cone-breakup presence peak (~4.2–5.0 kHz) and rolls off cleanly above ~7 kHz, keeping jangle articulate through 3–6 kHz without ultrasonic fizz.
 - Magnetic pickups use traveling-wave spatial comb + Gaussian polepiece aperture + bilinear RLC coil resonance; pickup-to-string magnetic pull ("stratitis"), acoustic cabinet-to-string feedback, and natural harmonics are not modelled.
-- Listening status: dry bridge/neck strings and pickups fitted to EGFxSet Clean, speaker low-resonance/mid-scoop informed by Guitar-TECHS DI→amp, valve/spring/tremolo/hollow-body/12-string settings are physical priors; awaiting human listening verdict.
+- Listening status: dry bridge/neck strings and pickups fitted to EGFxSet Clean, speaker low-resonance/mid-scoop/presence-peak calibrated to Guitar-TECHS DI→amp, bright top-boost/valve/spring/tremolo/hollow-body/12-string settings are physical priors; awaiting human listening verdict.
