@@ -13,6 +13,7 @@ pull_ms = 15.0
 timing_ms = 6.0
 level_db = 2.0
 roll_hz = 14.0
+roll_level = 0.5
 velocity_exponent = 2.7133499384789523
 
 [particles]

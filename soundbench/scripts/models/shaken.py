@@ -18,7 +18,8 @@ energy and fall at slightly different times, and every stroke varies a little
 in level and time. `hand.level_db` and `hand.pull_level` act on a stroke's
 energy (`level_db` is its spread in dB of energy); the sound's power goes as
 energy^1.5, so its level varies about 1.5 times as much. A roll is a fast
-tremolo of strokes held to note-off.
+tremolo of shorter strokes held to note-off, each carrying `roll_level` times a
+shake's energy.
 
 Handclaps follow Peltola et al. (2007): each clap is a short burst of air from
 the cavity between the palms, a noise impulse through that cavity's resonance,
@@ -44,7 +45,7 @@ INSTRUMENTS = ("tambourine", "shaker", "handclaps")
 # 60 shake, 61 palm on the head, 62 roll (held), 63 fingertip tap.
 KEYS = {"tambourine": (60, 61, 62, 63), "shaker": (60, 62), "handclaps": (60,)}
 ENGINE = {"sample_rate", "seed", "tail_seconds", "output_gain"}
-HAND = {"stroke_ms", "pull_level", "pull_ms", "timing_ms", "level_db", "roll_hz", "velocity_exponent"}
+HAND = {"stroke_ms", "pull_level", "pull_ms", "timing_ms", "level_db", "roll_hz", "roll_level", "velocity_exponent"}
 PARTICLES = {"objects", "rate", "decay_ms", "rest", "spread_cents", "frequencies", "t60", "weights",
              "shell_frequencies", "shell_t60", "shell_weights", "shell_gain"}
 HEAD = {"frequencies", "t60", "weights", "palm_ms", "gain", "jingle_energy", "tap_energy", "velocity_exponent"}
@@ -169,7 +170,7 @@ def hand_strokes(rows, c, track_id):
             t, flip = row["time"], False
             while t < row["off"]:
                 gain = (h["pull_level"] if flip else 1.)*10**(rng.normal(0, h["level_db"])/10)
-                strokes.append((t, level*gain*.5, h["stroke_ms"]*.6))
+                strokes.append((t, level*gain*h["roll_level"], h["stroke_ms"]*.6))
                 t += 1/h["roll_hz"]*(1+rng.normal(0, .06))
                 flip = not flip
         else:

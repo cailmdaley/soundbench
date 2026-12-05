@@ -162,6 +162,7 @@ PARAMS = {  # name: (section, key, log-scaled, lower, upper)
     "shell_gain": ("particles", "shell_gain", True, 1e-3, 10.),
     "stroke_ms": ("hand", "stroke_ms", True, 2., 120.),
     "velocity_exponent": ("hand", "velocity_exponent", False, .5, 6.),
+    "roll_level": ("hand", "roll_level", True, .05, 4.),
     "head_gain": ("head", "gain", True, 1e-3, 1e3),
     "jingle_energy": ("head", "jingle_energy", True, .05, 100.),
     "palm_ms": ("head", "palm_ms", True, .3, 10.),
@@ -264,7 +265,7 @@ def main(argv=None):
     pt = c["particles"]
     f, t60, w = resonances([audio[i] for i in train], 1500, 20000, a.modes)
     pt.update(frequencies=f, t60=t60, weights=w)
-    names = ["rate", "decay_ms", "rest", "ring", "spread_cents", "stroke_ms", "velocity_exponent"]
+    names = ["rate", "decay_ms", "rest", "ring", "spread_cents", "stroke_ms", "velocity_exponent", "roll_level"]
     if a.instrument == "tambourine":
         palms = [audio[i] for i in train if takes[i]["pitch"] == 61]
         # The head's own ring, before the recordings' room and handling floor.
