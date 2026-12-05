@@ -33,6 +33,9 @@ The playing sheet under `references/` documents each instrument's controls and p
 | `electric-piano` | 55 | `default`: tine piano; `bark`: pickup closer to the tine, a harder attack; `tremolo`: with amplitude tremolo | Fitted to family proxies, not a verified Rhodes. |
 | `flabiol` | 84 | `default`; `d`, `g`: just scales on D and G | On Era. Tuning is constructed; the jet is calibrated on a tin whistle, not a flabiol. |
 | `xeremia` | 60 | `default`; `d`, `g`: D4 and G4 chanters | On Era. Calibrated on Galician gaita recordings with constructed tuning; rests don't silence the chanter. |
+| `trumpet` | 70 | `default`: open B-flat trumpet fitted to Iowa anechoic notes; `flugelhorn`: wider and darker, hand-set; `harmon`: harmon-muted, mute fitted to VSCO 2 CE sustains | Unreviewed. Lip valve on an equivalent-cone bore; the mute is a radiation filter. |
+| `clarinet` | 60 | `default`: B-flat clarinet fitted to Iowa anechoic notes | Unreviewed. Beating reed, cylinder and register hole; no altissimo above C6. |
+| `flute` | 72 | `default`: concert flute fitted to Iowa anechoic notes | Unreviewed. Jet-driven open pipe that overblows its first-octave fingerings. |
 | `skinpipe` | 60 | `default` | Invented: a reed pipe whose bell is a drum skin, with sympathetic string courses. Approved, on Era. |
 | `tambori` | 36 | `default` | Approved, on Era. An unfitted physical tabor. |
 | `castanyoles` | 60 | `default`: fitted to orchestral castanets | Approved, on Era. Mallorcan construction is not established. |

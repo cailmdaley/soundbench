@@ -486,3 +486,29 @@ title = "A Sampled Celesta"
 url = "https://gitlab.com/api/v4/projects/18547990/repository/files/Celeste%20Samples%20Source%20-%20H4n%20Pro.wav/raw?ref=main&lfs=true"
 recording_terms = "CC0 1.0"
 relation = "Measurement/calibration; no waveform is bundled"
+
+[[sets]]
+name = "Chamber winds"
+files = [
+    "clarinet/default.toml",
+    "flute/default.toml",
+    "trumpet/default.toml",
+    "trumpet/flugelhorn.toml",
+    "trumpet/harmon.toml",
+]
+basis = "Physical lip, reed and jet models; default presets fitted by differential evolution to the steady harmonic levels, breathiness, attack and dynamic steps of anechoic isolated notes (every third semitone at pp, mf and ff; the rest held out), with a per-note tuning table measured on the fitted model. The harmon preset's mute filters are fitted by least squares to harmon-muted sustains (half the pitches held out); the flugelhorn is hand-set from the fitted trumpet."
+limits = "One player and one instrument per model; a shared spectral tilt absorbs the microphone. The flugelhorn is not fitted to recordings of a flugelhorn."
+
+[[sets.sources]]
+creator = "University of Iowa Electronic Music Studios (Lawrence Fritts); trumpet Aren Van Houzen, clarinet Christine Bellomy, flute Sonja Feig"
+title = "Musical Instrument Samples (pre-2012): Bb trumpet, Bb clarinet, flute"
+url = "https://theremin.music.uiowa.edu/MIS.html"
+recording_terms = "Freely available; may be downloaded and used for any projects, without restrictions"
+relation = "Measurement/calibration; no waveform is bundled"
+
+[[sets.sources]]
+creator = "Versilian Studios (Samuel Gossner); trumpet Sam Hebert"
+title = "VSCO 2 Community Edition: trumpet, harmon mute sustain"
+url = "https://github.com/sgossner/VSCO-2-CE"
+recording_terms = "CC0 1.0"
+relation = "Measurement/calibration of the harmon preset's mute; no waveform is bundled"

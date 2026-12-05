@@ -1,0 +1,61 @@
+# Trumpet, clarinet and flute — composer sheet
+
+Three monophonic wind models in `soundbench/scripts/models/chamber_winds.py`.
+Each is a self-sustained oscillator (lips, reed or air jet) on a waveguide bore; the pitch that sounds is the bore resonance the oscillator locks onto, so notes slot, attacks take a few cycles to speak, and loud playing is brighter because the oscillator itself saturates.
+
+```toml
+[instruments]
+trumpet = { model = "trumpet", gain_db = 0, pan = 0.15 }
+clarinet = { model = "clarinet", gain_db = 0, pan = -0.15 }
+flute = { model = "flute", gain_db = 0, pan = -0.3 }
+[trumpet_model]
+preset = "flugelhorn"   # default, flugelhorn, harmon, or a file of your own
+# Optional: output_gain overrides the preset's calibrated gain (use gain_db above for mix balance).
+```
+
+**Write sounding pitch.** No transposition: the B-flat trumpet and clarinet sound what is written in the MIDI.
+One track per player. Simultaneous onsets fail; an onset while a note sounds takes the instrument over.
+The renderer rejects notes outside the compass, missing note-offs and nonpositive durations. CC64 does nothing.
+
+| Model | Compass (MIDI) | Registers |
+| --- | --- | --- |
+| `trumpet` | 52–84 (E3–C6) | The valve combination (0–6 semitones) sets the bore; the lips choose a partial 2–10 of its harmonic series (never the flat 7th). Fewest valves wins. |
+| `clarinet` | 50–84 (D3–C6) | Chalumeau and throat (to G♯4 = 68) on the bore's first mode; clarion (A4 = 69 up) on the third mode, a twelfth over its chalumeau fingering, with the register hole open. No altissimo. |
+| `flute` | 60–96 (C4–C7) | First octave on the first mode; second octave (D5 = 74 up) overblown from the first octave's fingerings; third octave (D6 = 86 up) on the third mode. |
+
+## Dynamics
+
+Velocity sets the player's blowing pressure geometrically between the preset's two `pressure` values (`pressure[0]·(pressure[1]/pressure[0])^(velocity/127)`), so soft notes sit just above the threshold of speaking; the fit pinned velocity 32 to the recordings' pp, 72 to mf and 112 to ff.
+Every note of each compass speaks at velocities 32, 72 and 112 (the tests check each one, in every preset).
+Velocity changes both level and colour: there is no separate loudness knob inside the instrument.
+
+## Gestures
+
+| Score request | MIDI | Result |
+| --- | --- | --- |
+| Tongued note | A note that starts after the previous one ends | The tongue's release lets the breath in within a millisecond or so, then it settles over `attack_s`; a short noise burst marks the tongue. The trumpeter has already pitched the note, so the release starts the lips moving at that pitch (`tongue`, a fraction of blowing pressure) and the bore takes over within a few periods: 20–40 ms, as in the recordings. The clarinet and flute start from rest. |
+| Slur / legato | The next note starts before the previous note-off (overlap), or CC68 ≥ 64 with a gap of at most `slur_s` | Breath carries on; fingers, valves and lips move. The trumpet's lips glide over about 10 ms, so a lip slur between partials of one valve combination breaks over cleanly; a valve slur passes through a short transitional sound. |
+| Crescendo / diminuendo through a held note | CC2 (breath pressure), 96 nominal, 0–127 | Physical: louder *and* brighter, as a player's breath does. Very high values can overblow a flute or crack a high trumpet note. |
+| Written level arc without timbre change | CC11, 0 silent, 127 full | A 12-Hz-smoothed output level after the instrument. |
+| Vibrato | CC1, 0 off (default), 127 full | ± `vibrato_cents` at `vibrato_hz`. Trumpet: lips plus partial bore coupling (hand vibrato, ~60% depth). Flute: breath modulation, so level swings with pitch. Clarinet: bore pitch modulation (approximating jaw vibrato). |
+| Pitch bend | MIDI pitch wheel (±2 semitones) | Smoothly bends the sounding pitch across the bore and lips/reed/jet. |
+
+Even with CC1 at 0 a player's breath is never perfectly still: `tremor_cents` (about 2 cents at 1.5–6 Hz); set it to 0 for a machine-steady line.
+
+## Presets
+
+| Preset | What it is |
+| --- | --- |
+| `trumpet/default` | Open B-flat trumpet fitted to anechoic isolated notes at pp, mf and ff. |
+| `trumpet/flugelhorn` | Wider, conical bore and deep cup: lower bell cutoff, little wave steepening, darker at every dynamic. Hand-set from the fitted trumpet; no flugelhorn recording was available to fit. |
+| `trumpet/harmon` | A harmon mute in the bell: its transmission peaks and troughs, fitted to recorded harmon-muted sustains. Nasal, close, quiet. |
+| `clarinet/default` | B-flat clarinet fitted to anechoic isolated notes. |
+| `flute/default` | Concert flute fitted to anechoic isolated notes, non-vibrato. |
+
+## Approximations
+
+- The trumpet bore is an equivalent cone: its resonances are an exact harmonic series of the pedal, so partials are in tune with each other where a real trumpet's are not; valve combinations are perfectly in tune (the player's slides). The mouthpiece cup is an output peak (`formant_hz`, `formant_db`), not a lumped element in the loop.
+- The clarinet's tone-hole lattice is one low-pass reflection at the open end plus a radiation shelf; the register hole is placed exactly at the sounding mode's pressure node.
+- The flute's jet is a delay, a low-pass and a tanh profile with an offset, not a fluid simulation; the player's jet length is set per note so pitch and register are right, and blowing harder does not sharpen the pitch as it does on a real flute.
+- `tuning_cents` (one entry per compass note) holds the per-note correction the fit measured at mf so the model plays equal temperament; it is a player's correction, not the instrument's construction.
+- Mutes are filters on the radiated sound; a real mute also changes how notes slot.

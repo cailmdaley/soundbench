@@ -1,0 +1,4 @@
+# A harmon mute: peaking filters fitted to muted sustains; the trumpet beneath is the default.
+inherits = "trumpet/default"
+output_gain = 0.3199
+mute = [[253.8, 18.0, 1.556], [1289.0, -24.0, 1.229], [1289.0, -24.0, 1.228], [2719.8, 18.0, 2.064], [3470.0, -23.21, 1.04]]
