@@ -8,7 +8,7 @@ equivalent cone (a full-period positive return, so the resonances fall on a
 complete harmonic series of the valve combination's pedal note). The bell
 reflects low frequencies and radiates high ones; the radiated sound is that
 transmitted complement, so loud playing, which puts more energy into high
-partials, is brighter. A first-order Burgers term steepens loud waves.
+partials, is brighter. Pressure-dependent wave speed steepens loud waves.
 Clarinet: a quasi-static beating reed with Bernoulli flow on a cylinder closed
 at the reed (a half-period inverted return: odd resonances). Above the break a
 register hole at a third (or a fifth) of the bore length shunts the lowest mode.
@@ -162,6 +162,14 @@ def biquad_lowpass(hz, q, sr):
     return b/a[0], a/a[0]
 
 
+def bell(c, sr):
+    """The bell's reflection: a low-pass whose gain never exceeds `bell_gain`, so the bore stays passive."""
+    b, a = biquad_lowpass(c["bell_hz"], c["bell_q"], sr)
+    peak = np.abs(np.polyval(b[::-1], np.exp(-1j*np.linspace(0, np.pi, 4096))) /
+                  np.polyval(a[::-1], np.exp(-1j*np.linspace(0, np.pi, 4096)))).max()
+    return b*c["bell_gain"]/peak, a
+
+
 def phase_delay(b, a, hz, sr):
     """Phase delay in samples of a digital filter at the given frequencies."""
     w = 2*np.pi*np.asarray(hz, dtype=float)/sr
@@ -183,15 +191,15 @@ def _brass(delay, lip_hz, mouth, sr, lip_q, zeta, bb, ba, steep):
     prev = dcx = dcy = 0.0
     for i in range(len(delay)):
         pos = i % size
-        arriving = _read(bore, pos, delay[i])
-        # Loud waves steepen on their way down the bore (Burgers, first order).
-        a = arriving + steep*arriving*(arriving-prev)
-        prev = arriving
+        # Loud waves steepen on their way down the bore: high pressure travels
+        # faster, so the wave arrives earlier by `steep` samples per unit pressure.
+        a = _read(bore, pos, delay[i] - min(4.0, max(-4.0, steep*prev)))
+        prev = a
         r = bb[0]*a + bb[1]*xa1 + bb[2]*xa2 - ba[1]*ya1 - ba[2]*ya2
         xa2, xa1, ya2, ya1 = xa1, a, ya1, r
         out[i] = a - r
-        # The open bore carries no static pressure back to the lips.
-        dcy = r - dcx + .9985*dcy
+        # The open bore carries no static pressure back to the lips (unity-gain DC block).
+        dcy = .99925*(r - dcx) + .9985*dcy
         dcx = r
         incoming = dcy
         # Lips: a damped mass pushed open by mouth pressure, closed by the mouthpiece's.
@@ -308,13 +316,11 @@ def render(rows, seconds, c, instrument, controls=(), track_id=0):
     bend = 2 ** (p["cents"]/1200)
     noise = wind_noise(rows, n, sr, c["seed"], track_id, 0)
     if instrument == "trumpet":
-        bb, ba = biquad_lowpass(c["bell_hz"], c["bell_q"], sr)
-        bb = bb*c["bell_gain"]
+        bb, ba = bell(c, sr)
         bore_hz = glide(p["bore_hz"], c["valve_s"], sr)
         note_hz = glide(p["note_hz"], c["slur_s"]/3, sr)
         # Tune the loop so that the chosen resonance sits on the note.
-        delay = p["mode"]*sr/(bore_hz*p["mode"]) - phase_delay(bb, ba, note_hz, sr) - phase_delay(
-            [1, -1], [1, -.9985], note_hz, sr)
+        delay = sr/bore_hz - phase_delay(bb, ba, note_hz, sr) - phase_delay([1, -1], [1, -.9985], note_hz, sr)
         mouth = p["breath"]*(1+c["noise"]*noise)
         audio = _brass(delay, note_hz*c["lip_ratio"]*bend, mouth, sr, c["lip_q"], c["zeta"], bb, ba,
                        c["steepening"])
