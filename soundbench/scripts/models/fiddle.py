@@ -414,14 +414,22 @@ def plan(rows, seconds, config, owners, player=True):
     end = np.zeros(4)
     directions = np.ones(4)
     # One fiddle, one bow: strokes that start together and any slurred
-    # continuations share one bow-turn timeline from `stroke_start`.
-    bow, stroke_start, bow_turns, performed_turns, bow_stroke = 1., -1., [], set(), 0.
+    # continuations share one bow-turn timeline up to the stroke's end.
+    bow, stroke_start, bow_turns, bow_stroke = 1., -1., [], 0.
     def bow_at(t):
-        return bow*(-1. if sum(turn <= t+1e-6 for turn in performed_turns) % 2 else 1.)
-    def make_turns(t0, stroke_len):
-        count = max(64, int(2*max(1., seconds-t0)/stroke_len)+16)
+        return bow*(-1. if sum(turn <= t+1e-6 for turn in bow_turns) % 2 else 1.)
+    def make_turns(t0, t_end, stroke_len):
+        count = max(64, int(2*max(1., t_end-t0)/stroke_len)+16)
         lengths = np.random.default_rng([c['engine']['seed'], 7919, round(t0*48000)]).lognormal(0, .15, count)*stroke_len
-        return [float(t0+x) for x in np.cumsum(lengths) if t0+x < seconds]
+        return [float(t0+x) for x in np.cumsum(lengths) if t0+x < t_end-.3*stroke_len]
+    def stroke_span_end(start_idx, t0):
+        span_end = ordered[start_idx]['off']
+        for j in range(start_idx+1, len(ordered)):
+            if ordered[j]['time']-t0 <= .015 or ordered[j].get('slur', False):
+                span_end = max(span_end, ordered[j]['off'])
+            else:
+                break
+        return span_end
     assignment, notes = [], []
     rng = np.random.default_rng(c['engine']['seed'])
     ordered = sorted(rows, key=lambda r: r['time'])
@@ -461,11 +469,11 @@ def plan(rows, seconds, config, owners, player=True):
         if crossing:
             directions[s] = bow_at(row['time'])
         elif slur:
-            if performed_turns:
+            if bow_turns:
                 directions[s] = bow_at(row['time'])
         else:
             if abs(stroke_start-row['time']) > .015:
-                bow, stroke_start, bow_turns, performed_turns, bow_stroke = -bow_at(row['time']), row['time'], [], set(), 0.
+                bow, stroke_start, bow_turns, bow_stroke = -bow_at(row['time']), row['time'], [], 0.
             directions[s] = bow
         end[s] = row['off']
         assignment.append({'time': row['time'], 'pitch': row['pitch'], 'string': s+1, 'owner': owner, 'slur': slur, 'crossing': crossing})
@@ -525,13 +533,10 @@ def plan(rows, seconds, config, owners, player=True):
             raise ValueError('stroke_seconds 0 or .3..20; drive 0..1')
         strokes = []
         if stroke and played and not pizz:
-            if not bow_turns or (abs(row['time']-stroke_start) <= .015 and bow_stroke == 0.):
-                bow_turns = make_turns(stroke_start, stroke)
+            if bow_stroke == 0.:
+                bow_turns = make_turns(row['time'], stroke_span_end(row_index, stroke_start), stroke)
                 bow_stroke = stroke
-            limit = row['off'] if (continued or rolled) else row['off']-.3*stroke
-            used = [turn for turn in bow_turns if row['time']+1e-6 < turn < limit]
-            performed_turns.update(used)
-            strokes = [turn-row['time'] for turn in used]
+            strokes = [turn-row['time'] for turn in bow_turns if row['time']+1e-6 < turn < row['off']]
         start_direction = directions[s]
         # The player changes bow quickly between connected strokes, rather
         # than lifting and setting down again as at a phrase start.

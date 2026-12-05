@@ -195,6 +195,12 @@ def test_long_note_turns_cover_full_duration_and_preserve_slur_direction():
             dict(time=5., off=6., pitch=52, velocity=90, string=2, stroke_seconds=3.5)]
     p_gap2, _ = fiddle.plan(gap2, 7., c_cello, 1)
     assert p_gap2[0]['strokes'] == [] and p_gap2[1]['direction'] == -p_gap2[0]['direction']
+    # Unequal-duration double stop shares the stroke's turns right through the shorter note's release.
+    unequal = [dict(time=0, off=6., pitch=57, velocity=90, string=1, stroke_seconds=3.5),
+               dict(time=0, off=3., pitch=50, velocity=90, string=2, stroke_seconds=3.5)]
+    _, _, u_speed, *_ = fiddle.controls(unequal, 7., c_cello, 1)
+    i29 = round(2.9*SR)
+    assert u_speed[0, i29] != 0. and u_speed[1, i29] != 0. and np.sign(u_speed[0, i29]) == np.sign(u_speed[1, i29])
 
 
 @pytest.mark.parametrize('instrument, pitch', [('viola', 48), ('viola', 62), ('cello', 36), ('cello', 50)])
