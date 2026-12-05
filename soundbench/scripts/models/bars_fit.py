@@ -73,8 +73,17 @@ def measure(y, pitch, floor_db=-50):
         rows.append(dict(hz=float(f), level_db=float(b-db[i1]), decay_db_s=decay, fundamental=bool(i == i1),
                          span=float(t_stft[end-1]-t_stft[start]) if end > start else 0.))
     f1 = next(r["hz"] for r in rows if r["fundamental"])
+    # A windowed peak is a partial's mean amplitude over the window; the model
+    # needs its amplitude at the strike, so a fast partial's level comes back up
+    # by what it lost decaying through the window, relative to the fundamental.
+    window = np.hanning(len(head))
+    t = (96+np.arange(len(head)))/SR
+    def lost(decay):
+        return 20*np.log10(np.sum(window*10**(-(decay or 0.)*t/20))/np.sum(window))
+    fundamental = next(r for r in rows if r["fundamental"])["decay_db_s"]
     for r in rows:
         r["ratio"] = r["hz"]/f1
+        r["level_db"] += lost(fundamental)-lost(r["decay_db_s"])
     return f1, rows
 
 
@@ -262,20 +271,18 @@ def fit_click(notes, c):
     reals = []
     for n in notes:
         reals.append(click_features(load(n["path"])[:SR], n["f1"], [r["hz"] for r in n["peaks"]]))
-    t = (np.arange(15)+.5)*.01
     slopes = []
     for excess, _ in reals:
-        # The first frame at least 20 dB under the first: an early, robust slope.
+        # The fall from the loudest early frame to the next, in dB per second.
         top = int(np.argmax(excess[:4]))
-        below = np.flatnonzero(excess[top:] < excess[top]-15)
-        if len(below):
-            slopes.append(15/(t[top+below[0]]-t[top]))
-    # Energy falls 2*8.686/tau dB per second for an amplitude time constant tau.
-    m["click_ms"] = float(np.clip(1000*2*8.686/np.median(slopes), .5, 60))
+        slopes.append((excess[top]-excess[top+1])/.01)
+    # Energy falls 20 log10(e)/tau = 8.686/tau dB per second for an amplitude time constant tau.
+    m["click_ms"] = float(np.clip(1000*8.686/max(np.median(slopes), 1.), .5, 60))
     for _ in range(3):
         dl, ratio = [], []
         for n, (real, rc) in zip(notes, reals):
-            model = bars.strike(n["pitch"], bars.REFERENCE_VELOCITY, SR, cfg, np.random.default_rng(1))
+            # Onset at sample 48, as load() places the recording's.
+            model = np.r_[np.zeros(48), bars.strike(n["pitch"], bars.REFERENCE_VELOCITY, SR-48, cfg, np.random.default_rng(1))]
             hz = list(bars.partials(n["pitch"], cfg)[0])
             me, mc = click_features(model, hz[0], hz)
             dl.append(10*np.log10(np.sum(10**(real[:6]/10))/np.sum(10**(me[:6]/10))))
