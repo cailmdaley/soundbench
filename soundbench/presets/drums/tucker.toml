@@ -1,21 +1,29 @@
 inherits = "default"
 
-# Standing, with mallets: a bass drum unmuffled and unported, a low floor tom,
-# a snare whose loose wires join only on the harder strokes. No cymbals.
+# Standing, with mallets: a bass drum unmuffled and unported, a floor tom, a snare
+# whose loose wires join on the firmer strokes. No cymbals. Tuning, gains, rings and
+# mallets set from her drums on I'm Waiting for the Man and Heroin (htdemucs drum
+# stems): the strokes' energy sits around 100-300 Hz with little under 60 Hz.
+
+[engine]
+output_gain = 0.58
 
 [kick]
-fundamental_hz = 58.0
-t60 = 0.7
-stick_ms = 4.5
-hardness = 0.1
+fundamental_hz = 107.0
+t60 = 0.43
+stick_ms = 1.0
+hardness = 0.78
 felt = 0.0
 port = 0.0
+gain = 0.46
 
 [snare]
-stick_ms = 2.5
-snare_gain = 0.4
+stick_ms = 3.0
+snare_gain = 0.7
 snare_threshold = 0.04
+gain = 1.94
 
 [toms]
-low_hz = 88.0
-t60 = 0.8
+low_hz = 139.0
+t60 = 0.52
+gain = 1.42

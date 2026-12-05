@@ -368,6 +368,35 @@ class RouteTests(unittest.TestCase):
         y = drums.render([dict(pitch=p, velocity=100, time=.1*i, off=.1*i+.1) for i, p in enumerate((36, 41, 38))], 6., c)
         self.assertTrue(np.isfinite(y).all())
         self.assertLess(np.max(abs(y)), 1)
+        # The loudest backbeat, all three drums at once, stays clear of clipping.
+        y = drums.render([dict(pitch=p, velocity=127, time=.1, off=.2) for p in (36, 41, 38)], 6., c)
+        self.assertLess(np.max(abs(y)), 1)
+
+    def test_tucker_kit_speaks_where_her_drums_do(self):
+        # On her records the strokes' energy sits around 100-300 Hz with little under
+        # 60 Hz; a floor tom and snare together lift a backbeat above the bass drum.
+        from scipy.signal import butter, sosfiltfilt
+        from soundbench.scripts.models import drums
+        c = drums.load_config(drums.preset_path("drums", "tucker"))
+
+        def stroke(*keys, v=84):
+            return drums.render([dict(pitch=p, velocity=v, time=.05, off=.15) for p in keys], 5.2, c).mean(1)[:int(.5*SR)]
+
+        def share(y, lo, hi):
+            f = np.fft.rfftfreq(len(y), 1/SR)
+            p = np.abs(np.fft.rfft(y))**2
+            return 10*np.log10(p[(f >= lo) & (f < hi)].sum()/p[(f >= 20) & (f < 16000)].sum())
+
+        def level(y, lo, hi):
+            return 20*np.log10(np.abs(sosfiltfilt(butter(4, [lo, hi], "bandpass", fs=SR, output="sos"), y))[:int(.06*SR)].max())
+
+        beat, back = stroke(36), stroke(36, 41, 38)
+        self.assertLess(share(beat, 20, 60), -12)
+        self.assertGreater(share(beat, 60, 300), -3)
+        self.assertGreater(level(back, 200, 4000)-level(beat, 200, 4000), 6)
+        # The wires join on firm strokes only.
+        soft, firm = stroke(38, v=56), stroke(38, v=100)
+        self.assertGreater(level(firm, 1500, 5000)-level(firm, 100, 400), level(soft, 1500, 5000)-level(soft, 100, 400)+15)
 
 
 if __name__ == "__main__":

@@ -17,7 +17,7 @@ seed = 1974
 The `default` preset is the short felt-muffled, ported funk kit.
 `open` has an unported, unmuffled, softer-beater kick with a longer decay.
 `rock` is the recording-fitted rock alternative; it isn't a validated funk or jazz kit.
-`tucker` is mallets on an unmuffled, unported bass drum, a low floor tom and a snare whose loose wires join only on harder strokes (they enter around velocity 50; at 70 they are still about 11 dB under their full level at 127); play it with keys 36, 41/43/45 and 38, with no cymbals or hi-hat.
+`tucker` is mallets on an unmuffled, unported bass drum tuned near 107 Hz, a floor tom near 139 Hz and a snare whose loose wires join only on firm strokes (off at velocity 56, on at 100); play it with keys 36, 41/43/45 and 38, with no cymbals or hi-hat. Its tuning, gains, rings and mallets are set from the htdemucs drum stems of I'm Waiting for the Man and Heroin: on the songs' pattern its energy sits at 125–300 Hz (about −1 dB of the stem) with about −20 dB under 60 Hz, as on the records, and floor tom plus snare lift a backbeat about 11 dB over the bass drum alone in 200 Hz–4 kHz (on the records every beat is the same stroke; Sunday Morning's separate backbeat stands 26 dB over). At the same output gain it sits about 6 dB under `open` in A-weighted level; raise the part's `gain_db` to match.
 Keep `pan = 0` to retain the internal image (hats left, ride/floor tom right, kick center).
 The room stage applies once to the mix; the Nagra tape stage deliberately mono-sums the kit at its room microphone.
 
