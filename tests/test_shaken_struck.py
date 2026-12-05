@@ -84,24 +84,55 @@ class ShakenTests(unittest.TestCase):
                     self.assertTrue(all(b > a+1 for a, b in zip(levels, levels[1:])), levels)
 
     def test_harder_stroke_rattles_longer(self):
-        # The jingles keep colliding until their energy falls to rest, so the
-        # rattle lasts longer after a harder stroke.
-        # Without a rest level the decay is exponential and its length in dB
-        # below the peak doesn't depend on the stroke.
+        # Dry Coulomb pin friction settles a free palm rattle in finite time,
+        # so a harder stroke rattles longer than a softer one; without friction
+        # the decay is purely exponential and its -50 dB duration stays flat.
         c = shaken.load_config("tambourine")
         lengthening = []
-        for rest in (.0067, 0.):
-            c["particles"]["rest"] = rest
-            soft, hard = (sounding(high_band(shaken.render([note(61, v)], 1.5, c)), 30) for v in (40, 120))
+        for friction in (c["particles"]["friction"], 0.):
+            trial = copy.deepcopy(c)
+            trial["particles"]["friction"] = friction
+            soft, hard = (sounding(high_band(shaken.render([note(61, v)], 1.5, trial)), 50) for v in (40, 120))
             lengthening.append(hard-soft)
         self.assertGreater(lengthening[0], .05)
         self.assertGreater(lengthening[0], lengthening[1]+.04)
 
-    def test_collisions_stop_at_rest(self):
-        c = shaken.load_config("tambourine")
+    def test_shaker_collisions_stop_at_rest(self):
+        c = shaken.load_config("shaker")
         settled = copy.deepcopy(c)
         settled["particles"]["rest"] = 10.
         self.assertLess(np.max(abs(shaken.render([note(60, 127)], 1., settled))), 1e-12)
+
+    def test_tambourine_arrest_separates_rhythmic_strokes(self):
+        # Post-stroke hand arrest stops shaken strokes well ahead of free palm
+        # rattles and separates eighth notes at 160 BPM and sixteenths at 116.
+        c = shaken.load_config("tambourine")
+        shake = high_band(shaken.render([note(60, 90)], 1.5, c))
+        palm = high_band(shaken.render([note(61, 90)], 1.5, c))
+        self.assertLess(sounding(shake, 30), sounding(palm, 30)-.06)
+        from scipy.signal import find_peaks
+        w = 240
+        for sp, count, min_rise in ((.1875, 24, 28.), (60/116/4, 32, 16.)):
+            rows = [note(60, 112 if i % 4 == 2 else 76, .02+i*sp, .08+i*sp) for i in range(count)]
+            y = shaken.render(rows, .4+count*sp, c)
+            e = 10*np.log10(np.mean(y[:len(y)//w*w].reshape(-1, w)**2, axis=1)+1e-30)
+            pks, _ = find_peaks(e, distance=int(.7*sp*SR/w), height=e.max()-28)
+            rises = [e[b]-e[a:b].min() for a, b in zip(pks[:-1], pks[1:])]
+            self.assertGreater(float(np.median(rises)), min_rise, (sp, np.median(rises)))
+
+    def test_tambourine_shimmer_and_short_head_ring(self):
+        # Bandpass jingles keep sub-2 kHz energy far below the 4-16 kHz shimmer,
+        # and a palm hit's head (150-1500 Hz) clears within half a second.
+        c = shaken.load_config("tambourine")
+        rows = [note(60, 112 if i % 4 == 2 else 76, .02+i*.1875, .08+i*.1875) for i in range(16)]
+        y = shaken.render(rows, 3.5, c)
+        low = sosfiltfilt(butter(4, [200, 2000], "bandpass", fs=SR, output="sos"), y)
+        hi = sosfiltfilt(butter(4, [4000, 16000], "bandpass", fs=SR, output="sos"), y)
+        self.assertLess(level_db(low), level_db(hi)-25.)
+        palm = shaken.render([note(61, 115, .05, .15)], 1.5, c)
+        head = sosfiltfilt(butter(4, [150, 1500], "bandpass", fs=SR, output="sos"), palm)
+        self.assertLess(sounding(head, 30), .22)
+        self.assertLess(level_db(head[int(.5*SR):int(.8*SR)]), level_db(head[int(.05*SR):int(.15*SR)])-40.)
 
     def test_repeatable_and_seeded(self):
         for instrument, keys in shaken.KEYS.items():
@@ -141,7 +172,6 @@ class ShakenTests(unittest.TestCase):
 
     def test_overlapping_gestures_add(self):
         c = shaken.load_config("tambourine")
-        c["particles"]["rest"] = 0.
         a = shaken.render([note(61, 100, .05, .5)], 2., c)
         b = shaken.render([note(61, 100, .05, .5), note(63, 60, .3, .6)], 2., c)
         np.testing.assert_array_equal(a[:int(.29*SR)], b[:int(.29*SR)])

@@ -375,22 +375,29 @@ name = "Tambourine"
 files = [
     "tambourine/default.toml",
 ]
-basis = "Stochastic particle (PhISEM) jingle model with a settle threshold and a modal head; jingle and head resonances measured, collision dynamics, ring times, velocity laws and the jingles' colour fitted to concert-tambourine palm hits and shake rolls (pp, mf, ff; the ff hit and pp roll held out); the hand's push/pull lean measured from a player's eighth notes"
-limits = "No single shakes or taps among the fitted takes; the shake's level against rolls follows the shaker. Rolls sit about 5 dB hot against palm hits at mf and ff. Eighth-note strokes overlap more than the measured player's: at 160 BPM each rises a median 17 dB above the trough before it, the player's 35 dB (29 dB for the model at quarter = 116). The palm's head tone rings longer than the recording's early decay."
+basis = "Stochastic particle (PhISEM) jingle model with post-stroke hand arrest on shakes and rolls (carrying rhythmic stroke separation), small Coulomb dry pin friction (settling free rattles cleanly to zero without a velocity dead zone), two-zero bandpass jingle modes with incoherent per-object signs, a damped wooden frame mode and a modal head; jingle modes, collision dynamics, hand arrest, friction, velocity laws and shake/roll/hit balance fitted jointly to VCSL Tambourine 2 (shakes, rim hits standing in for key 61's jingle response, rolls), VCSL Tambourine 1 (shakes) and University of Iowa MIS concert tambourine palm hits and rolls (with room tails floored out, sub-150 Hz rumble excluded from head measurement, and six takes held out across all three sources); push/pull timing, pull level and stroke scatter measured from Freesound 219269; post-fit, shell_t60 was shortened from 20 ms to 5 ms (Q ≈ 5) after checking against Freesound 219269 to remove a narrow 2.3 kHz rim peak, and head.t60 was scaled by 0.72× to match Iowa's mf/ff head decay (lowering held-out loss 64.7 → 60.5)"
+limits = "Fingertip taps are not among the fitted takes. Jingle timbre follows VCSL Tambourine 2 and head tone follows the Iowa concert tambourine. In shaken eighths (v76, v112 backbeat), strokes separate by a median ~31–32 dB at 160 BPM (reference player ~35 dB), ~40 dB at 132 BPM, ~45 dB at 116 BPM and ~20 dB in sixteenths at 116 BPM (no reference player at 116/132 BPM); loudness-matched long-term spectrum lies within 3 dB per octave of Freesound 219269 from 300 Hz to 16 kHz (note shell_t60 was tuned with that check). Palm head drops 30 dB in ~160 ms (Iowa pp 250 ms, mf 180 ms, ff 120 ms). Rolls are smoother than VCSL rolls and do not excite the head."
+
+[[sets.sources]]
+creator = "Versilian Studios"
+title = "Versilian Community Sample Library (VCSL), Tambourine 1 (shakes) and Tambourine 2 (shakes, hits, rolls)"
+url = "https://github.com/sgossner/VCSL/tree/master/Idiophones/Struck%20Idiophones/Tambourine%202"
+recording_terms = "CC0 1.0"
+relation = "Measurement/calibration of jingle resonances, shake arrest, roll/shake/hit balance and velocity response; no waveform is bundled"
 
 [[sets.sources]]
 creator = "Lawrence Fritts; University of Iowa MIS"
 title = "Tambourine (tambourine1), normal strokes and shake rolls, pp/mf/ff"
 url = "https://theremin.music.uiowa.edu/sound%20files/MIS/Percussion/tambourines/tambourine1.shakeroll.mf.aif"
 recording_terms = "MIS page grants use in projects without restrictions; not asserted CC0"
-relation = "Measurement/calibration; no waveform is bundled"
+relation = "Measurement/calibration of headed palm modes, head decay, free-rattle settling and roll dynamics; no waveform is bundled"
 
 [[sets.sources]]
 creator = "radiopassiveboy"
 title = "Tambourine_Loop_80bpm.wav, Freesound 219269"
 url = "https://freesound.org/people/radiopassiveboy/sounds/219269/"
 recording_terms = "CC0 1.0"
-relation = "The hand's push/pull level and timing lean measured from it; no waveform is bundled"
+relation = "Push/pull timing and level lean measured from it, and held-out check of 160 BPM separation and 300 Hz–16 kHz spectrum; no waveform is bundled"
 
 [[sets]]
 name = "Shaker"

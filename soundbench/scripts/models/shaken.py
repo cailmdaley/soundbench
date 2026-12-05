@@ -4,14 +4,18 @@ Tambourine and shaker follow Perry Cook's stochastic particle model (PhISEM).
 The hand's stroke puts kinetic energy into a set of loose objects (jingle pairs,
 beads). They collide at a rate proportional to the square root of that energy,
 each collision an impulse of random size proportional to the square root of the
-energy, and collisions and friction drain it with one time constant. Once the
-energy falls below what it takes to lift the objects (`rest`), they settle and
-stop colliding, so a harder stroke rattles longer before it falls silent. Each
-collision rings the object it struck: a jingle pair is a small bank of plate
-modes, tuned slightly differently from its neighbours; a bead rings its own
-modes and the shell.
-The frame or shell also hears every collision, and a palm on the tambourine's
-head rings the head.
+energy, and collisions and friction drain it. On the shaker, energy decays
+exponentially and collisions stop below a settle threshold (`rest`). On the
+tambourine, the jingles' rattle speed v = sqrt(E) loses a viscous fraction each
+sample plus a constant dry (Coulomb) friction on the pins (`friction`), settling
+to zero in finite time at every velocity without a dead zone; after a shake
+stroke or roll ends, the hand arrests the frame (`arrest`), adding damping that
+separates rhythmic strokes while leaving free palm hits and taps to ring out.
+Each jingle pair rings through a two-zero bandpass modal bank (zeros at DC for
+a +6 dB/oct low-frequency roll-off and at Nyquist, approximating a small disc's
+weak low-frequency radiation), tuned slightly differently from its neighbours;
+a bead rings its own modes and the shell. The frame or shell also hears every collision, and a palm on the
+tambourine's head rings the head.
 
 A hand shakes in alternating strokes: the push and the pull carry different
 energy and fall at slightly different times, and every stroke varies a little
@@ -46,12 +50,14 @@ INSTRUMENTS = ("tambourine", "shaker", "handclaps")
 KEYS = {"tambourine": (60, 61, 62, 63), "shaker": (60, 62), "handclaps": (60,)}
 ENGINE = {"sample_rate", "seed", "tail_seconds", "output_gain"}
 HAND = {"stroke_ms", "pull_level", "pull_ms", "timing_ms", "level_db", "roll_hz", "roll_level", "velocity_exponent"}
+TAMBOURINE_HAND = HAND | {"arrest"}
 PARTICLES = {"objects", "rate", "decay_ms", "rest", "spread_cents", "frequencies", "t60", "weights",
              "shell_frequencies", "shell_t60", "shell_weights", "shell_gain"}
+TAMBOURINE_PARTICLES = (PARTICLES - {"rest"}) | {"friction"}
 HEAD = {"frequencies", "t60", "weights", "palm_ms", "gain", "jingle_energy", "tap_energy", "velocity_exponent"}
 CLAPS = {"clappers", "frequency_hz", "spread_cents", "variation_cents", "q", "q_spread",
          "burst_ms", "slap_gain", "slap_hz", "timing_ms", "level_db", "velocity_exponent"}
-SCHEMA = {"tambourine": {"engine": ENGINE, "hand": HAND, "particles": PARTICLES, "head": HEAD},
+SCHEMA = {"tambourine": {"engine": ENGINE, "hand": TAMBOURINE_HAND, "particles": TAMBOURINE_PARTICLES, "head": HEAD},
           "shaker": {"engine": ENGINE, "hand": HAND, "particles": PARTICLES},
           "handclaps": {"engine": ENGINE, "claps": CLAPS}}
 
@@ -125,6 +131,111 @@ def _collide(injection, keep, rest, rate, uniform, choice, size):
     return at[:count], which[:count], impulse[:count]
 
 
+@njit(cache=True)
+def _collide_friction(injection, brake, gamma0, friction, rate, uniform, choice, size):
+    """Collisions from jingle rattle speed v = sqrt(E) under viscous damping,
+    hand arrest (`brake`) and dry Coulomb friction (`friction`).
+
+    Each sample adds kinetic energy from `injection`, decays speed by
+    exp(-(gamma0 + brake[i])/SR), and subtracts constant pin friction
+    `friction/SR`, reaching exact zero in finite time at every velocity.
+    """
+    n = len(injection)
+    dt = 1. / 48000.
+    at = np.empty(max(16, n//64), np.int64)
+    which = np.empty(len(at))
+    impulse = np.empty(len(at))
+    count = 0
+    v = 0.
+    for i in range(n):
+        if injection[i] > 0.:
+            v = math.sqrt(v*v+injection[i])
+        if v > 0.:
+            v = v*math.exp(-(gamma0+brake[i])*dt)-friction*dt
+            if v < 0.:
+                v = 0.
+        hits = 0
+        if v > 0.:
+            expected = rate*v*dt
+            if expected > 50.:
+                hits = int(round(expected))
+            else:
+                prob = math.exp(-expected)
+                cum = prob
+                while uniform[i] > cum and prob > 0.:
+                    hits += 1
+                    prob *= expected/hits
+                    cum += prob
+        if hits > 0:
+            if count == len(at):
+                at = np.concatenate((at, np.empty(len(at), np.int64)))
+                which = np.concatenate((which, np.empty(len(which))))
+                impulse = np.concatenate((impulse, np.empty(len(impulse))))
+            at[count], which[count], impulse[count] = i, choice[i], v*size[i]*math.sqrt(hits)
+            count += 1
+    return at[:count], which[:count], impulse[:count]
+
+
+@njit(cache=True)
+def _bandpass_bank(n, at, which, impulse, tuning, signs, frequencies, t60, weights, sr):
+    """Two-zero bandpass modal bank (zeros at DC and Nyquist) over tuned objects.
+
+    Each mode's resonant peak gain equals modal_signal's 1/(2*(1-r)), while
+    low frequencies roll off cleanly instead of leaving a DC pedestal. Per-object
+    modal signs (±1) keep off-resonance tails incoherent across plate modes.
+    """
+    out = np.zeros(n)
+    force = np.zeros(n)
+    n_ev = len(at)
+    for j in range(len(tuning)):
+        has_any = False
+        for k in range(n_ev):
+            if which[k] == j:
+                force[at[k]] += impulse[k]
+                has_any = True
+        if has_any:
+            tj = tuning[j]
+            for m in range(len(frequencies)):
+                f = frequencies[m]*tj
+                if f >= .45*sr:
+                    continue
+                r = math.exp(-math.log(1000.)/(t60[m]*sr))
+                w = 2.*math.pi*f/sr
+                a1 = 2.*r*math.cos(w)
+                a2 = r*r
+                gain = .5*weights[m]*signs[j, m]
+                y1 = 0.
+                y2 = 0.
+                x1 = 0.
+                x2 = 0.
+                for i in range(n):
+                    x0 = force[i]
+                    if x0 != 0. or x1 != 0. or x2 != 0. or y1 != 0. or y2 != 0.:
+                        y0 = gain*(x0-x2)+a1*y1-a2*y2
+                        if -1e-25 < y0 < 1e-25 and -1e-25 < y1 < 1e-25 and x0 == 0. and x1 == 0.:
+                            y0 = 0.
+                            y1 = 0.
+                        out[i] += y0
+                        x2 = x1
+                        x1 = x0
+                        y2 = y1
+                        y1 = y0
+            for k in range(n_ev):
+                if which[k] == j:
+                    force[at[k]] = 0.
+    return out
+
+
+def bandpass_modal(force, frequencies, times, weights, sr=48000):
+    """Two-zero bandpass modal responses (zeros at DC and Nyquist) on one force stream."""
+    out = np.zeros(len(force))
+    for f, t60, weight in zip(frequencies, times, weights):
+        r = math.exp(-math.log(1000)/(t60*sr))
+        w = 2*math.pi*f/sr
+        out += weight*lfilter([.5, 0., -.5], [1., -2*r*math.cos(w), r*r], force)
+    return out
+
+
 def draws(seed, track_id, n):
     """Per-sample collision draws, one stream per second of the render, so a
     stroke's collisions depend on when it sounds and never on the render's length."""
@@ -150,12 +261,14 @@ def stroke(n, sr, at, width_ms, energy):
 
 
 def hand_strokes(rows, c, track_id):
-    """(time, energy) of every stroke the hand makes, and palm/tap contacts.
+    """Strokes (time, energy, width_ms), open hand intervals (start_s, end_s), and palm/tap contacts.
 
-    Consecutive shakes less than 0.6 s apart alternate push and pull.
+    Consecutive shakes less than 0.6 s apart alternate push and pull. Each
+    shake's throw and each held roll keep the hand open; once a shake's throw
+    or a roll ends, the hand arrests the frame until the next gesture.
     """
     e, h = c["engine"], c["hand"]
-    strokes, contacts, pull, last = [], [], False, -1.
+    strokes, windows, contacts, pull, last = [], [], [], False, -1.
     for row in sorted(rows, key=lambda r: (r["time"], r["pitch"])):
         rng = note_rng(e["seed"], track_id, row["time"], SR, row["pitch"])
         level = (row["velocity"]/127)**h["velocity_exponent"]
@@ -163,27 +276,68 @@ def hand_strokes(rows, c, track_id):
         if p == 60:
             pull = not pull if row["time"]-last < .6 else False
             last = row["time"]
-            at = row["time"]+(h["pull_ms"]/1000 if pull else 0)+rng.normal(0, h["timing_ms"]/1000)
+            at = max(0., row["time"]+(h["pull_ms"]/1000 if pull else 0)+rng.normal(0, h["timing_ms"]/1000))
             gain = (h["pull_level"] if pull else 1.)*10**(rng.normal(0, h["level_db"])/10)
-            strokes.append((max(0., at), level*gain, h["stroke_ms"]))
+            w_ms = h["stroke_ms"]
+            strokes.append((at, level*gain, w_ms))
+            width = max(2, round(w_ms*SR/1000))
+            start = max(0, round(at*SR)-width//2)
+            windows.append((start/SR, (start+width)/SR))
         elif p == 62:
-            t, flip = row["time"], False
+            t, flip, end = row["time"], False, row["off"]
+            w_ms = h["stroke_ms"]*.6
+            width = max(2, round(w_ms*SR/1000))
             while t < row["off"]:
                 gain = (h["pull_level"] if flip else 1.)*10**(rng.normal(0, h["level_db"])/10)
-                strokes.append((t, level*gain*h["roll_level"], h["stroke_ms"]*.6))
+                strokes.append((t, level*gain*h["roll_level"], w_ms))
+                start = max(0, round(t*SR)-width//2)
+                end = max(end, (start+width)/SR)
                 t += 1/h["roll_hz"]*(1+rng.normal(0, .06))
                 flip = not flip
+            windows.append((row["time"], end))
         else:
             # A palm or fingertip's energy follows its own velocity law: a soft
             # roll still keeps the jingles moving, a soft tap barely does.
             contacts.append((row["time"], p, (row["velocity"]/127)**c["head"]["velocity_exponent"]))
-    return strokes, contacts
+    return strokes, windows, contacts
+
+
+def hand_brake(n, windows, contacts, arrest):
+    """Per-sample extra damping rate when the hand arrests the frame after a shake or roll."""
+    brake = np.zeros(n)
+    if arrest <= 0.:
+        return brake
+    # At one sample, endings (order 0) precede new throws, rolls or hits (order 1).
+    events = []
+    for a, b in windows:
+        events.append((max(0, min(n, round(a*SR))), 1, 1))
+        events.append((max(0, min(n, round(b*SR))), 0, -1))
+    for at, _, _ in contacts:
+        events.append((max(0, min(n, round(at*SR))), 1, 0))
+    events.sort()
+    open_count, arrested, pos = 0, False, 0
+    for idx, _, kind in events:
+        if idx > pos and arrested:
+            brake[pos:idx] = arrest
+        pos = idx
+        if kind == 1:
+            open_count += 1
+            arrested = False
+        elif kind == -1:
+            open_count = max(0, open_count-1)
+            if open_count == 0:
+                arrested = True
+        else:
+            arrested = False
+    if pos < n and arrested:
+        brake[pos:n] = arrest
+    return brake
 
 
 def particle_render(rows, seconds, c, track_id=0):
     e, p = c["engine"], c["particles"]
     n = round(seconds*SR)
-    strokes, contacts = hand_strokes(rows, c, track_id)
+    strokes, windows, contacts = hand_strokes(rows, c, track_id)
     injection = np.zeros(n)
     for at, energy, width in strokes:
         injection += stroke(n, SR, at, width, energy)
@@ -197,22 +351,35 @@ def particle_render(rows, seconds, c, track_id=0):
             out[start:] += head["gain"]*modal_signal(force, head["frequencies"], head["t60"], head["weights"], SR)
         else:
             injection += stroke(n, SR, at, 1., level*head["tap_energy"])
-    keep = math.exp(-1/(p["decay_ms"]*SR/1000))
-    at, which, impulse = _collide(injection, keep, p["rest"], p["rate"], *draws(e["seed"], track_id, n))
-    which = (which*p["objects"]).astype(int)
+    if c["instrument"] == "tambourine":
+        gamma0 = 1./(2.*p["decay_ms"]/1000.)
+        brake = hand_brake(n, windows, contacts, c["hand"]["arrest"])
+        at, which, impulse = _collide_friction(injection, brake, gamma0, p["friction"], p["rate"], *draws(e["seed"], track_id, n))
+    else:
+        keep = math.exp(-1/(p["decay_ms"]*SR/1000))
+        at, which, impulse = _collide(injection, keep, p["rest"], p["rate"], *draws(e["seed"], track_id, n))
+    which = (which*p["objects"]).astype(np.int64)
     # Each jingle pair (or bead group) is its own object, tuned around the mean.
-    tuning = 2**(np.random.default_rng(e["seed"]).normal(0, p["spread_cents"], p["objects"])/1200)
+    obj_rng = np.random.default_rng(e["seed"])
+    tuning = 2**(obj_rng.normal(0, p["spread_cents"], p["objects"])/1200)
     f, t60, w = (np.asarray(p[k], float) for k in ("frequencies", "t60", "weights"))
-    for j in range(p["objects"]):
-        mine = which == j
-        if mine.any():
-            force = np.zeros(n)
-            np.add.at(force, at[mine], impulse[mine])
-            keep = f*tuning[j] < .45*SR
-            out += modal_signal(force, f[keep]*tuning[j], t60[keep], w[keep], SR)
-    total = np.zeros(n)
-    np.add.at(total, at, impulse)
-    out += p["shell_gain"]*modal_signal(total, p["shell_frequencies"], p["shell_t60"], p["shell_weights"], SR)
+    if c["instrument"] == "tambourine":
+        signs = np.where(obj_rng.random((p["objects"], len(f))) < .5, -1., 1.)
+        out += _bandpass_bank(n, at, which, impulse, tuning, signs, f, t60, w, SR)
+        total = np.zeros(n)
+        np.add.at(total, at, impulse)
+        out += p["shell_gain"]*bandpass_modal(total, p["shell_frequencies"], p["shell_t60"], p["shell_weights"], SR)
+    else:
+        for j in range(p["objects"]):
+            mine = which == j
+            if mine.any():
+                force = np.zeros(n)
+                np.add.at(force, at[mine], impulse[mine])
+                keep = f*tuning[j] < .45*SR
+                out += modal_signal(force, f[keep]*tuning[j], t60[keep], w[keep], SR)
+        total = np.zeros(n)
+        np.add.at(total, at, impulse)
+        out += p["shell_gain"]*modal_signal(total, p["shell_frequencies"], p["shell_t60"], p["shell_weights"], SR)
     return out
 
 
