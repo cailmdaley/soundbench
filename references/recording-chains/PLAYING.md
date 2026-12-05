@@ -9,9 +9,9 @@
 | `default` | 1 (mono) | Quarter-inch Nagra, one room mic, raw room IR | Field/documentary Nagra priors | Approved, on Era |
 | `stage` | 1 (mono) | One room mic, ~1.1 s stage room, -9 dB wet | Dialogue-release decay proxy | Approved, on Era |
 | `basement` | 1 (mono) | Closer mono mic (1.5 m), ~0.5 s dry room, -12 dB wet | Tuning/rehearsal room proxy | Approved, on Era |
-| `four-track` | 2 (stereo) | Narrow 1966 four-track room, mono/narrow steel plate send, pushed tape & console leveling | *The Velvet Underground & Nico* (1966) | Unreviewed (fitted to 5 stereo + 5 mono tracks) |
-| `closet` | 2 (stereo) | Close, dry mics, wide L/R separation, dark warm HF rolloff, quiet tape, no default send | *The Velvet Underground* (1969 Closet Mix) | Unreviewed (fitted to 6 tracks) |
-| `hall` | 2 (stereo) | Band in a damped church hall (~1.15 s RT60, fast HF absorption), moderate stereo width, subtle spring send, open tape | *Tigermilk* & *If You're Feeling Sinister* (1996) | Unreviewed (fitted to 10 tracks) |
+| `four-track` | 2 (stereo) | Narrow 1966 four-track room, mono/narrow steel plate send, pushed tape & console leveling | *The Velvet Underground & Nico* (1966) | Unreviewed (reference-informed settings anchored to 5 stereo + 5 mono tracks) |
+| `closet` | 2 (stereo) | Close, dry mics, wide L/R separation, dark warm HF rolloff, quiet tape, no default send | *The Velvet Underground* (1969 Closet Mix) | Unreviewed (reference-informed settings anchored to 6 tracks) |
+| `hall` | 2 (stereo) | Band in a damped church hall (~1.15 s RT60, fast HF absorption), moderate stereo width, subtle spring send, open tape | *Tigermilk* & *If You're Feeling Sinister* (1996) | Unreviewed (reference-informed settings anchored to 10 tracks) |
 
 `stage`, `basement` and `default` are mono (`channels = 1`); passing `transfer = true` adds the fitted complementary delayed lowpass stereo layer. `four-track`, `closet` and `hall` are native stereo (`channels = 2`) and reject `transfer = true`.
 
@@ -44,10 +44,12 @@ Each roll can also override any flat sub-table (`[mic]`, `[room]`, `[send]`, `[t
 - **`tape.operating_level_dbfs`, `tape.drive`, `tape.asymmetry`, `tape.comp_ratio`, `tape.comp_threshold_db`**: linked stereo RMS console leveling followed by pre-emphasised soft tape saturation and `crosstalk_db` head bleed.
 - **`tape.head_bump_hz / db / q`, `tape.lowpass_hz`, `tape.hiss_dbfs`**: playback head contour, bandwidth rolloff, and independent L/R tape hiss.
 
-## Fitted parameters vs priors
+## Reference-informed settings vs priors
 
-- **Fitted to reference album measurements**: 6-band spectral tilt and bass weight (`head_bump_db`, `presence_db`, `lowpass_hz`), broadband and low-end stereo `Side/Mid` (`pan_spread`, `low_mono_hz`, `room.stereo_width`), dynamic range and saturation (`operating_level_dbfs`, `drive`, `comp_ratio`, `comp_threshold_db`), effective room decay and HF damping (`rt60_s`, `hf_rt60_ratio`), and noise floor level/colour (`tone_dbfs`, `hiss_dbfs`).
-- **Documented physical/design priors**: microphone distances (`default_distance_m`), room `pan_coupling`, plate/spring tank internal dispersion periods, tape `asymmetry`, `crosstalk_db`, and `wow`/`flutter` depth and wander rates.
+Whole-record measurements confound arrangement, instrument release, mixing, recording chain and mastering; they do not uniquely identify individual mic, tape or room parameters.
+
+- **Anchored to whole-record diagnostic proxies**: 6-band spectral balance and bass weight (`head_bump_db`, `presence_db`, `lowpass_hz`), broadband and low-end stereo `Side/Mid` (`pan_spread`, `low_mono_hz`, `room.stereo_width`), loudness range and peak-rounding proxies (`operating_level_dbfs`, `drive`, `comp_ratio`, `comp_threshold_db`), stop-release decay proxies (`rt60_s`, `hf_rt60_ratio`), and quiet-block noise floor/colour proxies (`tone_dbfs`, `hiss_dbfs`).
+- **Documented physical/design priors**: microphone distances (`default_distance_m`), room `pan_coupling`, plate/spring tank dispersion and echo spacing, tape `asymmetry`, `crosstalk_db`, and `wow`/`flutter` depth and wander rates.
 
 ## Album mix targets
 

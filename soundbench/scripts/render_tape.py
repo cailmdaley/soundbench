@@ -129,7 +129,18 @@ def main(argv=None):
             roll.setdefault("room", {})["tone_dbfs"] = -300.0
             roll.setdefault("tape", {})["hiss_dbfs"] = -300.0
         music, _ = nagra.render(stems, quiet_rolls, manifest["changes"], quiet_cfg, ir, manifest["seed"])
-        y, report["ending"] = finish_program(y, music, nagra.SAMPLE_RATE, manifest["ending"])
+        if stereo_chain:
+            # Measure musical decay on the noise-free render, then fade room tone and
+            # tape hiss directly at their injection points (avoiding nonlinear subtraction).
+            _, end_info = finish_program(y, music, nagra.SAMPLE_RATE, manifest["ending"])
+            faded_cfg = copy.deepcopy(cfg)
+            faded_cfg["_noise_fade"] = (end_info["hiss_fade_start_s"], end_info["hiss_fade_s"])
+            y, report = nagra.render(stems, rolls, manifest["changes"], faded_cfg, ir, manifest["seed"])
+            y = y[: round(end_info["end_s"] * nagra.SAMPLE_RATE)]
+            end_info["method"] = "direct noise-injection fade after measured musical decay"
+            report["ending"] = end_info
+        else:
+            y, report["ending"] = finish_program(y, music, nagra.SAMPLE_RATE, manifest["ending"])
     if manifest.get("transfer", False):
         if y.ndim != 1:
             raise ValueError("transfer stereo layer applies only to mono tape presets")

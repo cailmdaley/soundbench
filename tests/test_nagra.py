@@ -396,10 +396,89 @@ class NagraTests(unittest.TestCase):
             t = mix_targets.load_targets(preset=p)
             self.assertIn("side_mid_db", t)
             self.assertIn("lra_lu", t)
+            self.assertIn("rt60_s", t)
         rows = mix_targets.compare_to_targets(
             {"bands_40_125_db": -6.5, "low_side_mid_db": -12.0}, album
         )
-        self.assertTrue(all(r["in_band"] for r in rows))
+        by_key = {r["metric"]: r for r in rows}
+        self.assertTrue(by_key["bands_40_125_db"]["in_band"])
+        self.assertTrue(by_key["low_side_mid_db"]["in_band"])
+
+    def test_shape_room_ir_preserves_stereo_correlation_and_flat_lr4_crossover(self):
+        sr = 24_000
+        rng = np.random.default_rng(17)
+        t = np.arange(sr * 2) / sr
+        base = rng.normal(size=len(t)) * np.exp(-t * np.log(1000) / 0.5)
+        side = rng.normal(size=len(t)) * np.exp(-t * np.log(1000) / 0.5) * 0.3
+        ir = np.column_stack((base + side, base - side))
+        corr_in = float(np.corrcoef(ir[:, 0], ir[:, 1])[0, 1])
+        # Both lengthening (0.5 -> 1.2) and shortening (0.5 -> 0.25) preserve high correlation.
+        for target in (1.2, 0.25):
+            shaped = nagra.shape_room_ir(ir, rt60_s=target, sr=sr)
+            corr_out = float(np.corrcoef(shaped[:, 0], shaped[:, 1])[0, 1])
+            self.assertGreater(corr_out, corr_in - 0.05)
+        # LR4 crossover sums 0.00 dB flat at fc when ratio=1 (verified directly on impulse).
+        fc = 2000.0
+        imp = np.zeros(4096); imp[0] = 1.0
+        lp2 = nagra.butter_sos(2, fc, "lowpass", sr)
+        hp2 = nagra.butter_sos(2, fc, "highpass", sr)
+        from scipy.signal import sosfilt
+        summed = sosfilt(lp2, sosfilt(lp2, imp)) + sosfilt(hp2, sosfilt(hp2, imp))
+        mag_db = 20 * np.log10(np.abs(np.fft.rfft(summed)) + 1e-30)
+        self.assertLess(float(np.max(np.abs(mag_db))), 0.05)
+
+    def test_bformat_decoding_respects_fuma_and_ambix_axes(self):
+        import tempfile
+        from scipy.io import wavfile
+        sr = SR
+        n = sr // 2
+        t = np.arange(n) / sr
+        sig = np.exp(-t * 15) * np.sin(2 * np.pi * 500 * t)
+        # Pure front (W + X, zero Y) in FuMa must decode to identical L and R.
+        fuma_front = np.column_stack((sig, sig, np.zeros(n), np.zeros(n)))
+        fuma_side = np.column_stack((sig, np.zeros(n), sig, np.zeros(n)))
+        ambix_front = np.column_stack((sig, np.zeros(n), np.zeros(n), sig))
+        with tempfile.TemporaryDirectory() as tmp:
+            p1, p2, p3 = Path(tmp) / "ff.wav", Path(tmp) / "fs.wav", Path(tmp) / "af.wav"
+            for p, arr in ((p1, fuma_front), (p2, fuma_side), (p3, ambix_front)):
+                wavfile.write(p, sr, arr.astype(np.float32))
+            y_ff = nagra.room_ir_stereo(p1, 0.0, sr, bformat="fuma")
+            y_fs = nagra.room_ir_stereo(p2, 0.0, sr, bformat="fuma")
+            y_af = nagra.room_ir_stereo(p3, 0.0, sr, bformat="ambix")
+            np.testing.assert_allclose(y_ff[:, 0], y_ff[:, 1], atol=1e-6)
+            np.testing.assert_allclose(y_af[:, 0], y_af[:, 1], atol=1e-6)
+            self.assertGreater(np.linalg.norm(y_fs[:, 0] - y_fs[:, 1]), 0.3)
+            # Mono IR file stays 1D so _ensure_stereo_ir decorrelates it to stereo.
+            pm = Path(tmp) / "mono.wav"
+            wavfile.write(pm, sr, sig.astype(np.float32))
+            ir_m = nagra.room_ir_stereo(pm, 0.0, sr)
+            self.assertEqual(ir_m.ndim, 1)
+            ir_st = nagra._ensure_stereo_ir(ir_m, {"stereo_width": 0.7}, np.random.default_rng(1), sr)
+            self.assertGreater(np.linalg.norm(ir_st[:, 0] - ir_st[:, 1]), 0.1)
+
+    def test_bus_compressor_attack_invariant_to_preceding_silence(self):
+        sr = SR
+        t_cfg = {"comp_ratio": 2.5, "comp_threshold_db": -20.0, "comp_attack_ms": 25.0, "comp_release_ms": 220.0}
+        step = np.full((sr // 2, 2), 0.3, dtype=np.float64)
+        padded = np.vstack((np.zeros((sr, 2), dtype=np.float64), step))
+        y_start = nagra._bus_compress_stereo(step, t_cfg, sr)
+        y_after = nagra._bus_compress_stereo(padded, t_cfg, sr)[sr:]
+        np.testing.assert_allclose(y_start, y_after, atol=1e-12)
+
+    def test_spring_send_echo_trains_dominate_and_disperse(self):
+        sr = SR
+        from scipy.signal import group_delay, sosfilt
+        disp = nagra._allpass_dispersion_sos(sr, n_sections=24, f_center=1700.0, radius=0.86)
+        freqs = np.linspace(300.0, 4000.0, 200)
+        gd_tot = np.zeros_like(freqs)
+        for sec in disp:
+            _, gd = group_delay((sec[:3], sec[3:]), w=freqs, fs=sr)
+            gd_tot += gd
+        spread_ms = float((np.max(gd_tot) - np.min(gd_tot)) / sr * 1000.0)
+        self.assertGreater(spread_ms, 5.0)
+        ir = nagra.reverb_send_ir({"kind": "spring", "rt60_s": 1.2, "width": 0.55}, np.random.default_rng(42), sr)
+        self.assertTrue(np.all(np.isfinite(ir)))
+        self.assertAlmostEqual(np.sqrt(np.sum(ir ** 2) / 2), 1.0, places=5)
 
 
 if __name__ == "__main__":

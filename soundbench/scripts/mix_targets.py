@@ -75,6 +75,54 @@ def _ebur128(path: Path) -> dict[str, float | None]:
     return {"integrated_lufs": i, "lra_lu": lra, "true_peak_dbtp": tp, "plr_db": plr}
 
 
+def _measure_stop_rt60(mono: np.ndarray, sr: int = SR) -> float | None:
+    """Estimate median broadband stop decay RT60 from clean >=10 dB musical releases."""
+    win, hop = round(0.02 * sr), round(0.005 * sr)
+    if len(mono) < win + 160 * hop:
+        return None
+    cs = np.r_[0.0, np.cumsum(mono ** 2)]
+    starts = np.arange(0, len(mono) - win + 1, hop)
+    db = 10.0 * np.log10(np.maximum((cs[starts + win] - cs[starts]) / win, 1e-30))
+    t = starts / sr
+    nz = db[db > -90.0]
+    if len(nz) < 20:
+        return None
+    p95 = float(np.percentile(nz, 95))
+    floor_db = float(np.percentile(nz, 3))
+    rts = []
+    i = 30
+    while i < len(db) - 160:
+        if db[i] >= p95 - 18.0 and db[i] == np.max(db[i - 30 : i + 10]):
+            if db[i] - float(np.min(db[i + 5 : i + 160])) >= 10.0:
+                hi, lo = db[i] - 3.0, max(db[i] - 23.0, floor_db + 6.0)
+                if hi - lo >= 8.0:
+                    st, sd, rmin = [], [], db[i]
+                    for k in range(1, min(len(db) - i, 700)):
+                        v = db[i + k]
+                        if v < rmin:
+                            rmin = v
+                        elif v > rmin + 3.5:
+                            break
+                        if v <= lo:
+                            st.append(t[i + k] - t[i]); sd.append(v); break
+                        if v <= hi:
+                            st.append(t[i + k] - t[i]); sd.append(v)
+                    if len(st) >= 6 and (sd[0] - sd[-1]) >= 7.5:
+                        st_a, sd_a = np.array(st), np.array(sd)
+                        slope, intercept = np.polyfit(st_a, sd_a, 1)
+                        if slope < -5.0:
+                            r2 = 1.0 - float(np.sum((sd_a - (slope * st_a + intercept)) ** 2)) / (
+                                float(np.sum((sd_a - np.mean(sd_a)) ** 2)) + 1e-30
+                            )
+                            rt = -60.0 / slope
+                            if r2 >= 0.82 and 0.08 <= rt <= 6.0:
+                                rts.append(rt)
+                                i += 30
+                                continue
+        i += 4
+    return round(float(np.median(rts)), 3) if rts else None
+
+
 def measure_master(path: Path) -> dict[str, float | None]:
     x, sr = _read_stereo_48k(path)
     mid = 0.5 * (x[:, 0] + x[:, 1])
@@ -116,6 +164,7 @@ def measure_master(path: Path) -> dict[str, float | None]:
     else:
         out["p999_over_p95"] = None
 
+    out["rt60_s"] = _measure_stop_rt60(mid, sr)
     out.update(_ebur128(path))
     return out
 
@@ -127,9 +176,9 @@ def compare_to_targets(measured: dict, targets: dict) -> list[dict]:
             val = measured.get("low_side_mid_db")
             ok = val is not None and val <= bound
             rows.append({"metric": "low_side_mid_db", "value": val, "target": [None, bound], "in_band": ok})
-        elif isinstance(bound, list) and len(bound) == 2 and key in measured:
-            val = measured[key]
-            ok = val is not None and bound[0] <= val <= bound[1]
+        elif isinstance(bound, list) and len(bound) == 2:
+            val = measured.get(key)
+            ok = None if val is None else (bound[0] <= val <= bound[1])
             rows.append({"metric": key, "value": val, "target": bound, "in_band": ok})
     return rows
 
@@ -152,7 +201,7 @@ def main(argv=None) -> int:
     for r in rows:
         lo, hi = r["target"]
         rng_s = f"<= {hi}" if lo is None else f"[{lo}, {hi}]"
-        mark = "OK  " if r["in_band"] else "OUT "
+        mark = "N/A " if r["in_band"] is None else ("OK  " if r["in_band"] else "OUT ")
         print(f"  {mark} {r['metric']:20s}: {str(r['value']):>8s}  target {rng_s}")
     return 0
 

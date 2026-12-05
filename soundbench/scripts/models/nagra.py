@@ -62,27 +62,36 @@ def preset_config(cfg: dict, name: str | None) -> dict:
 
 
 def shape_room_ir(ir, rt60_s, sr=SAMPLE_RATE, hf_damping_hz=None, hf_rt60_ratio=None):
-    """Time-scale an IR to its effective Schroeder -5 to -25 dB decay target.
+    """Shape an IR to its effective Schroeder -5 to -25 dB decay target.
 
-    When `hf_damping_hz` and `hf_rt60_ratio` are given (and differ from 1),
-    the high-frequency band above `hf_damping_hz` is scaled to `rt60_s * hf_rt60_ratio`
-    so the room absorbs highs faster than mids. Accepts 1D mono or 2D (N, 2) stereo IRs.
+    For 1D mono IRs without HF damping, time-scales the IR directly (byte-exact
+    for mono presets). For stereo or HF-damped IRs, uses a shared stereo scale
+    when lengthening and a passive exponential envelope when shortening so L/R
+    reflection timing and interchannel correlation are preserved without aliasing.
+    HF damping uses a phase-matched 4th-order Linkwitz-Riley crossover (0 dB flat
+    sum at the crossover frequency) with passive exponential HF absorption.
     """
     if rt60_s is None or not np.any(ir):
         return ir
     if rt60_s <= 0:
         raise ValueError("room rt60_s must be positive")
 
-    def _scale_1d(sig, target_rt60):
-        energy = np.cumsum((sig ** 2)[::-1])[::-1]
-        if energy[0] <= 0:
-            return sig
-        db = 10 * np.log10(np.maximum(energy / energy[0], 1e-30))
+    def _measure_rt60(energy_1d):
+        e = np.cumsum(energy_1d[::-1])[::-1]
+        if e[0] <= 0:
+            return None
+        db = 10 * np.log10(np.maximum(e / e[0], 1e-30))
         mask = (db <= -5) & (db >= -25)
         if mask.sum() < 2:
             raise ValueError("IR has no measurable decay for room preset")
         slope = np.polyfit(np.flatnonzero(mask) / sr, db[mask], 1)[0]
-        scale = target_rt60 / (-60 / slope)
+        return -60.0 / slope
+
+    def _scale_1d(sig, target_rt60):
+        cur = _measure_rt60(sig ** 2)
+        if cur is None:
+            return sig
+        scale = target_rt60 / cur
         return np.interp(np.arange(max(1, round(len(sig) * scale))) / scale,
                          np.arange(len(sig)), sig, right=0)
 
@@ -90,40 +99,62 @@ def shape_room_ir(ir, rt60_s, sr=SAMPLE_RATE, hf_damping_hz=None, hf_rt60_ratio=
         shaped = _scale_1d(ir, rt60_s)
         return shaped / (np.linalg.norm(shaped) + 1e-20)
 
-    def _shape_channel(sig):
-        base = _scale_1d(sig, rt60_s)
+    def _apply_lr4_hf_damping(arr_2d, target_rt60):
         if hf_damping_hz is None or hf_rt60_ratio is None or abs(float(hf_rt60_ratio) - 1.0) < 1e-6:
-            return base
+            return arr_2d
         fc = float(hf_damping_hz)
         ratio = float(hf_rt60_ratio)
         if not 0 < fc < sr / 2 or ratio <= 0:
             raise ValueError("invalid room hf_damping_hz or hf_rt60_ratio")
-        low = sosfilt(butter_sos(4, fc, "lowpass", sr), base)
-        high = sosfilt(butter_sos(4, fc, "highpass", sr), base)
-        t = np.arange(len(base)) / sr
-        extra_rate = math.log(1000) * (1.0 / (rt60_s * ratio) - 1.0 / rt60_s)
-        if extra_rate > 0:
-            high = high * np.exp(-t * extra_rate)
-        else:
-            # Slower HF decay: attenuate low band relative to high after rescaling base to HF target.
-            base_hi = _scale_1d(sig, rt60_s * ratio)
-            low = sosfilt(butter_sos(4, fc, "lowpass", sr), base_hi)
-            high = sosfilt(butter_sos(4, fc, "highpass", sr), base_hi)
-            t = np.arange(len(base_hi)) / sr
-            low = low * np.exp(-t * (-extra_rate))
-        return low + high
+        # 4th-order Linkwitz-Riley: two cascaded 2nd-order Butterworth filters sum 0.00 dB flat.
+        lp2 = butter_sos(2, fc, "lowpass", sr)
+        hp2 = butter_sos(2, fc, "highpass", sr)
+        t = np.arange(len(arr_2d)) / sr
+        extra_rate = math.log(1000) * (1.0 / (target_rt60 * ratio) - 1.0 / target_rt60)
+        out = np.empty_like(arr_2d)
+        for c in range(arr_2d.shape[1]):
+            ch = arr_2d[:, c]
+            low = sosfilt(lp2, sosfilt(lp2, ch))
+            high = sosfilt(hp2, sosfilt(hp2, ch))
+            if extra_rate > 0:
+                high = high * np.exp(-t * extra_rate)
+            else:
+                low = low * np.exp(-t * (-extra_rate))
+            out[:, c] = low + high
+        return out
 
-    if ir.ndim == 1:
-        shaped = _shape_channel(ir)
-        return shaped / (np.linalg.norm(shaped) + 1e-20)
+    was_1d = ir.ndim == 1
+    arr = ir[:, None] if was_1d else np.asarray(ir, dtype=np.float64)
+    cur_rt60 = _measure_rt60(np.sum(arr ** 2, axis=1))
+    if cur_rt60 is None:
+        return ir
 
-    chans = [_shape_channel(ir[:, c]) for c in range(ir.shape[1])]
-    n_out = max(len(c) for c in chans)
-    out = np.zeros((n_out, len(chans)))
-    for c, sig in enumerate(chans):
-        out[: len(sig), c] = sig
-    rms_norm = math.sqrt(float(np.sum(out ** 2)) / out.shape[1]) + 1e-20
-    return out / rms_norm
+    # Choose target base decay: for slower HF decay (ratio > 1), base reaches max(rt60, rt60*ratio).
+    ratio_val = float(hf_rt60_ratio) if (hf_damping_hz is not None and hf_rt60_ratio is not None) else 1.0
+    base_rt60 = rt60_s * max(1.0, ratio_val)
+
+    if base_rt60 <= cur_rt60:
+        # Shorten via shared passive exponential envelope: zero aliasing, exact reflection timing.
+        t = np.arange(len(arr)) / sr
+        extra = math.log(1000) * (1.0 / base_rt60 - 1.0 / cur_rt60)
+        shaped = arr * np.exp(-t * extra)[:, None]
+        # Trim negligible tail past -90 dB beyond 1.5 * base_rt60 while preserving full decay.
+        max_len = min(len(shaped), max(round(base_rt60 * 1.8 * sr), round(0.5 * sr)))
+        shaped = shaped[:max_len]
+    else:
+        # Lengthen with a single shared scale across all channels so L/R timing stays locked.
+        scale = base_rt60 / cur_rt60
+        out_n = max(1, round(len(arr) * scale))
+        idx = np.arange(out_n) / scale
+        axis = np.arange(len(arr))
+        shaped = np.column_stack([np.interp(idx, axis, arr[:, c], right=0.0) for c in range(arr.shape[1])])
+
+    shaped = _apply_lr4_hf_damping(shaped, rt60_s)
+    if was_1d:
+        out = shaped[:, 0]
+        return out / (np.linalg.norm(out) + 1e-20)
+    rms_norm = math.sqrt(float(np.sum(shaped ** 2)) / shaped.shape[1]) + 1e-20
+    return shaped / rms_norm
 
 
 def transfer_stereo(mono, cfg, sr=SAMPLE_RATE):
@@ -228,22 +259,50 @@ def room_ir(path: Path, skip_ms: float, sr=SAMPLE_RATE) -> np.ndarray:
     return tail / (np.sqrt(np.sum(tail ** 2)) + 1e-20)
 
 
-def room_ir_stereo(path: Path, skip_ms: float, sr=SAMPLE_RATE) -> np.ndarray:
-    """Stereo reverberant tail (N, 2) from a stereo, B-format, or mono IR file, unit RMS energy."""
+def room_ir_stereo(path: Path, skip_ms: float, sr=SAMPLE_RATE, bformat: str = "fuma") -> np.ndarray:
+    """Reverberant tail from a stereo, B-format, or mono IR file, unit RMS energy.
+
+    - 2-channel files return (N, 2) stereo directly.
+    - 4-channel B-format files decode a symmetric ±45° cardioid L/R pair using the
+      explicit convention `bformat="fuma"` (W, X, Y, Z with FuMa √2 W scaling) or
+      `bformat="ambix"` (W, Y, Z, X with SN3D scaling).
+    - 1-channel mono files return a 1D (N,) array so `_ensure_stereo_ir` can
+      decorrelate them cleanly into stereo.
+    """
     from scipy.io import wavfile
     rate, data = wavfile.read(path)
     data = np.asarray(data, dtype=np.float64)
-    if data.ndim == 1:
-        pair = np.column_stack((data, data))
-    elif data.shape[1] == 2:
+    if data.ndim == 1 or data.shape[1] == 1:
+        mono_ir = data[:, 0] if data.ndim > 1 else data
+        if rate != sr:
+            g = math.gcd(rate, sr)
+            mono_ir = resample_poly(mono_ir, sr // g, rate // g)
+        peak = int(np.argmax(np.abs(mono_ir)))
+        start = peak + int(skip_ms / 1000 * sr)
+        fade = int(0.002 * sr)
+        tail = mono_ir.copy()
+        tail[:start] = 0.0
+        end_fade = min(len(tail), start + fade)
+        if end_fade > start:
+            tail[start:end_fade] *= np.linspace(0, 1, end_fade - start)
+        return tail / (np.linalg.norm(tail) + 1e-20)
+
+    if data.shape[1] == 2:
         pair = data[:, :2]
     elif data.shape[1] >= 4:
-        # B-format (FuMa W,X,Y,Z or AmbiX W,Y,Z,X): decode a symmetric cardioid L/R pair.
-        w = data[:, 0]
-        side = data[:, 2] if np.linalg.norm(data[:, 2]) >= np.linalg.norm(data[:, 1]) * 0.5 else data[:, 1]
-        pair = np.column_stack((w + 0.70710678 * side, w - 0.70710678 * side))
+        conv = bformat.lower()
+        if conv == "fuma":
+            w, x, y = data[:, 0] * math.sqrt(2.0), data[:, 1], data[:, 2]
+        elif conv == "ambix":
+            w, y, x = data[:, 0], data[:, 1], data[:, 3]
+        else:
+            raise ValueError(f"unknown B-format convention: {bformat!r} (use 'fuma' or 'ambix')")
+        # Coincident ±45° cardioid pair: L = 0.5*(W + (X + Y)/√2), R = 0.5*(W + (X - Y)/√2).
+        k = math.sqrt(0.5)
+        pair = np.column_stack((0.5 * (w + k * x + k * y), 0.5 * (w + k * x - k * y)))
     else:
-        pair = np.column_stack((data[:, 0], data[:, 0]))
+        pair = data[:, :2]
+
     if rate != sr:
         g = math.gcd(rate, sr)
         pair = np.column_stack([resample_poly(pair[:, c], sr // g, rate // g) for c in range(2)])
@@ -275,7 +334,6 @@ def _ensure_stereo_ir(ir, room_cfg, rng, sr=SAMPLE_RATE) -> np.ndarray:
         mid = rng.standard_normal(n) * env
         side = rng.standard_normal(n) * env * width
         pair = np.column_stack((mid + side, mid - side))
-        # Apply HF damping if requested.
         if hf_hz is not None and hf_ratio is not None and abs(float(hf_ratio) - 1.0) >= 1e-6:
             pair = shape_room_ir(pair, target, sr, hf_hz, hf_ratio)
         else:
@@ -286,19 +344,18 @@ def _ensure_stereo_ir(ir, room_cfg, rng, sr=SAMPLE_RATE) -> np.ndarray:
     arr = np.asarray(ir, dtype=np.float64)
     if not np.any(arr):
         return np.zeros((1, 2), dtype=np.float64)
-    if arr.ndim == 1:
-        # Decorrelate a mono IR cleanly into a stereo pair using complementary short allpasses.
-        left = arr
-        if width > 0 and len(arr) > 8:
-            # First-order allpass cascade with distinct coefficients creates diffuse stereo without comb colour.
-            right = arr.copy()
+    is_mono = arr.ndim == 1 or (arr.ndim == 2 and arr.shape[1] >= 2 and np.allclose(arr[:, 0], arr[:, 1], atol=1e-12))
+    if is_mono:
+        left = arr if arr.ndim == 1 else arr[:, 0]
+        if width > 0 and len(left) > 8:
+            right = left.copy()
             for coeff in (0.52, -0.37, 0.29):
                 right = lfilter([coeff, 1.0], [1.0, coeff], right)
             m = 0.5 * (left + right)
             s = 0.5 * (left - right) * width
             pair = np.column_stack((m + s, m - s))
         else:
-            pair = np.column_stack((arr, arr))
+            pair = np.column_stack((left, left))
     else:
         m = 0.5 * (arr[:, 0] + arr[:, 1])
         s = 0.5 * (arr[:, 0] - arr[:, 1]) * width
@@ -308,6 +365,15 @@ def _ensure_stereo_ir(ir, room_cfg, rng, sr=SAMPLE_RATE) -> np.ndarray:
         return shape_room_ir(pair, rt60, sr, hf_hz, hf_ratio)
     rms_norm = math.sqrt(float(np.sum(pair ** 2)) / 2.0) + 1e-20
     return pair / rms_norm
+
+
+def _allpass_dispersion_sos(sr: int, n_sections: int = 24, f_center: float = 1800.0, radius: float = 0.86) -> np.ndarray:
+    """Cascaded 2nd-order allpass sections modeling helical-spring group-delay dispersion."""
+    w0 = 2.0 * math.pi * min(f_center, 0.4 * sr) / sr
+    c = -2.0 * radius * math.cos(w0)
+    r2 = radius * radius
+    sec = np.array([r2, c, 1.0, 1.0, c, r2], dtype=np.float64)
+    return np.tile(sec, (n_sections, 1))
 
 
 def reverb_send_ir(send_cfg: dict, rng, sr=SAMPLE_RATE) -> np.ndarray:
@@ -361,13 +427,19 @@ def reverb_send_ir(send_cfg: dict, rng, sr=SAMPLE_RATE) -> np.ndarray:
             else:
                 tank_r[taps] += amps
                 tank_l[taps] += amps * 0.65
-        # Add subtle diffuse body under the springs and apply dispersive allpass chirp.
+        # Dispersive allpass cascade creates ~10-20 ms chirp/drip across 300 Hz - 4 kHz.
+        disp_sos = _allpass_dispersion_sos(sr, n_sections=24, f_center=1700.0, radius=0.86)
+        tank_l = sosfilt(disp_sos, tank_l)
+        tank_r = sosfilt(disp_sos, tank_r)
+        # Scale subtle diffuse body to -18 dB relative to the echo trains' actual RMS energy.
         env_hi = np.exp(-t * math.log(1000) / max(0.08, rt60 * hf_ratio))
-        tank_l += 0.08 * rng.standard_normal(n) * env_hi
-        tank_r += 0.08 * rng.standard_normal(n) * env_hi
-        for coeff in (0.68, 0.64, -0.61, 0.58, -0.55, 0.52):
-            tank_l = lfilter([coeff, 1.0], [1.0, coeff], tank_l)
-            tank_r = lfilter([coeff, 1.0], [1.0, coeff], tank_r)
+        bed_l = rng.standard_normal(n) * env_hi
+        bed_r = rng.standard_normal(n) * env_hi
+        tank_rms = math.sqrt(float(np.mean(tank_l ** 2 + tank_r ** 2)) * 0.5) + 1e-20
+        bed_rms = math.sqrt(float(np.mean(bed_l ** 2 + bed_r ** 2)) * 0.5) + 1e-20
+        bed_scale = tank_rms * 10 ** (-18.0 / 20.0) / bed_rms
+        tank_l += bed_l * bed_scale
+        tank_r += bed_r * bed_scale
         mid = 0.5 * (tank_l + tank_r)
         side = 0.5 * (tank_l - tank_r) * width
         pair = np.column_stack((mid + side, mid - side))
@@ -624,6 +696,23 @@ def _program_rms_stereo(x, sr=SAMPLE_RATE):
     return float(np.percentile(active, 95)) if len(active) else 0.0
 
 
+def _noise_fade_env(n: int, sr: int, noise_fade: tuple[float, float] | None) -> np.ndarray | None:
+    """Quadratic fade-out envelope (1 -> 0) for room tone and tape hiss at natural endings."""
+    if noise_fade is None:
+        return None
+    start_s, fade_s = float(noise_fade[0]), float(noise_fade[1])
+    i0 = max(0, round(start_s * sr))
+    length = max(1, round(fade_s * sr))
+    i1 = min(n, i0 + length)
+    env = np.ones(n, dtype=np.float64)
+    if i0 < n:
+        ramp = np.linspace(1.0, 0.0, length) ** 2
+        env[i0:i1] = ramp[: i1 - i0]
+        if i1 < n:
+            env[i1:] = 0.0
+    return env
+
+
 def _pan_gains(pan: float) -> tuple[float, float]:
     """Constant-power stereo pan gains with unity center (L=R=1 at pan=0)."""
     theta = (float(np.clip(pan, -1.0, 1.0)) + 1.0) * (math.pi / 4.0)
@@ -735,6 +824,9 @@ def mic_stereo(stems, distances, pans, room_sends, send_levels, cfg, ir_stereo, 
         tone = np.column_stack((tone_m + tone_s * tw, tone_m - tone_s * tw))
         tone_rms = math.sqrt(float(np.mean(tone ** 2))) + 1e-20
         tone *= 10 ** (float(room["tone_dbfs"]) / 20) / tone_rms
+        fade_env = _noise_fade_env(n, sr, cfg.get("_noise_fade"))
+        if fade_env is not None:
+            tone *= fade_env[:, None]
         out = out + tone * _program_rms_stereo(out, sr)
 
     hp_sos = butter_sos(2, m["highpass_hz"], "highpass", sr)
@@ -744,7 +836,7 @@ def mic_stereo(stems, distances, pans, room_sends, send_levels, cfg, ir_stereo, 
 
 
 def _bus_compress_stereo(x, t_cfg, sr=SAMPLE_RATE):
-    """Linked stereo soft-knee RMS bus leveler (models studio console/tube leveling before tape)."""
+    """Linked stereo soft-knee RMS bus leveler (linear-power detector, silence-independent attack)."""
     ratio = float(t_cfg.get("comp_ratio", 1.0))
     if ratio <= 1.0:
         return x
@@ -760,19 +852,19 @@ def _bus_compress_stereo(x, t_cfg, sr=SAMPLE_RATE):
     power = 0.5 * np.sum(x ** 2, axis=1)
     if pad:
         power = np.pad(power, (0, pad))
-    blk_rms = np.sqrt(np.mean(power.reshape(n_blocks, hop), axis=1) + 1e-20)
-    blk_db = 20.0 * np.log10(blk_rms)
+    blk_pow = np.mean(power.reshape(n_blocks, hop), axis=1)
 
-    # Vectorised-length block envelope (only ~200 blocks/s).
+    # Smooth linear power so attack time is invariant to preceding silence depth.
     dt = hop / sr
     a_atk = math.exp(-dt / (atk_ms / 1000.0))
     a_rel = math.exp(-dt / (rel_ms / 1000.0))
-    env = np.empty(n_blocks, dtype=np.float64)
-    cur = blk_db[0]
-    for i, val in enumerate(blk_db):
+    env_pow = np.empty(n_blocks, dtype=np.float64)
+    cur = 0.0
+    for i, val in enumerate(blk_pow):
         a = a_atk if val > cur else a_rel
         cur = a * cur + (1.0 - a) * val
-        env[i] = cur
+        env_pow[i] = cur
+    env = 10.0 * np.log10(env_pow + 1e-20)
 
     over = env - thresh
     gr = np.zeros_like(env)
@@ -783,8 +875,8 @@ def _bus_compress_stereo(x, t_cfg, sr=SAMPLE_RATE):
     gr[above] = -slope * over[above]
 
     gain_blk = 10.0 ** (gr / 20.0)
-    centers = (np.arange(n_blocks) + 0.5) * hop
-    gain = np.interp(np.arange(n), centers, gain_blk)
+    centers = np.r_[-0.5 * hop, (np.arange(n_blocks) + 0.5) * hop]
+    gain = np.interp(np.arange(n), centers, np.r_[1.0, gain_blk])
     return x * gain[:, None]
 
 
@@ -819,11 +911,16 @@ def record_stereo(x, cfg, sr=SAMPLE_RATE):
     return out
 
 
-def playback_colour_stereo(y, cfg, rng, sr=SAMPLE_RATE):
+def playback_colour_stereo(y, cfg, rng, sr=SAMPLE_RATE, output_offset_s=0.0):
     t = cfg["tape"]
     lp_sos = butter_sos(2, t["lowpass_hz"], "lowpass", sr)
     hp_hiss = butter_sos(1, t["hiss_highpass_hz"], "highpass", sr)
     lp_hiss = butter_sos(2, t["hiss_lowpass_hz"], "lowpass", sr)
+    noise_fade = cfg.get("_noise_fade")
+    if noise_fade is not None:
+        fade_env = _noise_fade_env(len(y), sr, (noise_fade[0] - output_offset_s, noise_fade[1]))
+    else:
+        fade_env = None
     out = np.empty_like(y)
     for c in range(2):
         ch = peaking(y[:, c], t["head_bump_hz"], t["head_bump_db"], t["head_bump_q"], sr)
@@ -832,6 +929,8 @@ def playback_colour_stereo(y, cfg, rng, sr=SAMPLE_RATE):
         hiss = sosfilt(hp_hiss, hiss)
         hiss = sosfilt(lp_hiss, hiss)
         hiss *= 10 ** (t["hiss_dbfs"] / 20) / (hiss.std() + 1e-20)
+        if fade_env is not None:
+            hiss *= fade_env
         out[:, c] = ch + hiss
     return out
 
@@ -907,9 +1006,10 @@ def splice_stereo(rolls, changes, cfg_by_roll, rng, sr=SAMPLE_RATE):
                       right=float(source[-1, c]) if i + 1 == len(plan) else 0.0)
             for c in range(2)
         ])
-        y = playback_colour_stereo(y, cfg, rng, sr) * env[:, None]
+        out_offset_s = sum(len(q) for q in pieces) / sr
+        y = playback_colour_stereo(y, cfg, rng, sr, output_offset_s=out_offset_s) * env[:, None]
         records.append({"roll": seg["roll"], "program_start_s": round(position, 4),
-                        "output_start_s": round(sum(len(q) for q in pieces) / sr, 4),
+                        "output_start_s": round(out_offset_s, 4),
                         "seconds": round(out_n / sr, 4)})
         pieces.append(y)
     return np.vstack(pieces), records

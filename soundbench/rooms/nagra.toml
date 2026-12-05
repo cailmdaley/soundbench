@@ -74,9 +74,10 @@ poles = 1.5                # fitted effective order ~1.47–1.61
 side_mid_db = -4.7         # measured L−R/L+R energy ratio; normalize per render
 
 # ------------------------------------------------------------------ stereo studio presets
-# Parameters fitted to 26 tracks across The Velvet Underground & Nico (1966),
-# The Velvet Underground Closet Mix (1969), Tigermilk (1996) and If You're
-# Feeling Sinister (1996); unmeasurable geometry and transport values are priors.
+# Reference-informed settings anchored to whole-record diagnostic proxies across
+# 26 tracks of The Velvet Underground & Nico (1966), The Velvet Underground
+# Closet Mix (1969), Tigermilk (1996) and If You're Feeling Sinister (1996);
+# unidentifiable geometry, tank dispersion, crosstalk and transport values are priors.
 
 [preset.four-track]
 channels = 2
