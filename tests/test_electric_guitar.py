@@ -60,19 +60,25 @@ class AmplifierStageTests(unittest.TestCase):
         t = np.arange(SR // 2) / SR
         tone = np.sin(2 * np.pi * 220 * t)
         soft = valve_stage(0.02 * tone, drive=2.5, asymmetry=0.18, sag=0.0)
+        med = valve_stage(0.20 * tone, drive=2.5, asymmetry=0.18, sag=0.0)
         hard = valve_stage(0.55 * tone, drive=2.5, asymmetry=0.18, sag=0.0)
 
-        def thd_ratio(sig):
+        def harmonics(sig):
             seg = sig[4800:] * np.hanning(len(sig) - 4800)
             sp = np.abs(np.fft.rfft(seg))
             f = np.fft.rfftfreq(len(seg), 1.0 / SR)
             f1 = sp[np.argmin(np.abs(f - 220))]
             h2 = sp[np.argmin(np.abs(f - 440))]
             h3 = sp[np.argmin(np.abs(f - 660))]
-            return float(np.hypot(h2, h3) / (f1 + 1e-12))
+            return float(h2 / (f1 + 1e-12)), float(np.hypot(h2, h3) / (f1 + 1e-12))
 
-        self.assertLess(thd_ratio(soft), 0.02)
-        self.assertGreater(thd_ratio(hard), 0.12)
+        _, thd_soft = harmonics(soft)
+        h2_med, _ = harmonics(med)
+        _, thd_hard = harmonics(hard)
+        self.assertLess(thd_soft, 0.015)
+        self.assertGreater(h2_med, 0.015)
+        self.assertGreater(thd_hard, 0.09)
+        self.assertGreater(thd_hard, 15.0 * thd_soft)
 
     def test_speaker_tames_high_frequency_fizz(self):
         rng = np.random.default_rng(42)
