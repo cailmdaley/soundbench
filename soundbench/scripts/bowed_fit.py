@@ -8,11 +8,12 @@ renders measured the same way:
 - the radiation envelope from bowed partials minus the engine's own bridge
   partials (a smooth log-frequency curve, a free level per note);
 - the finger's pluck from the spectral slope of plucked attacks;
-- vibrato rate, depth, delay and ramp from pitch tracks of long bowed notes;
+- vibrato rate and depth from pitch tracks of long bowed notes;
 - the bow's attack from envelope rise times;
-- rosin noise (`roughness`) from the harmonic-to-noise ratio;
-- how dynamics move the contact point from the spectral tilt between soft and
-  loud notes of the same pitch.
+- rosin noise (`roughness`) from the harmonic-to-noise ratio.
+
+The change in spectral tilt between soft and loud notes of the same pitch is
+measured, real against model, and reported.
 
 A notes JSON lists recordings: `path`, `pitch`, `kind` (arco or pizz),
 `dynamic` (pp p mp mf f ff), `heldout` (true for validation only). Every
@@ -100,13 +101,15 @@ def pitch_track(y, f0, hop=.01, window=.046):
         a, b, c = np.log(spectrum[k-1:k+2]+1e-30)
         peak = (k+.5*(a-c)/(a-2*b+c))*SR/(1 << 15)
         times.append((start+n/2)/SR)
-        cents.append(1200*np.log2(peak/target))
+        cents.append(1200*np.log2(peak/target) if peak > 0 else np.nan)
     return np.array(times), np.array(cents)
 
 
 def vibrato(times, cents):
     """Rate (Hz), depth (cents, peak), delay and ramp (s) of a pitch track's vibrato."""
     rate = 1/(times[1]-times[0])
+    bad = np.isnan(cents)
+    cents = np.interp(times, times[~bad], cents[~bad])
     band = sosfiltfilt(butter(2, (3, 9), 'bandpass', fs=rate, output='sos'), cents-np.median(cents))
     strength = np.abs(hilbert(band))
     settled = np.median(strength[len(strength)//2:])
@@ -389,13 +392,12 @@ def main():
     trained = fit_envelope(pairs([n for n in loud if not n['heldout']]), knots)
     changes = {'body': {'envelope_hz': [float(round(k)) for k in knots], 'envelope_db': [round(float(v), 2) for v in trained],
                         'tilt_db_per_octave': 0.}}
-    # Vibrato, attack: medians over the training notes that show them.
+    # Vibrato rate and depth: medians over the training notes that show them. The orchestral
+    # recordings vibrate from the first instant, so delay and ramp stay the preset's playing habit.
     shown = [real[n['key']]['vibrato'] for n in arco if not n['heldout'] and real[n['key']]['vibrato'] and not math.isnan(real[n['key']]['vibrato']['rate'])]
     if shown:
         changes['player'] = dict(vibrato_rate=float(np.clip(np.median([v['rate'] for v in shown]), 4, 8)),
-                                 vibrato_cents=float(np.clip(np.median([v['depth'] for v in shown]), 0, 35)),
-                                 vibrato_delay=float(np.clip(np.median([v['delay'] for v in shown]), 0, 2)),
-                                 vibrato_ramp=float(np.clip(np.median([v['ramp'] for v in shown]), .01, 2)))
+                                 vibrato_cents=float(np.clip(np.median([v['depth'] for v in shown]), 0, 35)))
     write_preset(work, work, changes)
     config = fiddle.load_config(work)
     # Attack, rosin noise and the pluck are single knobs: choose each on a grid.
@@ -421,28 +423,20 @@ def main():
         ok = (r['attack_levels'] > r['attack_levels'].max()-50) & (r['frequency'] < 6000)
         return abs(tilt(m['frequency'][ok], m['attack_levels'][ok])-tilt(r['frequency'][ok], r['attack_levels'][ok]))
     pluck = scan('pluck_seconds', (.001, .002, .004, .007, .012), train_pizz, lambda c, v: c['player'].__setitem__('pluck_seconds', v), pluck_score)
-    # Soft against loud at the same pitch: the change in spectral tilt.
+    # Soft against loud at the same pitch: the change in spectral tilt, real and
+    # model at the preset's dynamics_position. Measured, not fitted: across the
+    # Philharmonia notes the real shift is within the model's seed-to-seed scatter.
     soft = {(n['pitch'], n['heldout']): n for n in arco if n['dynamic'] in ('pp', 'p')}
     pairs_dyn = [(soft[(n['pitch'], n['heldout'])], n) for n in loud if (n['pitch'], n['heldout']) in soft and not n['heldout']]
     if pairs_dyn:
-        real_shift = np.median([tilt(real[b['key']]['frequency'], real[b['key']]['levels'])-tilt(real[a['key']]['frequency'], real[a['key']]['levels']) for a, b in pairs_dyn])
-        def dyn_score_for(value):
-            c = copy.deepcopy(config)
-            c['player']['dynamics_position'] = value
-            ys = render_all([p for pair in pairs_dyn for p in pair], c, processes=args.processes)
-            shifts = []
-            for (a, b), ya, yb in zip(pairs_dyn, ys[::2], ys[1::2]):
-                ma, mb = measure(ya, a['pitch'], 'arco'), measure(yb, b['pitch'], 'arco')
-                shifts.append(tilt(mb['frequency'], mb['levels'])-tilt(ma['frequency'], ma['levels']))
-            return float(np.median(shifts))
-        values = (0., .5, 1., 1.5, 2.5)
-        shifts = [dyn_score_for(v) for v in values]
-        position = values[int(np.argmin([abs(s-real_shift) for s in shifts]))]
-        metrics['dynamics'] = dict(real_tilt_shift_db_per_octave=float(real_shift), model_shift=dict(zip(map(str, values), shifts)), chosen=position)
-    else:
-        position = config['player']['dynamics_position']
+        shift = lambda a, b: tilt(b['frequency'], b['levels'])-tilt(a['frequency'], a['levels'])
+        ys = render_all([p for pair in pairs_dyn for p in pair], config, processes=args.processes)
+        model_shifts = [shift(measure(ya, a['pitch'], 'arco'), measure(yb, b['pitch'], 'arco')) for (a, b), ya, yb in zip(pairs_dyn, ys[::2], ys[1::2])]
+        real_shifts = [shift(real[a['key']], real[b['key']]) for a, b in pairs_dyn]
+        metrics['dynamics'] = dict(position=config['player']['dynamics_position'], real_tilt_shift_db_per_octave=float(np.median(real_shifts)),
+                                   model_tilt_shift_db_per_octave=float(np.median(model_shifts)), model_iqr=np.percentile(model_shifts, [25, 75]).tolist())
     write_preset(work, work, {'bow': {'attack_seconds': attack, 'roughness': roughness},
-                              'player': {'pluck_seconds': pluck, 'dynamics_position': position}})
+                              'player': {'pluck_seconds': pluck}})
     config = fiddle.load_config(work)
     after = {n['key']: y for n, y in zip(arco+pizz, render_all(arco+pizz, config, processes=args.processes))}
     model = {n['key']: measure(after[n['key']], n['pitch'], n['kind']) for n in arco+pizz}

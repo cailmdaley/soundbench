@@ -73,8 +73,8 @@ def write(out, instrument, notes, real, model, audio, metrics):
             lines.append(f"- `{name}`: chose {scan['chosen']} from " + ', '.join(f'{v} ({s:.2f})' for v, s in zip(scan['values'], scan['scores'])))
         if metrics.get('dynamics'):
             d = metrics['dynamics']
-            lines.append(f"- `dynamics_position`: chose {d['chosen']}; real tilt shift soft to loud {d['real_tilt_shift_db_per_octave']:.2f} dB/oct, model " +
-                         ', '.join(f'{k}: {v:.2f}' for k, v in d['model_shift'].items()))
+            lines.append(f"- soft to loud, change in spectral tilt: real {d['real_tilt_shift_db_per_octave']:.2f} dB/oct, model {d['model_tilt_shift_db_per_octave']:.2f} "
+                         f"(IQR {d['model_iqr'][0]:.2f} to {d['model_iqr'][1]:.2f}) at `dynamics_position` {d['position']}")
         lines.append('')
     lines += ['## Held-out notes', '', '| note | kind | HNR real / model (dB) | attack real / model (s) | tilt real / model (dB/oct) | vibrato real / model (Hz, cents, delay s) |',
               '|---|---|---|---|---|---|']
