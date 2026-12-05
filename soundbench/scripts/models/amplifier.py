@@ -24,19 +24,19 @@ SPEAKER_PRESETS = {
         highpass_hz=125.0, resonance_hz=165.0, resonance_db=3.2, resonance_q=1.1,
         mid_dip_hz=535.0, mid_dip_db=-2.6, mid_dip_q=0.85,
         presence_hz=3200.0, presence_db=2.2, presence_q=1.0,
-        lowpass_hz=6200.0, lowpass_order=2,
+        lowpass_hz=5600.0, lowpass_order=3,
     ),
     "combo-12": dict(
         highpass_hz=95.0, resonance_hz=135.0, resonance_db=2.8, resonance_q=1.1,
         mid_dip_hz=500.0, mid_dip_db=-2.2, mid_dip_q=0.85,
         presence_hz=2600.0, presence_db=1.6, presence_q=1.0,
-        lowpass_hz=5000.0, lowpass_order=2,
+        lowpass_hz=4800.0, lowpass_order=3,
     ),
     "open-back": dict(
         highpass_hz=115.0, resonance_hz=155.0, resonance_db=2.6, resonance_q=1.1,
         mid_dip_hz=540.0, mid_dip_db=-2.4, mid_dip_q=0.85,
         presence_hz=3400.0, presence_db=2.4, presence_q=1.0,
-        lowpass_hz=6400.0, lowpass_order=2,
+        lowpass_hz=5800.0, lowpass_order=3,
     ),
     "flat": dict(
         highpass_hz=40.0, resonance_hz=100.0, resonance_db=0.0, resonance_q=1.0,
