@@ -1,0 +1,38 @@
+instrument = "tambourine"
+
+[engine]
+sample_rate = 48000
+seed = 1967
+tail_seconds = 1.5
+output_gain = 0.1
+
+[hand]
+stroke_ms = 18.0
+pull_level = 0.45
+pull_ms = 6.0
+timing_ms = 4.0
+level_db = 2.0
+roll_hz = 14.0
+velocity_exponent = 2.0
+
+[particles]
+objects = 10
+rate = 3000.0
+decay_ms = 35.0
+spread_cents = 250.0
+frequencies = [2900.0, 5200.0, 7600.0, 10400.0]
+t60 = [0.12, 0.09, 0.07, 0.05]
+weights = [0.4, 1.0, 0.8, 0.5]
+shell_frequencies = [2300.0]
+shell_t60 = [0.02]
+shell_weights = [1.0]
+shell_gain = 0.1
+
+[head]
+frequencies = [230.0, 360.0, 480.0, 610.0]
+t60 = [0.12, 0.09, 0.07, 0.05]
+weights = [1.0, 0.6, 0.4, 0.3]
+palm_ms = 2.5
+gain = 1.0
+jingle_energy = 4.0
+tap_energy = 0.3

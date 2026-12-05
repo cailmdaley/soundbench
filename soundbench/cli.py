@@ -1,4 +1,4 @@
-"""Play a physical instrument, inspect a recording, or fit a banjo model."""
+"""Play a physical instrument, inspect a recording, or fit a banjo, glockenspiel or celesta."""
 import argparse
 import importlib
 from pathlib import Path
@@ -23,7 +23,8 @@ def main(argv=None):
     listing.add_argument("instrument", choices=sorted(RENDERERS))
     for name, description in [("spectrum", "A-weighted spectrogram"), ("listen", "Audio diagnostics"),
                               ("tempo", "MIDI tempo curve"), ("compare", "Compare audio and a reference"),
-                              ("fit-banjo", "Fit a physical banjo to recording notes")]:
+                              ("fit-banjo", "Fit a physical banjo to recording notes"),
+                              ("fit-bars", "Fit a glockenspiel or celesta to recording notes")]:
         commands.add_parser(name, help=description, add_help=False)
     args, remaining = parser.parse_known_args(argv)
     if args.command == "presets":
@@ -31,7 +32,7 @@ def main(argv=None):
         return 0
     if args.command != "play":
         module_name = {"spectrum": "spectrogram", "listen": "listen", "tempo": "tempo_curve", "compare": "compare_instrument",
-                       "fit-banjo": "models.banjo_fit.fit"}[args.command]
+                       "fit-banjo": "models.banjo_fit.fit", "fit-bars": "models.bars_fit"}[args.command]
         sys.argv = ["soundbench " + args.command, *remaining]
         return importlib.import_module("soundbench.scripts." + module_name).main()
     if remaining:

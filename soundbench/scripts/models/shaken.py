@@ -1,0 +1,226 @@
+"""Hand percussion of many small collisions: tambourine, shaker and handclaps.
+
+Tambourine and shaker follow Perry Cook's stochastic particle model (PhISEM).
+The hand's stroke puts kinetic energy into a set of loose objects (jingle pairs,
+beads). They collide at a rate proportional to the square root of that energy,
+each collision an impulse of random size proportional to the square root of the
+energy, and collisions and friction drain it with one time constant. Each
+collision rings the object it struck: a jingle pair is a small bank of plate
+modes, tuned slightly differently from its neighbours; beads ring the shell.
+The frame or shell also hears every collision, and a palm on the tambourine's
+head rings the head.
+
+A hand shakes in alternating strokes: the push and the pull carry different
+energy and fall at slightly different times, and every stroke varies a little
+in level and time. A roll is a fast tremolo of strokes held to note-off.
+
+Handclaps follow Peltola et al. (2007): each clap is a short burst of air from
+the cavity between the palms, a noise impulse through that cavity's resonance,
+plus the slap of skin on skin, low-passed by the soft contact. Every clapper has a hand shape of their own
+(their resonance), and every clap varies around it in shape, time and level.
+
+Mono, fixed gain, no normalization.
+"""
+from __future__ import annotations
+
+import math
+
+import numpy as np
+from numba import njit
+from scipy.signal import lfilter
+
+from .mallorca_percussion import contact, modal_signal
+from .note_random import note_rng
+from soundbench.scripts.paths import preset_path, read_preset
+
+SR = 48000
+INSTRUMENTS = ("tambourine", "shaker", "handclaps")
+# 60 shake, 61 palm on the head, 62 roll (held), 63 fingertip tap.
+KEYS = {"tambourine": (60, 61, 62, 63), "shaker": (60, 62), "handclaps": (60,)}
+ENGINE = {"sample_rate", "seed", "tail_seconds", "output_gain"}
+HAND = {"stroke_ms", "pull_level", "pull_ms", "timing_ms", "level_db", "roll_hz", "velocity_exponent"}
+PARTICLES = {"objects", "rate", "decay_ms", "spread_cents", "frequencies", "t60", "weights",
+             "shell_frequencies", "shell_t60", "shell_weights", "shell_gain"}
+HEAD = {"frequencies", "t60", "weights", "palm_ms", "gain", "jingle_energy", "tap_energy"}
+CLAPS = {"clappers", "frequency_hz", "spread_cents", "variation_cents", "q", "q_spread",
+         "burst_ms", "slap_gain", "slap_hz", "timing_ms", "level_db", "velocity_exponent"}
+SCHEMA = {"tambourine": {"engine": ENGINE, "hand": HAND, "particles": PARTICLES, "head": HEAD},
+          "shaker": {"engine": ENGINE, "hand": HAND, "particles": PARTICLES},
+          "handclaps": {"engine": ENGINE, "claps": CLAPS}}
+
+
+def load_config(instrument, path=None):
+    c = read_preset(path or preset_path(instrument))
+    if c.get("instrument") != instrument or instrument not in INSTRUMENTS:
+        raise ValueError("preset instrument does not match model")
+    schema = SCHEMA[instrument]
+    if set(c) - {"instrument"} != set(schema) or any(set(c[s]) != keys for s, keys in schema.items()):
+        raise ValueError(f"unexpected {instrument} preset schema")
+    for section in schema:
+        for key, value in c[section].items():
+            a = np.asarray(value, float)
+            if not np.all(np.isfinite(a)) or np.any(a < 0):
+                raise ValueError(f"{section}.{key} must be finite and nonnegative")
+    e = c["engine"]
+    if e["sample_rate"] != SR or type(e["seed"]) is not int or not 0 < e["output_gain"] <= 4 or not .3 <= e["tail_seconds"] <= 10:
+        raise ValueError("invalid engine parameters")
+    if "particles" in c:
+        p = c["particles"]
+        if type(p["objects"]) is not int or not 1 <= p["objects"] <= 64 or p["decay_ms"] <= 0:
+            raise ValueError("invalid particles")
+        for prefix in ("", "shell_"):
+            f, t, w = (np.asarray(p[prefix+k], float) for k in ("frequencies", "t60", "weights"))
+            if f.ndim != 1 or f.shape != t.shape or f.shape != w.shape or np.any(f < 20) or np.any(f > 20000) or np.any(t <= 0):
+                raise ValueError(f"invalid {prefix or 'object '}modes")
+    if instrument == "handclaps":
+        k = c["claps"]
+        if type(k["clappers"]) is not int or not 1 <= k["clappers"] <= 32 or not 100 <= k["frequency_hz"] <= 8000 or k["q"] <= 0 or k["burst_ms"] <= 0:
+            raise ValueError("invalid claps")
+    return c
+
+
+@njit(cache=True)
+def _collide(injection, keep, rate, objects, uniform, choice, size):
+    """Collision impulses per object from the energy the hand injects.
+
+    Energy decays by `keep` per sample; collisions arrive at rate*sqrt(E) per
+    second with a random size proportional to sqrt(E).
+    """
+    n = len(injection)
+    force = np.zeros((objects, n))
+    energy = 0.
+    for i in range(n):
+        energy = energy*keep+injection[i]
+        root = math.sqrt(energy)
+        if uniform[i] < rate*root/48000.:
+            force[int(choice[i]*objects), i] += root*size[i]
+    return force
+
+
+def stroke(n, sr, at, width_ms, energy):
+    """Raised-cosine energy injection centred on `at` seconds, summing to `energy`."""
+    width = max(2, round(width_ms*sr/1000))
+    start = round(at*sr)-width//2
+    pulse = np.sin(np.pi*(np.arange(width)+.5)/width)**2
+    out = np.zeros(n)
+    a, b = max(0, start), min(n, start+width)
+    if b > a:
+        out[a:b] = pulse[a-start:b-start]*energy/pulse.sum()
+    return out
+
+
+def hand_strokes(rows, c, track_id):
+    """(time, energy) of every stroke the hand makes, and palm/tap contacts.
+
+    Consecutive shakes less than 0.6 s apart alternate push and pull.
+    """
+    e, h = c["engine"], c["hand"]
+    strokes, contacts, pull, last = [], [], False, -1.
+    for row in sorted(rows, key=lambda r: (r["time"], r["pitch"])):
+        rng = note_rng(e["seed"], track_id, row["time"], SR, row["pitch"])
+        level = (row["velocity"]/127)**h["velocity_exponent"]
+        p = row["pitch"]
+        if p == 60:
+            pull = not pull if row["time"]-last < .6 else False
+            last = row["time"]
+            at = row["time"]+(h["pull_ms"]/1000 if pull else 0)+rng.normal(0, h["timing_ms"]/1000)
+            gain = (h["pull_level"] if pull else 1.)*10**(rng.normal(0, h["level_db"])/10)
+            strokes.append((max(0., at), level*gain, h["stroke_ms"]))
+        elif p == 62:
+            t, flip = row["time"], False
+            while t < row["off"]:
+                gain = (h["pull_level"] if flip else 1.)*10**(rng.normal(0, h["level_db"])/10)
+                strokes.append((t, level*gain*.5, h["stroke_ms"]*.6))
+                t += 1/h["roll_hz"]*(1+rng.normal(0, .06))
+                flip = not flip
+        else:
+            contacts.append((row["time"], p, level))
+    return strokes, contacts
+
+
+def particle_render(rows, seconds, c, track_id=0):
+    e, p = c["engine"], c["particles"]
+    n = round(seconds*SR)
+    strokes, contacts = hand_strokes(rows, c, track_id)
+    injection = np.zeros(n)
+    for at, energy, width in strokes:
+        injection += stroke(n, SR, at, width, energy)
+    head = c.get("head")
+    out = np.zeros(n)
+    for at, pitch, level in contacts:
+        if pitch == 61:
+            injection += stroke(n, SR, at, 2., level*head["jingle_energy"])
+            start = round(at*SR)
+            force = contact(n-start, SR, head["palm_ms"])*level
+            out[start:] += head["gain"]*modal_signal(force, head["frequencies"], head["t60"], head["weights"], SR)
+        else:
+            injection += stroke(n, SR, at, 1., level*head["tap_energy"])
+    rng = np.random.default_rng(np.random.SeedSequence([e["seed"], track_id, 7919]))
+    uniform, choice = rng.random(n), rng.random(n)
+    size = rng.exponential(1., n)
+    keep = math.exp(-1/(p["decay_ms"]*SR/1000))
+    force = _collide(injection, keep, p["rate"], p["objects"], uniform, choice, size)
+    # Each jingle pair (or bead group) is its own object, tuned around the mean.
+    tuning = 2**(np.random.default_rng(e["seed"]).normal(0, p["spread_cents"], p["objects"])/1200)
+    f, t60, w = (np.asarray(p[k], float) for k in ("frequencies", "t60", "weights"))
+    for j in range(p["objects"]):
+        if force[j].any():
+            out += modal_signal(force[j], f*tuning[j], t60, w, SR)
+    total = force.sum(0)
+    out += p["shell_gain"]*modal_signal(total, p["shell_frequencies"], p["shell_t60"], p["shell_weights"], SR)
+    return out
+
+
+def clap_render(rows, seconds, c, track_id=0):
+    e, k = c["engine"], c["claps"]
+    n = round(seconds*SR)
+    out = np.zeros(n)
+    people = np.random.default_rng(np.random.SeedSequence([e["seed"], track_id, 104729]))
+    hands = k["frequency_hz"]*2**(people.normal(0, k["spread_cents"], k["clappers"])/1200)
+    qs = k["q"]*np.exp(people.normal(0, k["q_spread"], k["clappers"]))
+    bias = people.normal(0, k["timing_ms"]/1000, k["clappers"])
+    loud = 10**(people.normal(0, k["level_db"], k["clappers"])/20)
+    burst = round(k["burst_ms"]*SR/1000*6)
+    for row in rows:
+        rng = note_rng(e["seed"], track_id, row["time"], SR, row["pitch"])
+        level = (row["velocity"]/127)**k["velocity_exponent"]/math.sqrt(k["clappers"])
+        for person in range(k["clappers"]):
+            at = row["time"]+bias[person]+rng.normal(0, k["timing_ms"]/3000)
+            start = max(0, round(at*SR))
+            size = min(n-start, burst+round(.25*SR))
+            if size <= 0:
+                continue
+            t = np.arange(size)/SR
+            # Air leaves the closing cavity in a few milliseconds.
+            envelope = np.exp(-t/(k["burst_ms"]/1000))*(1-np.exp(-t/.0003))
+            noise = rng.normal(size=size)*envelope
+            f0 = hands[person]*2**(rng.normal(0, k["variation_cents"])/1200)
+            q = qs[person]*math.exp(rng.normal(0, k["q_spread"]/2))
+            r = math.exp(-math.pi*f0/(q*SR))
+            w = 2*math.pi*f0/SR
+            air = lfilter([1-r, 0, -(1-r)], [1, -2*r*math.cos(w), r*r], noise)
+            # Skin meets skin through soft flesh: a pressure pulse (differentiated, so
+            # little below a few hundred hertz) whose contact rolls off above slap_hz.
+            # It is a source of its own, independent of the air leaving the cavity.
+            a = math.exp(-2*math.pi*k["slap_hz"]/SR)
+            skin = np.diff(rng.normal(size=size+1)*np.r_[envelope, 0.])
+            slap = lfilter([(1-a)**2], [1, -2*a, a*a], skin)
+            gain = level*loud[person]*10**(rng.normal(0, k["level_db"]/2)/20)
+            out[start:start+size] += gain*(air+k["slap_gain"]*slap)
+    return out
+
+
+def render(rows, seconds, config, track_id=0):
+    c = config
+    instrument = c["instrument"]
+    if not math.isfinite(seconds) or not 0 < seconds <= 3600:
+        raise ValueError("render duration must be finite and in (0, 3600]")
+    for row in rows:
+        if row["pitch"] not in KEYS[instrument] or not 1 <= row["velocity"] <= 127:
+            raise ValueError(f"{instrument} keys are {KEYS[instrument]}, velocity 1–127")
+        if not all(math.isfinite(row[k]) for k in ("time", "off")) or not 0 <= row["time"] < row["off"] <= seconds:
+            raise ValueError(f"invalid {instrument} gesture {row}")
+    y = (clap_render if instrument == "handclaps" else particle_render)(rows, seconds, c, track_id)
+    # Static DC rejection only.
+    y = lfilter([1, -1], [1, -math.exp(-2*math.pi*10/SR)], y)
+    return y*c["engine"]["output_gain"]

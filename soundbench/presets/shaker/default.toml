@@ -1,0 +1,29 @@
+instrument = "shaker"
+
+[engine]
+sample_rate = 48000
+seed = 1996
+tail_seconds = 0.6
+output_gain = 0.1
+
+[hand]
+stroke_ms = 30.0
+pull_level = 0.45
+pull_ms = 6.0
+timing_ms = 4.0
+level_db = 2.0
+roll_hz = 16.0
+velocity_exponent = 2.0
+
+[particles]
+objects = 1
+rate = 20000.0
+decay_ms = 25.0
+spread_cents = 0.0
+frequencies = [4500.0]
+t60 = [0.004]
+weights = [1.0]
+shell_frequencies = [1800.0, 3600.0]
+shell_t60 = [0.01, 0.008]
+shell_weights = [1.0, 0.5]
+shell_gain = 0.3

@@ -17,8 +17,8 @@ SFZ_INSTRUMENTS = {
     "banjo-thumb": Path("instruments/banjo-thumb.sfz"),
 }
 # Physical models; a model without a sampled counterpart is its own instrument.
-MODELS = frozenset(("banjo", "fiddle", "chimera", "guitar", "mandolin", "dobro", "flabiol", "xeremia", "tambori", "castanyoles", "ximbomba", "piano", "drums", "organ", "pipe-organ", "electric-piano", "electric-bass", "bass", "skinpipe", "tr808", "tr808-bass", "tr909", "linn"))
-MODEL_ONLY_INSTRUMENTS = frozenset(("chimera", "flabiol", "xeremia", "tambori", "castanyoles", "ximbomba", "fiddle", "mandolin", "dobro", "drums", "organ", "pipe-organ", "electric-piano", "electric-bass", "skinpipe", "tr808", "tr808-bass", "tr909", "linn"))
+MODELS = frozenset(("banjo", "fiddle", "chimera", "guitar", "mandolin", "dobro", "flabiol", "xeremia", "tambori", "castanyoles", "ximbomba", "piano", "drums", "organ", "pipe-organ", "electric-piano", "electric-bass", "bass", "skinpipe", "tr808", "tr808-bass", "tr909", "linn", "tambourine", "shaker", "handclaps", "glockenspiel", "celesta"))
+MODEL_ONLY_INSTRUMENTS = frozenset(("chimera", "flabiol", "xeremia", "tambori", "castanyoles", "ximbomba", "fiddle", "mandolin", "dobro", "drums", "organ", "pipe-organ", "electric-piano", "electric-bass", "skinpipe", "tr808", "tr808-bass", "tr909", "linn", "tambourine", "shaker", "handclaps", "glockenspiel", "celesta"))
 ALIASES = {"piano": "grand", "upright-bass": "bass", "meatbass": "bass"}
 PIANOS = frozenset(("grand", "upright"))
 STEREO_INSTRUMENTS = frozenset(("grand", "upright", "drums", "organ", "pipe-organ", "electric-piano", "tr808", "tr808-bass", "tr909", "linn"))
@@ -39,6 +39,8 @@ MIX_DEFAULTS = {
     "electric-bass": (0.0, 0.0),
     "tambori": (0.0, 0.0), "castanyoles": (0.0, 0.0), "ximbomba": (0.0, 0.0),
     "drums": (0.0, 0.0),
+    "tambourine": (0.0, 0.25), "shaker": (0.0, -0.25), "handclaps": (0.0, 0.0),
+    "glockenspiel": (0.0, 0.0), "celesta": (0.0, 0.0),
     "tr808": (0.0, 0.0), "tr808-bass": (0.0, 0.0), "tr909": (0.0, 0.0), "linn": (0.0, 0.0),
 }
 # Instruments whose sustain mechanism is verified by tests/probes. Others use note-off extension.
