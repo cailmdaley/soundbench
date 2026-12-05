@@ -19,7 +19,9 @@ release_seconds = 0.18
 [bow]
 mu_static = 0.8
 mu_dynamic = 0.28
-stribeck_velocity = 0.02
+stribeck_velocity = 0.1
+friction = "hyperbolic"
+bite_seconds = 0.015
 roughness = 0.02
 pressure_wobble = 0.01
 speed_wobble = 0.02
@@ -32,9 +34,11 @@ change_seconds = 0.01
 roughness_hz = 3000
 
 [player]
-calibration = "fiddle"
+calibration = "viola"
 stroke_seconds = 3.0
 drift = 0.06
+dynamics_speed = 1.6
+dynamics_position = 0.45
 
 [body]
 envelope_hz = [128, 143, 161, 180, 202, 227, 255, 286, 320, 360, 404, 453, 509, 571, 641, 719, 807, 905, 1017, 1141, 1280, 1436, 1612, 1809, 2030, 2278, 2556, 2869, 3220, 3613, 4054, 4550, 5106, 5731, 6431, 7217, 8099, 9089, 10200]

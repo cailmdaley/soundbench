@@ -27,7 +27,7 @@ from soundbench.scripts.models import fiddle, fiddle_player as player
 from soundbench.scripts.paths import preset_path
 
 WINDOWS = [(.4, .75), (1., 1.35), (1.7, 2.05)]
-RATIOS = np.geomspace(1, 40, 25)
+RATIOS = np.geomspace(1.2, 15., 25)
 CRUSHED = 15.
 
 

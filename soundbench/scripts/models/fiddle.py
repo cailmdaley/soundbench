@@ -66,6 +66,8 @@ def load_config(path=CONFIG, tuning='standard'):
         raise ValueError('invalid loss curve')
     if not 0 < b['mu_dynamic'] < b['mu_static'] <= 2 or not .002 <= b['stribeck_velocity'] <= .5 or b.get('friction', 'gaussian') not in ('gaussian', 'hyperbolic') or not .002 <= b['force'] <= 1 or not .01 <= b['speed'] <= .5 or not .04 <= b['position'] <= .3 or not .001 <= b['attack_seconds'] <= .1 or not .001 <= b['change_seconds'] <= .05:
         raise ValueError('invalid bow')
+    if 'bite_seconds' in b and not .001 <= b['bite_seconds'] <= .1:
+        raise ValueError('invalid bow bite_seconds')
     if not 0 <= b['roughness'] <= .2 or not 200 <= b['roughness_hz'] <= 12000:
         raise ValueError('invalid bow roughness')
     if not 0 <= b['pressure_wobble'] <= .3 or not 0 <= b['speed_wobble'] <= .2 or not 1 <= b['wobble_hz'][0] < b['wobble_hz'][1] <= 400:
@@ -391,11 +393,12 @@ def _curves(note, i, j):
             elif note['style'] == 'crunch':
                 force = np.minimum(1., force*3)
     attack_env = np.ones(j-i) if note['slur'] else np.minimum(1., t/note['attack'])
+    bite_env = attack_env if note['bite'] is None else (np.ones(j-i) if note['slur'] else np.minimum(1., t/note['bite']))
     release_env = np.ones(j-i) if note['continued'] else np.minimum(1., (note['duration']-t)/note['change'])
     env = attack_env*release_env
     # The bow leaves the string while still moving: weight comes off ahead
     # of speed, so a slowing bow doesn't grip and stop the string.
-    lift = attack_env*release_env**3
+    lift = bite_env*release_env**3
     if note['chop']:
         env *= np.exp(-t/.018)
         lift = env
@@ -518,13 +521,16 @@ def plan(rows, seconds, config, owners, player=True):
         connected_in, connected_out = played and joined, played and handed
         # Rolling across strings within a stroke takes about 8 ms each way.
         attack = .008 if crossing else .015 if connected_in else max(c['bow']['attack_seconds'], .035) if played else c['bow']['attack_seconds']
+        bite = c['bow'].get('bite_seconds')
+        if bite is not None:
+            bite = .008 if crossing else min(bite, attack)
         change = .008 if rolled else .010 if connected_out else max(c['bow']['change_seconds'], .025) if played else c['bow']['change_seconds']
         note = dict(string=s, on=on, off=off, duration=row['off']-row['time'], pitch=row['pitch'], base=base,
                     slide=slide, slide_seconds=slide_s, vibrato=vibrato, vibrato_delay=vibrato_delay,
                     vibrato_rate=vibrato_rate, phase=rng.uniform(-.1, .1), force=f, speed=v, position=pos,
                     direction=directions[s], controls=events, played=played, style=style,
                     manual_force=manual_force, chop=chop, phrase_end=phrase_end, slur=slur,
-                    continued=continued, attack=attack, change=change, impedance=c['strings']['impedance'][s],
+                    continued=continued, attack=attack, bite=bite, change=change, impedance=c['strings']['impedance'][s],
                     ratio=fiddle_player.force_ratio(table, row['pitch']), vibrato_ramp=P['vibrato_ramp'], pizz=pizz,
                     pluck_seconds=P['pluck_seconds'], pluck_force=P['pluck_force'], dynamics=dynamics,
                     dynamics_speed=P['dynamics_speed'], dynamics_position=P['dynamics_position'],

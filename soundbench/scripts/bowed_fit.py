@@ -221,10 +221,22 @@ def fit_loss(train, config, real):
     curvature = np.zeros((len(k)-2, len(k)))
     for j in range(len(k)-2):
         curvature[j, j:j+3] = [1, -2, 1]
+    # Above the highest well-supported pizzicato partial, viscoelastic and air
+    # damping roll T60 off roughly as 1/f rather than holding flat to Nyquist.
+    hf_rows, hf_rhs = [], []
+    for j in range(1, len(k)):
+        near = int(np.sum(np.abs(x - k[j]) < .7))
+        if near < 6 and knots[j] > 2500:
+            row = np.zeros(len(k))
+            row[j - 1], row[j] = -1., 1.
+            hf_rows.append(3. * row)
+            hf_rhs.append(-3. * 1.15 * (k[j] - k[j - 1]))
+    hf_a = np.vstack(hf_rows) if hf_rows else np.zeros((0, len(k)))
+    hf_b = np.array(hf_rhs) if hf_rhs else np.zeros(0)
     weights = np.ones(len(x))
     for _ in range(6):
-        a = np.vstack([basis*np.sqrt(weights)[:, None], 1.5*curvature])
-        b = np.concatenate([y*np.sqrt(weights), np.zeros(len(k)-2)])
+        a = np.vstack([basis*np.sqrt(weights)[:, None], 1.5*curvature, hf_a])
+        b = np.concatenate([y*np.sqrt(weights), np.zeros(len(k)-2), hf_b])
         solution = np.linalg.lstsq(a, b, rcond=None)[0]
         residual = y-basis@solution
         scale = 1.4826*np.median(abs(residual))
@@ -363,10 +375,15 @@ def main():
                   for f, r in real[n['key']]['decays'] for g, m in model[n['key']]['decays'] if abs(f-g) < 1]
         knots = np.array(config['strings']['decay_hz'])
         correction = []
-        for k in knots:
+        for j, k in enumerate(knots):
             near = [math.log(r/m) for n in pizz if not n['heldout'] for f, r in real[n['key']]['decays']
                     for g, m in model[n['key']]['decays'] if abs(f-g) < 1 and abs(math.log(f/k)) < .7]
-            correction.append(math.exp(np.median(near)) if len(near) > 5 else math.exp(np.median(ratios)))
+            if len(near) > 5:
+                correction.append(math.exp(np.median(near)))
+            elif k > 3500:
+                correction.append(1.)
+            else:
+                correction.append(math.exp(np.median(ratios)))
         t60 = np.minimum.accumulate(np.clip(t60*np.array(correction), .03, 12))
         write_preset(start, work, {'strings': {'decay_t60': [float(x) for x in t60]}})
         config = fiddle.load_config(work)
