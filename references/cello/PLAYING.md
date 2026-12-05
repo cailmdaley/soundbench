@@ -23,4 +23,4 @@ Each string plays its open pitch to 24 semitones above, so the compass is MIDI 3
 
 ## Status
 
-Fitted to Philharmonia cello notes (body, vibrato, attack, noise, dynamics) and Iowa MIS cello pizzicato (string loss, pluck) with held-out notes. No listening approval yet.
+Fitted to Philharmonia cello notes (body, vibrato rate/depth, attack, rosin noise; soft-to-loud tilt measured; hyperbolic Stribeck friction with bow-bite onset, calibrated across MIDI 36–81) and Iowa MIS cello pizzicato (string loss, pluck) with odd pitches held out. No listening approval yet.

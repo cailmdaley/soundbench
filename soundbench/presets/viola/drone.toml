@@ -2,30 +2,34 @@
 # into a small valve amp and speaker, bowed hard and long on open strings.
 inherits = "default"
 
+[engine]
+output_gain = 0.05
+
 [strings]
 decay_t60 = [3.0, 2.2, 1.2, 0.5, 0.2]
 release_seconds = 0.3
 
 [bow]
 position = 0.09
-roughness = 0.05
+roughness = 0.06
 pressure_wobble = 0.03
 speed_wobble = 0.03
 
 [player]
 stroke_seconds = 4.0
 change_dip = 0.015
-drift = 0.25
-drift_hz = [0.05, 2.0]
-dig = 0.8
+drift = 0.28
+drift_hz = [0.06, 1.4]
+dig = 1.6
 preview = false
 
 [pickup]
-position = 0.05
-resonance_hz = 4000
-resonance_q = 1.2
+position = 0.045
+resonance_hz = 3400
+resonance_q = 1.3
 drive = 0.35
-drive_db = [-10.0, 20.0]
+drive_db = [-8.0, 22.0]
+dark_hz = 2200
 
 [amplifier]
-preset = "combo-clean"
+preset = "combo-jangle"

@@ -269,7 +269,7 @@ def basis(frequency, knots):
 
 
 def usable(reference, model, frequency, low):
-    return (reference > reference.max()-50) & (model > model.max()-45) & (frequency >= low)
+    return (reference > reference.max()-42) & (model > model.max()-42) & (frequency >= low)
 
 
 def fit_envelope(pairs, knots, smoothing=6.):
@@ -298,7 +298,13 @@ def fit_envelope(pairs, knots, smoothing=6.):
         residual = target-x@solution
         scale = 1.4826*np.median(abs(residual))
         weights = np.minimum(1, 1.5*scale/np.maximum(abs(residual), 1e-9))
-    return solution[:k]
+    env = solution[:k].copy()
+    # Above the bridge hill (>5 kHz), sparse high partials near the recording
+    # noise floor cannot turn a wooden body's radiation back upward.
+    for i in range(1, k):
+        if knots[i] > 5000:
+            env[i] = min(env[i], env[i-1])
+    return env
 
 
 def envelope_error(frequency, reference, model, low):

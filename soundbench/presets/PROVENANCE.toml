@@ -148,7 +148,7 @@ files = [
     "viola/default.toml",
     "viola/drone.toml",
 ]
-basis = "The fiddle's bow/string model; body, vibrato, attack, rosin noise and dynamics fitted to Philharmonia viola arco notes, string loss and pluck to Philharmonia viola pizzicato, odd pitches held out; player corridor calibrated on the engine. The drone preset's strings, pickup, bow and amp drive were set against measurements of John Cale's viola on The Velvet Underground & Nico (1967), used for analysis only."
+basis = "The fiddle's bow/string model with hyperbolic Stribeck friction and bow-bite onset; body, vibrato rate/depth, attack and rosin noise fitted to Philharmonia viola arco notes (soft-to-loud spectral tilt measured, not fitted), string loss (with viscoelastic HF rolloff above measured partials) and pluck to Philharmonia viola pizzicato, odd pitches held out; player corridor calibrated on the engine. The drone preset's strings, pickup, bow and amp drive were set against measurements of John Cale's viola on The Velvet Underground & Nico (1967), used for analysis only."
 limits = "One orchestral viola and its recording room stand for the instrument; the drone preset is a setting chosen by measurement, not a model of Cale's instrument."
 
 [[sets.sources]]
@@ -164,7 +164,7 @@ files = [
     "cello/data/player.json",
     "cello/default.toml",
 ]
-basis = "The fiddle's bow/string model; body, vibrato, attack, rosin noise and dynamics fitted to Philharmonia cello arco notes, string loss and pluck to University of Iowa MIS cello pizzicato, odd pitches held out; player corridor calibrated on the engine."
+basis = "The fiddle's bow/string model with hyperbolic Stribeck friction and bow-bite onset; body, vibrato rate/depth, attack and rosin noise fitted to Philharmonia cello arco notes (soft-to-loud spectral tilt measured, not fitted), string loss (with viscoelastic HF rolloff above measured partials) and pluck to University of Iowa MIS cello pizzicato, odd pitches held out; player corridor calibrated on the engine."
 limits = "Two orchestral cellos in two rooms stand for the instrument."
 
 [[sets.sources]]

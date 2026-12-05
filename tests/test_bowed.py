@@ -123,3 +123,12 @@ def test_midi_controllers_reach_the_viola():
     assert rms(swelled[60000:90000]) > 1.5*rms(swelled[20000:40000])
     plucked, _ = api_render('cello', [Note(48, 0, 1., 90)], controls=[(0, 28, 127)])
     assert np.isfinite(plucked).all() and not np.array_equal(plain[:len(plucked)], plucked[:len(plain)])
+
+
+@pytest.mark.parametrize('instrument, pitch', [('viola', 48), ('viola', 62), ('cello', 36), ('cello', 50)])
+def test_fortissimo_and_c_string_stay_harmonic(instrument, pitch):
+    c = config(instrument)
+    y = fiddle.render([dict(time=0, off=1.6, pitch=pitch, velocity=90, vibrato=0, dynamics=1.)], 1.9, config=c, channels=1)[0]
+    assert np.isfinite(y).all() and abs(y).max() < .98
+    q = fiddle.fiddle_player.tone_quality(y[round(.5*SR):round(1.5*SR)], pitch)
+    assert q['harmonic_fraction'] > .85 and abs(q['tuning_cents']) < 15, (instrument, pitch, q)

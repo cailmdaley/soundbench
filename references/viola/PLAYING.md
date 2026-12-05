@@ -43,4 +43,4 @@ Each string plays its open pitch to 24 semitones above, so the compass is MIDI 4
 
 ## Status
 
-Fitted to Philharmonia viola notes (body, vibrato, attack, noise, dynamics; pizzicato from Philharmonia plucks) with held-out notes; the report is the fit's output, not bundled. The drone's settings were chosen against measurements of John Cale's viola on three Velvet Underground recordings. No listening approval yet.
+Fitted to Philharmonia viola notes (body, vibrato rate/depth, attack, rosin noise; pizzicato string loss and pluck from Philharmonia plucks; soft-to-loud tilt measured; hyperbolic Stribeck friction with bow-bite onset, calibrated across MIDI 48–93) with odd pitches held out; the report is the fit's output, not bundled. The drone preset's settings were chosen against measurements of John Cale's viola on three Velvet Underground recordings (*Venus in Furs*, *Heroin*, *The Black Angel's Death Song*). No listening approval yet.

@@ -4,380 +4,413 @@
   "notes": [
     {
       "pitch": 36,
-      "ratio": 11.696,
-      "cents": -17.43,
-      "corridor": null
+      "ratio": 15.0,
+      "cents": -0.23,
+      "corridor": [
+        15.0,
+        15.0
+      ]
     },
     {
       "pitch": 37,
-      "ratio": 1.0,
-      "cents": 11.58,
+      "ratio": 15.0,
+      "cents": -0.13,
       "corridor": null
     },
     {
       "pitch": 38,
-      "ratio": 10.03,
-      "cents": -4.97,
-      "corridor": null
+      "ratio": 15.0,
+      "cents": -0.14,
+      "corridor": [
+        15.0,
+        15.0
+      ]
     },
     {
       "pitch": 39,
-      "ratio": 4.651,
-      "cents": 1.52,
-      "corridor": null
+      "ratio": 5.818,
+      "cents": 3.11,
+      "corridor": [
+        5.818,
+        5.818
+      ]
     },
     {
       "pitch": 40,
-      "ratio": 11.696,
-      "cents": -17.25,
-      "corridor": null
+      "ratio": 7.181,
+      "cents": 3.05,
+      "corridor": [
+        6.463,
+        7.977
+      ]
     },
     {
       "pitch": 41,
-      "ratio": 10.03,
-      "cents": -5.04,
-      "corridor": null
+      "ratio": 7.569,
+      "cents": 3.09,
+      "corridor": [
+        6.463,
+        8.863
+      ]
     },
     {
       "pitch": 42,
-      "ratio": 7.375,
-      "cents": -1.79,
-      "corridor": null
+      "ratio": 6.813,
+      "cents": 3.09,
+      "corridor": [
+        6.463,
+        7.181
+      ]
     },
     {
       "pitch": 43,
-      "ratio": 11.696,
-      "cents": -7.1,
-      "corridor": null
+      "ratio": 6.463,
+      "cents": 3.26,
+      "corridor": [
+        6.463,
+        6.463
+      ]
     },
     {
       "pitch": 44,
-      "ratio": 6.325,
-      "cents": -2.2,
-      "corridor": null
+      "ratio": 14.231,
+      "cents": -0.47,
+      "corridor": [
+        13.502,
+        15.0
+      ]
     },
     {
       "pitch": 45,
-      "ratio": 10.03,
-      "cents": -4.33,
-      "corridor": null
+      "ratio": 13.502,
+      "cents": 1.83,
+      "corridor": [
+        13.502,
+        13.502
+      ]
     },
     {
       "pitch": 46,
-      "ratio": 8.601,
-      "cents": -2.77,
-      "corridor": null
+      "ratio": 9.846,
+      "cents": 3.1,
+      "corridor": [
+        8.863,
+        10.939
+      ]
     },
     {
       "pitch": 47,
-      "ratio": 6.325,
-      "cents": -1.15,
+      "ratio": 4.025,
+      "cents": 3.21,
       "corridor": [
-        6.325,
-        6.325
+        3.819,
+        4.243
       ]
     },
     {
       "pitch": 48,
-      "ratio": 6.325,
-      "cents": 0.42,
+      "ratio": 10.378,
+      "cents": 2.37,
       "corridor": [
-        6.325,
-        6.325
+        8.863,
+        12.153
       ]
     },
     {
       "pitch": 49,
-      "ratio": 7.375,
-      "cents": -0.68,
+      "ratio": 12.153,
+      "cents": 2.31,
       "corridor": [
-        7.375,
-        7.375
+        9.846,
+        15.0
       ]
     },
     {
       "pitch": 50,
-      "ratio": 8.601,
-      "cents": -1.59,
+      "ratio": 10.939,
+      "cents": 2.25,
       "corridor": [
-        8.601,
-        8.601
+        8.863,
+        13.502
       ]
     },
     {
       "pitch": 51,
-      "ratio": 7.965,
-      "cents": -1.51,
+      "ratio": 12.153,
+      "cents": 2.43,
       "corridor": [
-        7.375,
-        8.601
+        10.939,
+        13.502
       ]
     },
     {
       "pitch": 52,
-      "ratio": 8.601,
-      "cents": -1.18,
-      "corridor": null
+      "ratio": 12.153,
+      "cents": 2.0,
+      "corridor": [
+        10.939,
+        13.502
+      ]
     },
     {
       "pitch": 53,
-      "ratio": 6.83,
-      "cents": -0.13,
+      "ratio": 12.153,
+      "cents": 2.35,
       "corridor": [
-        6.325,
-        7.375
+        10.939,
+        13.502
       ]
     },
     {
       "pitch": 54,
-      "ratio": 7.965,
-      "cents": 0.15,
+      "ratio": 11.53,
+      "cents": 2.65,
       "corridor": [
-        7.375,
-        8.601
+        9.846,
+        13.502
       ]
     },
     {
       "pitch": 55,
-      "ratio": 7.375,
-      "cents": 0.67,
+      "ratio": 11.53,
+      "cents": 2.72,
       "corridor": [
-        6.325,
-        8.601
+        10.939,
+        12.153
       ]
     },
     {
       "pitch": 56,
-      "ratio": 6.83,
-      "cents": 0.79,
+      "ratio": 12.153,
+      "cents": 1.71,
       "corridor": [
-        6.325,
-        7.375
+        10.939,
+        13.502
       ]
     },
     {
       "pitch": 57,
-      "ratio": 7.375,
-      "cents": 1.06,
+      "ratio": 10.939,
+      "cents": 1.79,
       "corridor": [
-        6.325,
-        8.601
+        8.863,
+        13.502
       ]
     },
     {
       "pitch": 58,
-      "ratio": 6.83,
-      "cents": 1.39,
+      "ratio": 11.53,
+      "cents": 2.65,
       "corridor": [
-        5.423,
-        8.601
+        9.846,
+        13.502
       ]
     },
     {
       "pitch": 59,
-      "ratio": 7.375,
-      "cents": 1.0,
+      "ratio": 11.53,
+      "cents": 2.69,
       "corridor": [
-        5.423,
-        10.03
+        10.939,
+        12.153
       ]
     },
     {
       "pitch": 60,
-      "ratio": 7.965,
-      "cents": 0.7,
+      "ratio": 4.472,
+      "cents": 3.28,
       "corridor": [
-        6.325,
-        10.03
+        3.819,
+        5.237
       ]
     },
     {
       "pitch": 61,
-      "ratio": 7.375,
-      "cents": 1.22,
+      "ratio": 12.81,
+      "cents": 1.66,
       "corridor": [
-        6.325,
-        8.601
+        12.153,
+        13.502
       ]
     },
     {
       "pitch": 62,
-      "ratio": 7.965,
-      "cents": 0.15,
+      "ratio": 3.437,
+      "cents": 3.31,
       "corridor": [
-        6.325,
-        10.03
+        2.785,
+        4.243
       ]
     },
     {
       "pitch": 63,
-      "ratio": 8.601,
-      "cents": 0.52,
+      "ratio": 12.153,
+      "cents": 2.42,
       "corridor": [
-        7.375,
-        10.03
+        10.939,
+        13.502
       ]
     },
     {
       "pitch": 64,
-      "ratio": 8.601,
-      "cents": 0.92,
+      "ratio": 2.256,
+      "cents": 3.02,
       "corridor": [
-        7.375,
-        10.03
+        2.031,
+        2.507
       ]
     },
     {
       "pitch": 65,
-      "ratio": 8.601,
-      "cents": -0.22,
+      "ratio": 10.939,
+      "cents": 0.92,
       "corridor": [
-        7.375,
-        10.03
+        8.863,
+        13.502
       ]
     },
     {
       "pitch": 66,
-      "ratio": 8.601,
-      "cents": 0.67,
+      "ratio": 2.507,
+      "cents": 3.05,
       "corridor": [
-        7.375,
-        10.03
+        1.828,
+        3.437
       ]
     },
     {
       "pitch": 67,
-      "ratio": 9.288,
-      "cents": -0.68,
+      "ratio": 1.927,
+      "cents": 2.9,
       "corridor": [
-        8.601,
-        10.03
+        1.333,
+        2.785
       ]
     },
     {
       "pitch": 68,
-      "ratio": 8.601,
-      "cents": 1.07,
+      "ratio": 2.256,
+      "cents": 2.77,
       "corridor": [
-        7.375,
-        10.03
+        1.828,
+        2.785
       ]
     },
     {
       "pitch": 69,
-      "ratio": 8.601,
-      "cents": 0.71,
+      "ratio": 3.437,
+      "cents": 2.62,
       "corridor": [
-        7.375,
-        10.03
+        1.645,
+        7.181
       ]
     },
     {
       "pitch": 70,
-      "ratio": 8.601,
-      "cents": -0.54,
+      "ratio": 9.342,
+      "cents": 1.24,
       "corridor": [
-        7.375,
-        10.03
+        6.463,
+        13.502
       ]
     },
     {
       "pitch": 71,
-      "ratio": 8.601,
-      "cents": -0.62,
+      "ratio": 3.261,
+      "cents": 3.29,
       "corridor": [
-        7.375,
-        10.03
+        2.031,
+        5.237
       ]
     },
     {
       "pitch": 72,
-      "ratio": 7.965,
-      "cents": -0.38,
+      "ratio": 2.141,
+      "cents": 2.85,
       "corridor": [
-        6.325,
-        10.03
+        1.2,
+        3.819
       ]
     },
     {
       "pitch": 73,
-      "ratio": 8.601,
-      "cents": 0.25,
+      "ratio": 2.642,
+      "cents": 2.34,
       "corridor": [
-        7.375,
-        10.03
+        1.481,
+        4.713
       ]
     },
     {
       "pitch": 74,
-      "ratio": 8.601,
-      "cents": -1.45,
+      "ratio": 9.342,
+      "cents": 3.36,
       "corridor": [
-        7.375,
-        10.03
+        7.181,
+        12.153
       ]
     },
     {
       "pitch": 75,
-      "ratio": 7.965,
-      "cents": 0.07,
+      "ratio": 7.569,
+      "cents": 3.11,
       "corridor": [
-        6.325,
-        10.03
+        6.463,
+        8.863
       ]
     },
     {
       "pitch": 76,
-      "ratio": 8.601,
-      "cents": -2.8,
+      "ratio": 3.261,
+      "cents": 2.65,
       "corridor": [
-        7.375,
-        10.03
+        1.2,
+        8.863
       ]
     },
     {
       "pitch": 77,
-      "ratio": 7.965,
-      "cents": -1.23,
+      "ratio": 3.623,
+      "cents": 3.03,
       "corridor": [
-        6.325,
-        10.03
+        2.785,
+        4.713
       ]
     },
     {
       "pitch": 78,
-      "ratio": 7.965,
-      "cents": -2.72,
+      "ratio": 9.846,
+      "cents": -0.1,
       "corridor": [
-        6.325,
-        10.03
+        7.181,
+        13.502
       ]
     },
     {
       "pitch": 79,
-      "ratio": 7.965,
-      "cents": -2.57,
+      "ratio": 4.713,
+      "cents": 3.18,
       "corridor": [
-        6.325,
-        10.03
+        1.645,
+        13.502
       ]
     },
     {
       "pitch": 80,
-      "ratio": 8.601,
-      "cents": -4.22,
+      "ratio": 2.785,
+      "cents": 2.8,
       "corridor": [
-        7.375,
-        10.03
+        1.645,
+        4.713
       ]
     },
     {
       "pitch": 81,
-      "ratio": 7.375,
-      "cents": 0.31,
+      "ratio": 2.935,
+      "cents": 2.09,
       "corridor": [
-        6.325,
-        8.601
+        1.2,
+        7.181
       ]
     }
   ]
