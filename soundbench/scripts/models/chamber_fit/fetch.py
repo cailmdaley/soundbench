@@ -1,6 +1,9 @@
 """Download the Iowa MIS anechoic chromatic runs, cut them into notes and write a manifest.
 
-    uv run python -m soundbench.scripts.models.chamber_fit.fetch [instrument ...]
+    uv run python -m soundbench.scripts.models.chamber_fit.fetch [trumpet clarinet flute harmon]
+
+`harmon` fetches VSCO 2 CE's harmon-muted trumpet sustains (CC0) instead,
+into references/audio/fit/vsco/harmon/.
 
 Writes references/audio/fit/iowa/<instrument>/<instrument>-<pitch>-<dynamic>.wav
 (48 kHz mono float) and notes.json beside them. A run is cut where its level
@@ -69,8 +72,42 @@ def segments(x, sr, count):
     return None, None
 
 
+VSCO = "https://raw.githubusercontent.com/sgossner/VSCO-2-CE/master/Brass/Trumpet/harmonM-sus/"
+# VSCO names octaves with C3 = MIDI 60; v1 is the soft layer, v3 the loud.
+HARMON = {f"Sum_SHTrumpet_harmonM-sus_{n}_{v}_rr1.wav": (p, d) for n, p in
+          (("A#2", 58), ("C3", 60), ("D#3", 63), ("G#3", 68), ("A#3", 70), ("D4", 74), ("F4", 77), ("A4", 81))
+          for v, d in (("v1", "pp"), ("v3", "ff"))}
+
+
+def harmon():
+    """Single harmon-muted trumpet sustains from VSCO 2 CE (CC0), trimmed to the note."""
+    out = ROOT/"references/audio/fit/vsco/harmon"
+    out.mkdir(parents=True, exist_ok=True)
+    notes = []
+    for name, (pitch, dynamic) in HARMON.items():
+        local = ROOT/"references/audio/fit/vsco-runs"/name
+        local.parent.mkdir(parents=True, exist_ok=True)
+        if not local.exists():
+            subprocess.run(["curl", "--fail", "-sSL", "-o", str(local), VSCO+name.replace("#", "%23")], check=True)
+        x, sr = sf.read(local, always_2d=True)
+        x = resample_poly(x.mean(1), 160, 147) if sr == 44100 else x.mean(1)
+        feats = note_features(x, 48000, 440*2**((pitch-69)/12))
+        if feats is None or abs(feats["cents"]) > 50:
+            print(f"{name}: measured {feats and round(feats['cents'])} cents from MIDI {pitch}; skipped", flush=True)
+            continue
+        wav = out/f"harmon-{pitch}-{dynamic}.wav"
+        sf.write(wav, x.astype(np.float32), 48000, subtype="FLOAT")
+        notes.append(dict(path=wav.name, instrument="trumpet", pitch=pitch, dynamic=dynamic, source_url=VSCO+name,
+                          source_sha256=hashlib.sha256(local.read_bytes()).hexdigest(), **feats))
+    (out/"notes.json").write_text(json.dumps(notes, indent=1)+"\n")
+    print(f"harmon: {len(notes)} notes -> {out/'notes.json'}", flush=True)
+
+
 def main(instruments):
     for name in instruments:
+        if name == "harmon":
+            harmon()
+            continue
         out = ROOT/"references/audio/fit/iowa"/name
         out.mkdir(parents=True, exist_ok=True)
         notes = []
@@ -109,4 +146,4 @@ def main(instruments):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1:] or list(RUNS))
+    main(sys.argv[1:] or [*RUNS, "harmon"])
