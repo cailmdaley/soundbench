@@ -4,7 +4,7 @@ instrument = "shaker"
 sample_rate = 48000
 seed = 1996
 tail_seconds = 0.6
-output_gain = 0.003
+output_gain = 0.00065
 
 [hand]
 stroke_ms = 73.26588089859176

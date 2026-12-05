@@ -4,7 +4,7 @@ instrument = "tambourine"
 sample_rate = 48000
 seed = 1967
 tail_seconds = 1.5
-output_gain = 0.0012
+output_gain = 0.001512
 
 [hand]
 stroke_ms = 32.031982878149286

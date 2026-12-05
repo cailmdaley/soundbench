@@ -4,7 +4,7 @@ instrument = "celesta"
 sample_rate = 48000
 seed = 1880
 tail_seconds = 4.0
-output_gain = 0.11
+output_gain = 0.1207
 
 [bar]
 tuning_cents = 2.0

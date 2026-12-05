@@ -36,6 +36,6 @@ A tight, drum-machine-like clap wants a few clappers and a small `timing_ms`; a 
 
 Not yet heard by a human; checked only by measurement against recordings.
 The stem is mono, with fixed gain and no normalization.
-Claps on 2 and 4 at velocity 100 sit near −32 LUFS, and velocity 127 peaks near −6 dBFS.
+Claps on 2 and 4 at velocity 100 sit near −32 LUFS, and velocity 127 peaks near −5.5 dBFS.
 Each person's hand shape is drawn around one fitted resonance; cupped and flat claps are not separate gestures, and there are no finger snaps, thigh slaps or stereo seats in the group.
 The resonance is fitted to recordings made in rooms, so some of their rooms may remain in it.

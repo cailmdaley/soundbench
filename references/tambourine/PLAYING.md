@@ -51,7 +51,7 @@ There is no choke or damping gesture.
 ## Balance and limits
 
 Not yet heard by a human; checked only by measurement against recordings.
-The stem is mono, with fixed gain and no normalization: eighth-note shakes at velocity 76 with the backbeat at 112 sit near −27 LUFS, and velocity 127 peaks near −6 dBFS.
+The stem is mono, with fixed gain and no normalization: eighth-note shakes at velocity 76 with the backbeat at 112 sit near −27 LUFS, and velocity 127 peaks near −7 dBFS.
 For a pop backbeat, accent the shake (key 60 at 100–115) rather than the palm: the palm brings the head's low ring, a thump a pop tambourine's backbeat doesn't have.
 The head rings for over a second, longer than a real head after a palm stroke, whose early decay is much faster.
 The preset is fitted to a concert tambourine's palm hits and shake rolls.

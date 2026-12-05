@@ -39,6 +39,6 @@ A pedal held to the end rings to that boundary and can produce a cut tail: lift 
 ## Balance and limits
 
 Not yet heard by a human; checked only by measurement against recordings.
-The stem is mono, with fixed gain and no normalization: an eighth-note figure at velocity 90 sits near −24 LUFS, and velocity 127 peaks near −15 dBFS.
+The stem is mono, with fixed gain and no normalization: an eighth-note figure at velocity 90 sits near −24 LUFS, and velocity 127 peaks near −14 dBFS.
 The preset is fitted to one sampled celesta at a single dynamic; other velocities follow the hammer's contact model, not recordings.
 The resonator boxes under the bars and any sympathetic ringing of undamped bars are not modelled.
