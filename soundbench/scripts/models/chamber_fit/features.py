@@ -19,7 +19,8 @@ def envelope_db(x):
 
 def note_features(x, sr, expected_hz, harmonics=24):
     db = envelope_db(x)
-    if db.max() < -90:
+    # A silent note, or a runaway one whose energy overflows, has no features.
+    if not np.isfinite(db).all() or db.max() < -90 or db.max() > 60:
         return None
     on = np.flatnonzero(db > db.max()-40)
     onset, offset = on[0], on[-1]
