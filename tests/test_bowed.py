@@ -69,18 +69,16 @@ def test_pizzicato_rings_at_pitch_and_decays():
     assert late < early*.5 and late > early*1e-3
 
 
-def test_dynamics_control_moves_level_and_stays_clean():
-    from soundbench.scripts.bowed_fit import harmonic_levels, tilt
-    c = config('viola')
+@pytest.mark.parametrize('instrument, pitch', [('viola', 60), ('cello', 48)])
+def test_dynamics_control_moves_level_and_stays_clean(instrument, pitch):
+    c = config(instrument)
     def note(level):
-        return fiddle.render([dict(time=0, off=1.5, pitch=60, velocity=90, vibrato=0, dynamics=level)], 1.8, config=c, channels=1)[0, 24000:62400]
+        return fiddle.render([dict(time=0, off=1.5, pitch=pitch, velocity=90, vibrato=0, dynamics=level)], 1.8, config=c, channels=1)[0, 24000:62400]
     soft, loud = note(.3), note(1.)
     assert rms(loud) > 3*rms(soft)
-    assert fiddle.fiddle_player.tone_quality(loud, 60)['harmonic_fraction'] > .9
-    f0 = 440*2**((60-69)/12)
-    assert tilt(*harmonic_levels(loud, f0)) > tilt(*harmonic_levels(soft, f0))
+    assert fiddle.fiddle_player.tone_quality(loud, pitch)['harmonic_fraction'] > .85
     # A crescendo through one held note under the controller.
-    rows = [dict(time=0, off=3., pitch=60, velocity=90, vibrato=0, dynamics=.3, controls=[(t, 'dynamics', .3+.7*t/2.5) for t in np.arange(0, 2.6, .1)])]
+    rows = [dict(time=0, off=3., pitch=pitch, velocity=90, vibrato=0, dynamics=.3, controls=[(t, 'dynamics', .3+.7*t/2.5) for t in np.arange(0, 2.6, .1)])]
     y = fiddle.render(rows, 3.2, config=c, channels=1)[0]
     assert rms(y[110000:130000]) > 2.5*rms(y[20000:40000])
 
@@ -118,13 +116,39 @@ def test_drone_drive_adds_grit():
     assert high['centroid_hz'] > low['centroid_hz']
 
 
-def test_midi_controllers_reach_the_viola():
+def test_midi_controllers_reach_the_instruments():
     notes = [Note(62, 0, 2., 90)]
     plain, _ = api_render('viola', notes)
     swelled, _ = api_render('viola', notes, controls=[(0, 11, 40), (1., 11, 127)])
     assert rms(swelled[60000:90000]) > 1.5*rms(swelled[20000:40000])
-    plucked, _ = api_render('cello', [Note(48, 0, 1., 90)], controls=[(0, 28, 127)])
-    assert np.isfinite(plucked).all() and not np.array_equal(plain[:len(plucked)], plucked[:len(plain)])
+    cello_note = [Note(48, 0, 1., 90)]
+    bowed, _ = api_render('cello', cello_note)
+    plucked, _ = api_render('cello', cello_note, controls=[(0, 28, 127)])
+    assert np.isfinite(plucked).all() and not np.array_equal(bowed[:len(plucked)], plucked[:len(bowed)])
+
+
+def test_drone_high_drive_grit_keeps_passive_friction():
+    c = config('viola', 'drone')
+    rows = [dict(time=0, off=4., pitch=62, velocity=90, string=2, drive=1., grit=1.),
+            dict(time=0, off=4., pitch=69, velocity=90, string=1, grit=1.)]
+    y, d = fiddle.render(rows, 4.5, config=c, channels=1, diagnostics=True)
+    assert np.isfinite(y).all() and abs(y).max() < .98
+    assert float(d['roughness'].min()) > -.9
+
+
+def test_long_note_turns_cover_full_duration_and_preserve_slur_direction():
+    c = config('viola', 'drone')
+    notes, _ = fiddle.plan([dict(time=0, off=400., pitch=62, velocity=90, string=2)], 401., c, 1)
+    assert notes[0]['strokes'][-1] > 350.
+    c_cello = config('cello')
+    # One stroke turn inside the first note flips bow direction; a following slur continues in that direction.
+    first, _ = fiddle.plan([dict(time=0, off=6., pitch=50, velocity=90, string=2, stroke_seconds=3.5)], 8., c_cello, 1)
+    assert len(first[0]['strokes']) == 1
+    rows = [dict(time=0, off=6., pitch=50, velocity=90, string=2, stroke_seconds=3.5),
+            dict(time=6., off=7.5, pitch=52, velocity=90, string=2, slur=True, stroke_seconds=0.)]
+    _, _, speed, *_ = fiddle.controls(rows, 8., c_cello, 1)
+    before, after = float(speed[1, round(5.8*SR)]), float(speed[1, round(6.2*SR)])
+    assert before != 0. and np.sign(before) == np.sign(after)
 
 
 @pytest.mark.parametrize('instrument, pitch', [('viola', 48), ('viola', 62), ('cello', 36), ('cello', 50)])

@@ -148,8 +148,8 @@ files = [
     "viola/default.toml",
     "viola/drone.toml",
 ]
-basis = "The fiddle's bow/string model with hyperbolic Stribeck friction and bow-bite onset; body, vibrato rate/depth, attack and rosin noise fitted to Philharmonia viola arco notes (soft-to-loud spectral tilt measured, not fitted), string loss (with viscoelastic HF rolloff above measured partials) and pluck to Philharmonia viola pizzicato, odd pitches held out; player corridor calibrated on the engine. The drone preset's strings, pickup, bow and amp drive were set against measurements of John Cale's viola on The Velvet Underground & Nico (1967), used for analysis only."
-limits = "One orchestral viola and its recording room stand for the instrument; the drone preset is a setting chosen by measurement, not a model of Cale's instrument."
+basis = "The fiddle's bow/string model with hyperbolic Stribeck friction and bow-bite onset; body, vibrato rate/depth, attack and rosin noise fitted to Philharmonia viola arco notes (soft-to-loud spectral tilt measured, not fitted), string loss (with viscoelastic HF rolloff above measured partials) and pluck to Philharmonia viola pizzicato, odd pitches held out; player corridor calibrated on the engine. The drone preset's strings, pickup, bow and amp drive were set against comb-filtered mix-proxy measurements of John Cale's viola on The Velvet Underground & Nico (1967), used for analysis only."
+limits = "One orchestral viola and its recording room stand for the instrument; the drone preset is a setting chosen against full-mix comb proxies (not isolated stems), not a model of Cale's instrument."
 
 [[sets.sources]]
 creator = "Philharmonia Orchestra"

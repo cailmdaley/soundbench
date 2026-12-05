@@ -509,8 +509,13 @@ def plan(rows, seconds, config, owners, player=True):
             raise ValueError('stroke_seconds 0 or .3..20; drive 0..1')
         strokes = []
         if stroke and played and not pizz:
-            lengths = np.random.default_rng([c['engine']['seed'], 7919, on]).lognormal(0, .15, 64)*stroke
+            count = max(64, int(2*(row['off']-row['time'])/stroke)+16)
+            lengths = np.random.default_rng([c['engine']['seed'], 7919, on]).lognormal(0, .15, count)*stroke
             strokes = [float(x) for x in np.cumsum(lengths) if x < row['off']-row['time']-.3*stroke]
+        start_direction = directions[s]
+        if len(strokes) % 2:
+            directions[s] = -directions[s]
+            bow = directions[s]
         next_row = following[row_index]
         phrase_end = bool(row.get('phrase_end', next_row is None or next_row['time'] > row['off']+.25))
         continued = bool(next_row and next_row.get('slur', False) and abs(next_row['time']-row['off']) <= .015)
@@ -528,7 +533,7 @@ def plan(rows, seconds, config, owners, player=True):
         note = dict(string=s, on=on, off=off, duration=row['off']-row['time'], pitch=row['pitch'], base=base,
                     slide=slide, slide_seconds=slide_s, vibrato=vibrato, vibrato_delay=vibrato_delay,
                     vibrato_rate=vibrato_rate, phase=rng.uniform(-.1, .1), force=f, speed=v, position=pos,
-                    direction=directions[s], controls=events, played=played, style=style,
+                    direction=start_direction, controls=events, played=played, style=style,
                     manual_force=manual_force, chop=chop, phrase_end=phrase_end, slur=slur,
                     continued=continued, attack=attack, bite=bite, change=change, impedance=c['strings']['impedance'][s],
                     ratio=fiddle_player.force_ratio(table, row['pitch']), vibrato_ramp=P['vibrato_ramp'], pizz=pizz,
@@ -647,7 +652,7 @@ class _Controls:
             if dig:
                 drive = _drive(self.notes, a, b, self.c['pickup']['drive'])
                 force *= np.exp(dig*(drive-.5))
-                rough *= 1+dig*drive
+                rough = np.clip(rough*(1+dig*drive), -.8, .8)
             drift = self.c['player']['drift']
             if drift:
                 for s in range(4):

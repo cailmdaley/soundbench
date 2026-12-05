@@ -39,7 +39,12 @@ def write(out, instrument, notes, real, model, audio, metrics):
     held = [n for n in notes if n['heldout'] and n['key'] in model]
     lines = [f'# {instrument}: fitted preset against held-out recordings', '',
              'Each held-out note was never used to fit. Real is the recording, model the fitted preset at the same pitch,',
-             'kind and dynamic, both onset-aligned and measured by the same code.', '']
+             'kind, sounding duration and dynamic, both onset-aligned and measured by the same code.', '']
+    if metrics.get('preset'):
+        p = metrics['preset']
+        lines += [f"Preset config: friction={p.get('friction')}, bite_seconds={p.get('bite_seconds')}, "
+                  f"vibrato_delay={p.get('vibrato_delay')} s, vibrato_ramp={p.get('vibrato_ramp')} s, "
+                  f"ripple_gain={p.get('ripple_gain')}.", '']
     env = metrics.get('envelope', {})
     if env:
         k = np.array(env['knots_hz'])

@@ -341,7 +341,14 @@ def load_notes(path):
     for n in notes:
         n['key'] = Path(n['path']).stem
         n['audio'] = load(base/n['path'])
-        n['seconds'] = round(min(len(n['audio'])/SR-onset(n['audio'])/SR, 4.), 2)
+        y = n['audio'][onset(n['audio']):]
+        if n['kind'] == 'arco' and len(y) > round(.6*SR):
+            env, hop = envelope(y)
+            early = np.median(env[round(.25/hop):round(.5/hop)])
+            end = (len(env)-np.argmax(env[::-1] > .3*early))*hop if early > 0 else len(y)/SR
+            n['seconds'] = round(float(np.clip(end, .4, 4.)), 2)
+        else:
+            n['seconds'] = round(min(len(y)/SR, 4.), 2)
     return notes
 
 
@@ -477,6 +484,9 @@ def main():
     metrics['notes'] = {n['key']: dict(pitch=n['pitch'], kind=n['kind'], dynamic=n['dynamic'], heldout=n['heldout'],
                                        real=bowed_report.summary(real[n['key']]), model=bowed_report.summary(model[n['key']]))
                         for n in arco+pizz}
+    metrics['preset'] = dict(instrument=args.instrument, vibrato_delay=config['player']['vibrato_delay'],
+                             vibrato_ramp=config['player']['vibrato_ramp'], friction=config['bow'].get('friction', 'gaussian'),
+                             bite_seconds=config['bow'].get('bite_seconds'), ripple_gain=config['body']['ripple_gain'])
     metrics_path.write_text(json.dumps(metrics, indent=1)+'\n')
     bowed_report.write(args.out, args.instrument, notes, real, model, after, metrics)
     print(json.dumps({k: v for k, v in metrics.items() if k not in ('notes',)}, indent=1, default=float)[:6000])
