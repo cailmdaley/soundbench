@@ -518,10 +518,15 @@ def plan(rows, seconds, config, owners, player=True):
         start_direction = directions[s]
         if len(strokes) % 2:
             directions[s] = -directions[s]
-        if strokes and (not bow_turns or abs(row['time']-stroke_start) <= .015):
+        if strokes:
             turns = [row['time']+x for x in strokes]
-            if len(turns) > len(bow_turns):
-                bow_turns = turns
+            if not bow_turns or abs(row['time']-stroke_start) <= .015:
+                if len(turns) > len(bow_turns):
+                    bow_turns = turns
+            elif slur or crossing:
+                for turn in turns:
+                    if not any(abs(turn-existing) <= .015 for existing in bow_turns):
+                        bow_turns.append(turn)
         next_row = following[row_index]
         phrase_end = bool(row.get('phrase_end', next_row is None or next_row['time'] > row['off']+.25))
         continued = bool(next_row and next_row.get('slur', False) and abs(next_row['time']-row['off']) <= .015)

@@ -165,6 +165,14 @@ def test_long_note_turns_cover_full_duration_and_preserve_slur_direction():
     post_stag, _ = fiddle.plan([dict(time=0, off=6., pitch=50, velocity=90, string=2, stroke_seconds=3.5),
                                 dict(time=min(5.5, turn_t+1.), off=6., pitch=57, velocity=90, string=1, stroke_seconds=0.)], 7., c_cello, 1)
     assert post_stag[1]['direction'] == pre_stag[0]['direction']
+    # Successive long slurs add their turns to the shared bow timeline for a following crossing or connected change.
+    chain_base = [dict(time=0, off=6., pitch=50, velocity=90, string=2, stroke_seconds=3.5),
+                  dict(time=6., off=12., pitch=52, velocity=90, string=2, slur=True, stroke_seconds=3.5)]
+    cross_plan, _ = fiddle.plan(chain_base + [dict(time=12., off=14., pitch=57, velocity=90, string=1, slur=True, stroke_seconds=0.)], 15., c_cello, 1)
+    end_dir = cross_plan[1]['direction'] * (-1. if len(cross_plan[1]['strokes']) % 2 else 1.)
+    assert cross_plan[2]['direction'] == end_dir
+    conn_plan, _ = fiddle.plan(chain_base + [dict(time=12., off=14., pitch=57, velocity=90, string=1, slur=False, stroke_seconds=0.)], 15., c_cello, 1)
+    assert conn_plan[2]['direction'] == -end_dir
 
 
 @pytest.mark.parametrize('instrument, pitch', [('viola', 48), ('viola', 62), ('cello', 36), ('cello', 50)])
