@@ -64,7 +64,7 @@ def load_config(path=CONFIG, tuning='standard'):
         raise ValueError('loss_taps: an integer 33..1025')
     if len(s['decay_hz']) != len(s['decay_t60']) or len(s['decay_hz']) < 2 or min(s['decay_hz']+s['decay_t60']) <= 0 or np.any(np.diff(s['decay_hz']) <= 0):
         raise ValueError('invalid loss curve')
-    if not 0 < b['mu_dynamic'] < b['mu_static'] <= 2 or not .002 <= b['stribeck_velocity'] <= .1 or not .002 <= b['force'] <= 1 or not .01 <= b['speed'] <= .5 or not .04 <= b['position'] <= .3 or not .001 <= b['attack_seconds'] <= .1 or not .001 <= b['change_seconds'] <= .05:
+    if not 0 < b['mu_dynamic'] < b['mu_static'] <= 2 or not .002 <= b['stribeck_velocity'] <= .5 or b.get('friction', 'gaussian') not in ('gaussian', 'hyperbolic') or not .002 <= b['force'] <= 1 or not .01 <= b['speed'] <= .5 or not .04 <= b['position'] <= .3 or not .001 <= b['attack_seconds'] <= .1 or not .001 <= b['change_seconds'] <= .05:
         raise ValueError('invalid bow')
     if not 0 <= b['roughness'] <= .2 or not 200 <= b['roughness_hz'] <= 12000:
         raise ValueError('invalid bow roughness')
@@ -154,7 +154,7 @@ def _read(buf, index, delay):
 
 
 @njit(cache=True)
-def _kernel(pitches, force, speed, beta, damping, rough, excite, bank, phase, low, impedance, dispersion, coupling, mu_s, mu_d, vs, rate, state=None):
+def _kernel(pitches, force, speed, beta, damping, rough, excite, bank, phase, low, impedance, dispersion, coupling, mu_s, mu_d, vs, hyperbolic, rate, state=None):
     n = pitches.shape[1]
     if state is None:
         left, right = np.zeros((4, 2048)), np.zeros((4, 2048))
@@ -201,7 +201,26 @@ def _kernel(pitches, force, speed, beta, damping, rough, excite, bank, phase, lo
             # bow noise is born at the contact and jitters each slip.
             grain = 1.+rough[s, local]
             ms, md = mu_s*grain, mu_d*grain
-            if normal > 1e-10:
+            if normal > 1e-10 and hyperbolic:
+                # mu(v) = md + (ms-md)/(1+v/vs). With F = 2Z(r-v) the sliding
+                # speed v solves 2Z v^2 - B v - C = 0; a slipping string follows
+                # the larger root and is captured where that root vanishes.
+                y, r = 2*impedance[s], abs(relative)
+                stuck = abs(required) <= ms*normal
+                if not adhered[s] or not stuck:
+                    B = y*(r-vs)-normal*md
+                    C = vs*(y*r-normal*ms)
+                    disc = B*B+4*y*C
+                    v = (B+math.sqrt(disc))/(2*y) if disc >= 0 else 0.
+                    stuck = v <= 0.
+                if stuck:
+                    friction = required
+                    stick[s, local] = 1
+                    adhered[s] = 1
+                else:
+                    adhered[s] = 0
+                    friction = (1. if relative >= 0 else -1.)*y*(r-v)
+            elif normal > 1e-10:
                 if abs(required) <= (ms if adhered[s] else md)*normal:
                     friction = required
                     stick[s, local] = 1
@@ -809,7 +828,7 @@ def render(rows, seconds, owners=1, config=None, diagnostics=False, player=True,
     bank, phase, low = _loss(json.dumps(c['strings'], sort_keys=True))
     # Friction coefficients are kernel arguments, not synthesis-layer gains.
     parameters = (bank, phase, low, np.array(c['strings']['impedance']), c['strings']['dispersion'], c['strings']['coupling'],
-                  c['bow']['mu_static'], c['bow']['mu_dynamic'], c['bow']['stribeck_velocity'], float(RATE))
+                  c['bow']['mu_static'], c['bow']['mu_dynamic'], c['bow']['stribeck_velocity'], c['bow'].get('friction', 'gaussian') == 'hyperbolic', float(RATE))
     inputs = _Queue((7, 4))
     weights, places, bridge = _Queue((4,)), _Queue((4,), np.int32), _Queue((4,))
     decimate, radiate = _Decimator(4), (_Pickup(c) if 'pickup' in c else _Body(c, (4, 1)))
