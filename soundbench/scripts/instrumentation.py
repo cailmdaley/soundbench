@@ -17,8 +17,8 @@ SFZ_INSTRUMENTS = {
     "banjo-thumb": Path("instruments/banjo-thumb.sfz"),
 }
 # Physical models; a model without a sampled counterpart is its own instrument.
-MODELS = frozenset(("banjo", "fiddle", "chimera", "guitar", "electric-guitar", "mandolin", "dobro", "flabiol", "xeremia", "trumpet", "clarinet", "flute", "tambori", "castanyoles", "ximbomba", "piano", "drums", "organ", "pipe-organ", "electric-piano", "electric-bass", "bass", "skinpipe", "tr808", "tr808-bass", "tr909", "linn", "tambourine", "shaker", "handclaps", "glockenspiel", "celesta"))
-MODEL_ONLY_INSTRUMENTS = frozenset(("chimera", "flabiol", "xeremia", "trumpet", "clarinet", "flute", "tambori", "castanyoles", "ximbomba", "fiddle", "mandolin", "dobro", "drums", "organ", "pipe-organ", "electric-piano", "electric-bass", "electric-guitar", "skinpipe", "tr808", "tr808-bass", "tr909", "linn", "tambourine", "shaker", "handclaps", "glockenspiel", "celesta"))
+MODELS = frozenset(("banjo", "fiddle", "viola", "cello", "chimera", "guitar", "electric-guitar", "mandolin", "dobro", "flabiol", "xeremia", "trumpet", "clarinet", "flute", "tambori", "castanyoles", "ximbomba", "piano", "drums", "organ", "pipe-organ", "electric-piano", "electric-bass", "bass", "skinpipe", "tr808", "tr808-bass", "tr909", "linn", "tambourine", "shaker", "handclaps", "glockenspiel", "celesta"))
+MODEL_ONLY_INSTRUMENTS = frozenset(("chimera", "flabiol", "xeremia", "trumpet", "clarinet", "flute", "tambori", "castanyoles", "ximbomba", "fiddle", "viola", "cello", "mandolin", "dobro", "drums", "organ", "pipe-organ", "electric-piano", "electric-bass", "electric-guitar", "skinpipe", "tr808", "tr808-bass", "tr909", "linn", "tambourine", "shaker", "handclaps", "glockenspiel", "celesta"))
 ALIASES = {"piano": "grand", "upright-bass": "bass", "meatbass": "bass"}
 PIANOS = frozenset(("grand", "upright"))
 STEREO_INSTRUMENTS = frozenset(("grand", "upright", "drums", "organ", "pipe-organ", "electric-piano", "tr808", "tr808-bass", "tr909", "linn"))
@@ -33,7 +33,7 @@ PLAYABLE_KEYS = {
 MIX_DEFAULTS = {
     "grand": (0.0, 0.15), "upright": (0.0, 0.15),
     "bass": (6.0, 0.0), "guitar": (-6.0, -0.35),
-    "fiddle": (0.0, 0.0), "mandolin": (0.0, 0.0), "dobro": (0.0, 0.0),
+    "fiddle": (0.0, 0.0), "viola": (0.0, 0.0), "cello": (0.0, 0.0), "mandolin": (0.0, 0.0), "dobro": (0.0, 0.0),
     "banjo": (2.0, 0.35), "banjo-thumb": (2.0, 0.35),
     "chimera": (0.0, 0.0), "flabiol": (0.0, -0.2), "xeremia": (0.0, 0.2),
     "trumpet": (0.0, 0.15), "clarinet": (0.0, -0.15), "flute": (0.0, -0.3), "skinpipe": (0.0, -0.1),

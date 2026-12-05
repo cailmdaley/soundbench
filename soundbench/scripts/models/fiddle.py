@@ -21,30 +21,53 @@ from soundbench.scripts.paths import preset_path, read_preset
 
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG = preset_path('fiddle')
-TUNINGS = {'standard': [76, 69, 62, 55], 'AEAE': [76, 69, 64, 57], 'ADAE': [76, 69, 62, 57],
-           'GDGD': [74, 67, 62, 55]}
+# The player's habits, where a preset doesn't set them: the house fiddler's.
+PLAYER = dict(calibration='fiddle', vibrato_cents=12., vibrato_after=.7, vibrato_delay=.25, vibrato_ramp=.12,
+              vibrato_rate=5.5, stroke_seconds=0., change_dip=.03, drift=0., drift_hz=[.05, .6],
+              dynamics_speed=2.2, dynamics_position=.94, pluck_seconds=.004, pluck_position=.2, pluck_force=.3,
+              preview=True, dig=0.)
+PICKUP = dict(position=.06, resonance_hz=4500., resonance_q=1.5, drive=.4, drive_db=[-12., 18.], dark_hz=1500.)
+
+
+def _finite(table):
+    for value in table.values():
+        if isinstance(value, dict):
+            _finite(value)
+        elif not isinstance(value, str) and not np.all(np.isfinite(np.asarray(value, dtype=float))):
+            raise ValueError('parameters must be finite')
 
 
 def load_config(path=CONFIG, tuning='standard'):
+    """A bowed-string preset, its strings tuned to `tuning`: 'standard' (the
+    preset's open strings), a name from its `tunings`, or four MIDI pitches
+    high to low."""
     c = read_preset(path)
-    if set(c) != {'engine', 'strings', 'bow', 'body'}:
-        raise ValueError('expected engine, strings, bow, body')
-    for section in c.values():
-        for value in section.values():
-            if not np.all(np.isfinite(np.asarray(value, dtype=float))):
-                raise ValueError('parameters must be finite')
-    e, s, b, body = (c[k] for k in ('engine', 'strings', 'bow', 'body'))
+    if not {'engine', 'strings', 'bow', 'body'} <= set(c) <= {'engine', 'strings', 'bow', 'body', 'player', 'pickup', 'amplifier'}:
+        raise ValueError('expected engine, strings, bow, body, and optionally player, pickup, amplifier')
+    _finite({k: v for k, v in c.items() if k != 'amplifier'})
+    c['player'] = dict(PLAYER, **c.get('player', {}))
+    if 'pickup' in c:
+        c['pickup'] = dict(PICKUP, **c['pickup'])
+    e, s, b, body, p = (c[k] for k in ('engine', 'strings', 'bow', 'body', 'player'))
     if e['sample_rate'] != 48000 or e['output_gain'] <= 0 or not 0.5 <= e['tail_seconds'] <= 10 or type(e['seed']) is not int or e['seed'] < 0:
         raise ValueError('invalid engine')
-    if tuning not in TUNINGS:
-        raise ValueError('tuning must be standard, AEAE, ADAE or GDGD')
-    s['open_midi'] = TUNINGS[tuning].copy()
+    tunings = s.pop('tunings', {})
+    if isinstance(tuning, str) and tuning != 'standard' and tuning not in tunings:
+        raise ValueError(f"tuning must be standard, {', '.join(tunings)} or four MIDI pitches")
+    s['open_midi'] = list(tuning if not isinstance(tuning, str) else s['open_midi'] if tuning == 'standard' else tunings[tuning])
+    # The delay lines hold a period down to C2.
+    if len(s['open_midi']) != 4 or any(type(m) is not int or not 36 <= m <= 96 for m in s['open_midi']):
+        raise ValueError('four open strings, MIDI 36..96')
     if np.shape(s['impedance']) != (4,) or min(s['impedance']) <= 0 or not 0 <= s['coupling'] <= .05 or not -.3 <= s['dispersion'] <= 0 or not .03 <= s['release_seconds'] <= 1 or not 0 <= s['max_semitones'] <= 24:
         raise ValueError('invalid strings')
+    if 'loss_taps' in s and (type(s['loss_taps']) is not int or not 33 <= s['loss_taps'] <= 1025):
+        raise ValueError('loss_taps: an integer 33..1025')
     if len(s['decay_hz']) != len(s['decay_t60']) or len(s['decay_hz']) < 2 or min(s['decay_hz']+s['decay_t60']) <= 0 or np.any(np.diff(s['decay_hz']) <= 0):
         raise ValueError('invalid loss curve')
-    if not 0 < b['mu_dynamic'] < b['mu_static'] <= 2 or not .002 <= b['stribeck_velocity'] <= .1 or not .002 <= b['force'] <= 1 or not .01 <= b['speed'] <= .5 or not .04 <= b['position'] <= .3 or not .001 <= b['attack_seconds'] <= .1 or not .001 <= b['change_seconds'] <= .05:
+    if not 0 < b['mu_dynamic'] < b['mu_static'] <= 2 or not .002 <= b['stribeck_velocity'] <= .5 or b.get('friction', 'gaussian') not in ('gaussian', 'hyperbolic') or not .002 <= b['force'] <= 1 or not .01 <= b['speed'] <= .5 or not .04 <= b['position'] <= .3 or not .001 <= b['attack_seconds'] <= .1 or not .001 <= b['change_seconds'] <= .05:
         raise ValueError('invalid bow')
+    if 'bite_seconds' in b and not .001 <= b['bite_seconds'] <= .1:
+        raise ValueError('invalid bow bite_seconds')
     if not 0 <= b['roughness'] <= .2 or not 200 <= b['roughness_hz'] <= 12000:
         raise ValueError('invalid bow roughness')
     if not 0 <= b['pressure_wobble'] <= .3 or not 0 <= b['speed_wobble'] <= .2 or not 1 <= b['wobble_hz'][0] < b['wobble_hz'][1] <= 400:
@@ -54,6 +77,19 @@ def load_config(path=CONFIG, tuning='standard'):
         raise ValueError('invalid body envelope')
     if type(body['ripple_modes']) is not int or not 0 <= body['ripple_modes'] <= 200 or not 0 <= body['ripple_gain'] <= 3 or type(body['ripple_seed']) is not int or not -6 <= body['tilt_db_per_octave'] <= 6:
         raise ValueError('invalid body ripple or tilt')
+    if not 50 <= body.get('ripple_hz', [250, 7000])[0] < body.get('ripple_hz', [250, 7000])[1] <= 16000:
+        raise ValueError('invalid body ripple band')
+    if not (0 <= p['vibrato_cents'] <= 35 and 0 <= p['vibrato_delay'] <= 2 and .01 <= p['vibrato_ramp'] <= 2 and 4 <= p['vibrato_rate'] <= 8
+            and p['vibrato_after'] >= 0 and (p['stroke_seconds'] == 0 or .3 <= p['stroke_seconds'] <= 20) and .005 <= p['change_dip'] <= .2
+            and 0 <= p['drift'] <= .5 and 0 < p['drift_hz'][0] < p['drift_hz'][1] <= 5 and p['dynamics_speed'] >= 0 and p['dynamics_position'] >= 0
+            and .0005 <= p['pluck_seconds'] <= .03 and .04 <= p['pluck_position'] <= .5 and p['pluck_force'] > 0
+            and type(p['preview']) is bool and 0 <= p['dig'] <= 3):
+        raise ValueError('invalid player')
+    if p['dig'] and 'pickup' not in c:
+        raise ValueError('a player digs in with a pickup\'s drive: dig needs a pickup')
+    p['table'] = fiddle_player.calibration(p['calibration'])
+    if 'pickup' in c and not (0 < c['pickup']['position'] < .5 and 500 <= c['pickup']['resonance_hz'] <= 16000 and 0 <= c['pickup']['drive'] <= 1):
+        raise ValueError('invalid pickup')
     return c
 
 
@@ -78,18 +114,37 @@ RATE = 48000*OVERSAMPLE
 
 @lru_cache(maxsize=8)
 def _loss(serialized):
+    """Loop filters and their phase delays per semitone, from a semitone below
+    the lowest open string to the top of the highest; the lowest is returned too.
+
+    With `loss_taps`, a filter carries the decay exactly at its fundamental
+    and only the faster decay of the partials above as its shape, which a
+    short filter would otherwise smear across a low string's partials;
+    without it, one 65-tap filter carries the whole curve.
+    """
     s = json.loads(serialized)
+    low = min(s['open_midi'])-1
+    rates = np.log(1000)/np.array(s['decay_t60'])
     bank, delay = [], []
-    for p in range(55, 101):
+    for p in range(low, max(s['open_midi'])+s['max_semitones']+1):
         f = 440*2**((p-69)/12)
-        h = design_loss(s['decay_hz'], np.log(1000)/np.array(s['decay_t60']), f, fs=RATE)
+        if 'loss_taps' in s:
+            at = np.interp(math.log(f), np.log(s['decay_hz']), rates)
+            h = design_loss(s['decay_hz'], np.maximum(rates-at, 0), f, taps=s['loss_taps'], fs=RATE)
+            _, response = freqz(h, worN=[2*np.pi*f/RATE])
+            h *= math.exp(-at/f)/abs(response[0])
+            # Still contractive: a filter that rose above unity anywhere comes back under it.
+            _, response = freqz(h, worN=32768, whole=True)
+            h *= min(1., (1-1e-6)/np.max(abs(response)))
+        else:
+            h = design_loss(s['decay_hz'], rates, f, fs=RATE)
         _, response = freqz(h, worN=[2*np.pi*f/RATE])
         a = s['dispersion']
         z = np.exp(-2j*np.pi*f/RATE)
         ap = (a+z)/(1+a*z)
         bank.append(h)
         delay.append(-np.angle(response[0]*ap)/(2*np.pi*f/RATE))
-    return np.array(bank), np.array(delay)
+    return np.array(bank), np.array(delay), low
 
 
 @njit(cache=True)
@@ -101,11 +156,11 @@ def _read(buf, index, delay):
 
 
 @njit(cache=True)
-def _kernel(pitches, force, speed, beta, damping, rough, bank, phase, impedance, dispersion, coupling, mu_s, mu_d, vs, rate, state=None):
+def _kernel(pitches, force, speed, beta, damping, rough, excite, bank, phase, low, impedance, dispersion, coupling, mu_s, mu_d, vs, hyperbolic, rate, state=None):
     n = pitches.shape[1]
     if state is None:
         left, right = np.zeros((4, 2048)), np.zeros((4, 2048))
-        hist = np.zeros((4, 65))
+        hist = np.zeros((4, bank.shape[1]))
         apx, apy, previous = np.zeros(4), np.zeros(4), np.zeros(4)
         adhered = np.ones(4, dtype=np.uint8)
         start = 0
@@ -123,18 +178,19 @@ def _kernel(pitches, force, speed, beta, damping, rough, bank, phase, impedance,
         for s in range(4):
             pitch = pitches[s, local]
             f = 440*2**((pitch-69)/12)
-            k = min(44, max(0, int(math.floor(pitch))-55))
-            frac = min(1., max(0., pitch-(k+55)))
+            k = min(len(bank)-2, max(0, int(math.floor(pitch))-low))
+            frac = min(1., max(0., pitch-(k+low)))
             comp = phase[k]*(1-frac)+phase[k+1]*frac
             period = rate/f
             dl = max(2., beta[s, local]*period)
             dr = max(2., (1-beta[s, local])*period-comp-.15)
             a = -_read(left[s], i, dl)
             bridge = _read(right[s], i, dr)
-            hist[s, i % 65] = (1-coupling)*bridge+coupling*common
+            taps = hist.shape[1]
+            hist[s, i % taps] = (1-coupling)*bridge+coupling*common
             filtered = 0.
-            for j in range(65):
-                filtered += ((1-frac)*bank[k, j]+frac*bank[k+1, j])*hist[s, (i-j) % 65]
+            for j in range(taps):
+                filtered += ((1-frac)*bank[k, j]+frac*bank[k+1, j])*hist[s, (i-j) % taps]
             dispersed = dispersion*filtered+apx[s]-dispersion*apy[s]
             apx[s], apy[s] = filtered, dispersed
             b = -dispersed
@@ -147,7 +203,26 @@ def _kernel(pitches, force, speed, beta, damping, rough, bank, phase, impedance,
             # bow noise is born at the contact and jitters each slip.
             grain = 1.+rough[s, local]
             ms, md = mu_s*grain, mu_d*grain
-            if normal > 1e-10:
+            if normal > 1e-10 and hyperbolic:
+                # mu(v) = md + (ms-md)/(1+v/vs). With F = 2Z(r-v) the sliding
+                # speed v solves 2Z v^2 - B v - C = 0; a slipping string follows
+                # the larger root and is captured where that root vanishes.
+                y, r = 2*impedance[s], abs(relative)
+                stuck = abs(required) <= ms*normal
+                if not adhered[s] or not stuck:
+                    B = y*(r-vs)-normal*md
+                    C = vs*(y*r-normal*ms)
+                    disc = B*B+4*y*C
+                    v = (B+math.sqrt(disc))/(2*y) if disc >= 0 else 0.
+                    stuck = v <= 0.
+                if stuck:
+                    friction = required
+                    stick[s, local] = 1
+                    adhered[s] = 1
+                else:
+                    adhered[s] = 0
+                    friction = (1. if relative >= 0 else -1.)*y*(r-v)
+            elif normal > 1e-10:
                 if abs(required) <= (ms if adhered[s] else md)*normal:
                     friction = required
                     stick[s, local] = 1
@@ -167,7 +242,8 @@ def _kernel(pitches, force, speed, beta, damping, rough, bank, phase, impedance,
                         else:
                             lo = mid
                     friction = sign*(lo+hi)/2
-            added = friction/(2*impedance[s])
+            # A plucking finger's force enters where the bow's would.
+            added = (friction+excite[s, local])/(2*impedance[s])
             gain = damping[s, local]
             left[s, i % 2048] = (b+added)*gain
             right[s, i % 2048] = (a+added)*gain
@@ -191,7 +267,8 @@ def _body(serialized):
     fir = minimum_phase(firwin2(2047, grid, 10**(level/10), fs=48000), n_fft=65536)
     rng = np.random.default_rng(b['ripple_seed'])
     count = b['ripple_modes']
-    frequency = np.sort(np.exp(rng.uniform(math.log(250), math.log(7000), count)))
+    low, high = b.get('ripple_hz', [250, 7000])
+    frequency = np.sort(np.exp(rng.uniform(math.log(low), math.log(high), count)))
     q = rng.uniform(12, 30, count)
     gain = b['ripple_gain']*rng.lognormal(0, .5, count)
     modes = []
@@ -259,46 +336,79 @@ class _Noise:
         return y/self.scale
 
 
+def _strokes(t, changes, width):
+    """Bow direction and the speed dip of a bow turning at each of `changes` (seconds)."""
+    sign, dip = np.ones_like(t), np.ones_like(t)
+    for change in changes:
+        sign[t >= change] *= -1
+        dip = np.minimum(dip, np.clip(abs(t-change)/width, 0, 1))
+    return sign, dip
+
+
+def _pluck(t, seconds):
+    """A fingertip's force on the string: drawn aside over `seconds`, let go in a sixth of that."""
+    rise = np.sin(np.pi/2*np.clip(t/seconds, 0, 1))**2
+    fall = np.cos(np.pi/2*np.clip((t-seconds)/(seconds/6), 0, 1))**2
+    return np.where(t < seconds, rise, fall)*(t >= 0)
+
+
 def _curves(note, i, j):
-    """Pitch, bow force, bow speed and contact point of one note over samples [i, j)."""
+    """Pitch, bow force, bow speed, contact point and finger force of one note over samples [i, j)."""
     t = (np.arange(i, j)-note['on'])/48000
     pitch = note['base']+note['slide']*np.maximum(0, 1-t/note['slide_seconds'])
-    vibrato_env = np.clip((t-note['vibrato_delay'])/.12, 0, 1)
+    vibrato_env = np.clip((t-note['vibrato_delay'])/note['vibrato_ramp'], 0, 1)
     pitch += note['vibrato']/100*np.sin(2*np.pi*note['vibrato_rate']*np.maximum(0, t-note['vibrato_delay'])+note['phase'])*vibrato_env
+    if note['pizz']:
+        zero = np.zeros(j-i)
+        return pitch, zero, zero, np.full(j-i, note['position']), note['pluck_force']*_pluck(t, note['pluck_seconds'])
     force = np.full(j-i, note['force'])
     speed = np.full(j-i, note['direction']*note['speed'])
     beta = np.full(j-i, note['position'])
+    dynamics = None if note['dynamics'] is None else np.full(j-i, note['dynamics'])
     for a, control, value in note['controls']:
         k = max(a, i)-i
         if control == 'force':
             force[k:] = value
         elif control == 'speed':
             speed[k:] = note['direction']*value
-        else:
+        elif control == 'dynamics':
+            if dynamics is None:
+                dynamics = np.full(j-i, .75)
+            dynamics[k:] = value
+        elif control == 'position':
             beta[k:] = value
+    if dynamics is not None:
+        # Louder is a faster bow nearer the bridge, as a player plays it.
+        speed = np.clip(speed*np.exp(note['dynamics_speed']*(dynamics-.75)), -.5, .5)
+        beta = np.clip(beta*np.exp(-note['dynamics_position']*(dynamics-.75)), .04, .3)
     if note['played']:
         speed *= bow_shape(t, note['duration'], note['phrase_end'])
+        if note['strokes']:
+            sign, dip = _strokes(t, note['strokes'], note['change_dip'])
+            speed *= sign*dip
         if not note['manual_force'] and not note['chop']:
-            force = normal_force(note['pitch'], abs(speed), beta, note['impedance'])
+            force = normal_force(note['ratio'], abs(speed), beta, note['impedance'])
             if note['style'] == 'surface':
                 force *= .12
             elif note['style'] == 'crunch':
                 force = np.minimum(1., force*3)
     attack_env = np.ones(j-i) if note['slur'] else np.minimum(1., t/note['attack'])
+    bite_env = attack_env if note['bite'] is None else (np.ones(j-i) if note['slur'] else np.minimum(1., t/note['bite']))
     release_env = np.ones(j-i) if note['continued'] else np.minimum(1., (note['duration']-t)/note['change'])
     env = attack_env*release_env
     # The bow leaves the string while still moving: weight comes off ahead
     # of speed, so a slowing bow doesn't grip and stop the string.
-    lift = attack_env*release_env**3
+    lift = bite_env*release_env**3
     if note['chop']:
         env *= np.exp(-t/.018)
         lift = env
-    return pitch, force*lift, speed*env, beta
+    return pitch, force*lift, speed*env, beta, np.zeros(j-i)
 
 
 def plan(rows, seconds, config, owners, player=True):
     """Check every note and settle its string, stroke and envelope, before any sample exists."""
     c = config
+    P, table = config['player'], config['player']['table']
     n = round(seconds*48000)
     opens = c['strings']['open_midi']
     end = np.zeros(4)
@@ -314,6 +424,50 @@ def plan(rows, seconds, config, owners, player=True):
         s = assign_string(row['pitch'], c, row.get('string'), np.where(planned_end > row['time']+1e-6)[0])
         planned_strings.append(s)
         planned_end[s] = row['off']
+    # Resolve actual slur/crossing membership and bow-change segments on one
+    # shared bow timeline before planning individual notes.
+    seg_end = np.zeros(4)
+    meta = []
+    for row, s in zip(ordered, planned_strings):
+        style = row.get('bow_style', 'normal')
+        played = bool(row.get('player', player)) and style != 'raw'
+        pizz = bool(row.get('pizz', False))
+        slur = not pizz and bool(row.get('slur', False)) and seg_end[s] > 0 and abs(seg_end[s]-row['time']) <= .015
+        crossing = not pizz and bool(row.get('slur', False)) and not slur and any(
+            k != s and seg_end[k] > 0 and abs(seg_end[k]-row['time']) <= .015 for k in range(4))
+        stroke = float(row.get('stroke_seconds', P['stroke_seconds']))
+        if stroke and not .3 <= stroke <= 20 or not 0 <= row.get('drive', 0) <= 1:
+            raise ValueError('stroke_seconds 0 or .3..20; drive 0..1')
+        if not pizz:
+            seg_end[s] = row['off']
+        meta.append((played and not pizz, slur, crossing, stroke))
+    use_bow_timeline = any(bowed and stroke > 0 for bowed, _, _, stroke in meta)
+    explicit_turns, global_turns = [], []
+    if use_bow_timeline:
+        onsets = []
+        for row, (bowed, slur, crossing, _) in zip(ordered, meta):
+            if bowed and not slur and not crossing:
+                if not onsets or row['time']-onsets[-1] > .015:
+                    onsets.append(row['time'])
+        for idx_o, t0 in enumerate(onsets):
+            if idx_o > 0:
+                explicit_turns.append(t0)
+                global_turns.append(t0)
+            t_next = onsets[idx_o+1] if idx_o+1 < len(onsets) else None
+            turning_rows = [(r, st) for r, (bowed, _, _, st) in zip(ordered, meta)
+                            if bowed and st > 0 and r['off'] > t0+1e-6 and (t_next is None or r['time'] < t_next-1e-6)]
+            if not turning_rows:
+                continue
+            max_off = max(r['off'] for r, _ in turning_rows)
+            span_end = min(max_off, t_next) if t_next is not None else max_off
+            stroke_len = next((st for r, st in turning_rows if abs(r['time']-t0) <= .015), turning_rows[0][1])
+            if stroke_len > 0 and span_end-t0 > stroke_len*.3:
+                count = max(64, int(2*max(1., span_end-t0)/stroke_len)+16)
+                lengths = np.random.default_rng([c['engine']['seed'], 7919, round(t0*48000)]).lognormal(0, .15, count)*stroke_len
+                global_turns.extend(float(t0+x) for x in np.cumsum(lengths) if t0+x < span_end-.3*stroke_len)
+        global_turns.sort()
+    def bow_dir_at(t):
+        return -1. if sum(turn <= t+1e-6 for turn in global_turns) % 2 == 0 else 1.
     slur_starts = [(row['time'], s) for row, s in zip(ordered, planned_strings) if row.get('slur', False)]
     following = [None]*len(ordered)
     next_on_string = {}
@@ -322,7 +476,8 @@ def plan(rows, seconds, config, owners, player=True):
         following[j] = next_on_string.get(s)
         next_on_string[s] = ordered[j]
     for row_index, row in enumerate(ordered):
-        allowed = {'time', 'off', 'pitch', 'velocity', 'owner', 'string', 'slur', 'force', 'speed', 'position', 'vibrato', 'vibrato_delay', 'vibrato_rate', 'slide', 'slide_seconds', 'chop', 'controls', 'player', 'bow_style', 'phrase_end', 'grit'}
+        allowed = {'time', 'off', 'pitch', 'velocity', 'owner', 'string', 'slur', 'force', 'speed', 'position', 'vibrato', 'vibrato_delay', 'vibrato_rate', 'slide', 'slide_seconds', 'chop', 'controls', 'player', 'bow_style', 'phrase_end', 'grit',
+                   'pizz', 'dynamics', 'stroke_seconds', 'drive'}
         if set(row)-allowed:
             raise ValueError(f'unknown fiddle note keys: {set(row)-allowed}')
         if any(not np.isfinite(row[k]) for k in ('time', 'off', 'pitch', 'velocity')) or not 0 <= row['time'] < row['off'] <= seconds or not 1 <= row['velocity'] <= 127:
@@ -334,27 +489,31 @@ def plan(rows, seconds, config, owners, player=True):
         on, off = round(row['time']*48000), round(row['off']*48000)
         if off-on < 1:
             raise ValueError('note shorter than one sample')
-        slur = bool(row.get('slur', False)) and end[s] > 0 and abs(end[s]-row['time']) <= .015
+        pizz = bool(row.get('pizz', False))
+        slur = not pizz and bool(row.get('slur', False)) and end[s] > 0 and abs(end[s]-row['time']) <= .015
         # A slur onto another string: the same stroke rolls across, no bow change.
-        crossing = bool(row.get('slur', False)) and not slur and any(
+        crossing = not pizz and bool(row.get('slur', False)) and not slur and any(
             k != s and end[k] > 0 and abs(end[k]-row['time']) <= .015 for k in range(4))
         # A connected bow change: the previous stroke on this string ends as this begins.
-        joined = not slur and not crossing and end[s] > 0 and abs(end[s]-row['time']) <= .015
-        if crossing:
+        joined = not pizz and not slur and not crossing and end[s] > 0 and abs(end[s]-row['time']) <= .015
+        if use_bow_timeline:
+            directions[s] = bow_dir_at(row['time'])
+        elif crossing:
             directions[s] = bow
         elif not slur:
             if abs(stroke_start-row['time']) > .015:
                 bow, stroke_start = -bow, row['time']
             directions[s] = bow
-        end[s] = row['off']
+        if not pizz:
+            end[s] = row['off']
         assignment.append({'time': row['time'], 'pitch': row['pitch'], 'string': s+1, 'owner': owner, 'slur': slur, 'crossing': crossing})
         style = row.get('bow_style', 'normal')
         if style not in ('normal', 'surface', 'crunch', 'raw'):
             raise ValueError('bow_style must be normal, surface, crunch or raw')
         played = bool(row.get('player', player)) and style != 'raw'
-        vibrato = float(row.get('vibrato', 12 if played and off-on > 33600 else 0))
-        vibrato_delay = float(row.get('vibrato_delay', .25))
-        vibrato_rate = float(row.get('vibrato_rate', 5.5))
+        vibrato = float(row.get('vibrato', P['vibrato_cents'] if played and not pizz and off-on > round(P['vibrato_after']*48000) else 0))
+        vibrato_delay = float(row.get('vibrato_delay', P['vibrato_delay']))
+        vibrato_rate = float(row.get('vibrato_rate', P['vibrato_rate']))
         if not 0 <= vibrato_delay <= 2 or not 4 <= vibrato_rate <= 8:
             raise ValueError('vibrato delay 0..2 seconds and rate 4..8 Hz')
         slide = float(row.get('slide', 0))
@@ -367,14 +526,14 @@ def plan(rows, seconds, config, owners, player=True):
             vibrato = 0.
         # The player hears the bow's flattening and places the finger (or
         # tunes the peg) to correct it.
-        base = row['pitch']+(fiddle_player.intonation(row['pitch']) if played else 0.)
+        base = row['pitch']+(fiddle_player.intonation(table, row['pitch']) if played and not pizz else 0.)
         f = row.get('force', c['bow']['force']*max(.12, c['strings']['impedance'][s])/.12)
         v = row.get('speed', c['bow']['speed'])
         grit = float(row.get('grit', .25))
         if not 0 <= grit <= 1:
             raise ValueError('grit 0..1')
         noise_scale, position_scale = grit_controls(grit)
-        pos = row.get('position', c['bow']['position']*(position_scale if played else 1.))
+        pos = row.get('position', P['pluck_position'] if pizz else c['bow']['position']*(position_scale if played else 1.))
         if not np.isfinite(f+v+pos) or not .002 <= f <= 1 or not .01 <= v <= .5 or not .04 <= pos <= .3:
             raise ValueError('bow force .002..1 N, speed .01..0.5 m/s, position .04..0.3')
         events = []
@@ -382,30 +541,45 @@ def plan(rows, seconds, config, owners, player=True):
             if not np.isfinite(dt+value) or not 0 <= dt <= row['off']-row['time']:
                 raise ValueError('invalid control time')
             if not (control == 'force' and .002 <= value <= 1 or control == 'speed' and .01 <= value <= .5
-                    or control == 'position' and .04 <= value <= .3):
+                    or control == 'position' and .04 <= value <= .3 or control in ('dynamics', 'drive') and 0 <= value <= 1):
                 raise ValueError('invalid continuous bow control')
             events.append((min(off, on+round(dt*48000)), control, value))
         manual_force = 'force' in row or any(control == 'force' for _, control, _ in events)
         chop = bool(row.get('chop', False))
-        assignment[-1].update(off=row['off'], adaptive=played and style == 'normal' and not manual_force and not chop)
+        dynamics = row.get('dynamics')
+        if dynamics is not None and not 0 <= dynamics <= 1:
+            raise ValueError('dynamics 0..1')
+        assignment[-1].update(off=row['off'], adaptive=played and style == 'normal' and not manual_force and not chop and not pizz)
         next_row = following[row_index]
         phrase_end = bool(row.get('phrase_end', next_row is None or next_row['time'] > row['off']+.25))
         continued = bool(next_row and next_row.get('slur', False) and abs(next_row['time']-row['off']) <= .015)
         handed = bool(next_row and not continued and abs(next_row['time']-row['off']) <= .015)
         rolled = not continued and any(k != s and abs(t0-row['off']) <= .015 for t0, k in slur_starts)
+        strokes = []
+        if use_bow_timeline and played and not pizz:
+            source_turns = global_turns if meta[row_index][3] > 0 else explicit_turns
+            strokes = [turn-row['time'] for turn in source_turns if row['time']+1e-6 < turn < row['off']-1e-6]
+        start_direction = directions[s]
         # The player changes bow quickly between connected strokes, rather
         # than lifting and setting down again as at a phrase start.
         connected_in, connected_out = played and joined, played and handed
         # Rolling across strings within a stroke takes about 8 ms each way.
         attack = .008 if crossing else .015 if connected_in else max(c['bow']['attack_seconds'], .035) if played else c['bow']['attack_seconds']
+        bite = c['bow'].get('bite_seconds')
+        if bite is not None:
+            bite = .008 if crossing else min(bite, attack)
         change = .008 if rolled else .010 if connected_out else max(c['bow']['change_seconds'], .025) if played else c['bow']['change_seconds']
         note = dict(string=s, on=on, off=off, duration=row['off']-row['time'], pitch=row['pitch'], base=base,
                     slide=slide, slide_seconds=slide_s, vibrato=vibrato, vibrato_delay=vibrato_delay,
                     vibrato_rate=vibrato_rate, phase=rng.uniform(-.1, .1), force=f, speed=v, position=pos,
-                    direction=directions[s], controls=events, played=played, style=style,
+                    direction=start_direction, controls=events, played=played, style=style,
                     manual_force=manual_force, chop=chop, phrase_end=phrase_end, slur=slur,
-                    continued=continued, attack=attack, change=change, impedance=c['strings']['impedance'][s])
-        pitch_end, force_end, speed_end, _ = _curves(note, off-1, off)
+                    continued=continued, attack=attack, bite=bite, change=change, impedance=c['strings']['impedance'][s],
+                    ratio=fiddle_player.force_ratio(table, row['pitch']), vibrato_ramp=P['vibrato_ramp'], pizz=pizz,
+                    pluck_seconds=P['pluck_seconds'], pluck_force=P['pluck_force'], dynamics=dynamics,
+                    dynamics_speed=P['dynamics_speed'], dynamics_position=P['dynamics_position'],
+                    strokes=strokes, change_dip=P['change_dip'], drive=row.get('drive'))
+        pitch_end, force_end, speed_end, _, _ = _curves(note, off-1, off)
         # Finger release restores the open pitch after a stopped-note tail.
         # Damping is roundtrip-scaled, not a per-sample envelope on the output.
         release = max(.24, c['strings']['release_seconds']) if played else c['strings']['release_seconds']
@@ -417,7 +591,7 @@ def plan(rows, seconds, config, owners, player=True):
                     ring_end=off+round(ring*48000), tail=min(n, off+round((ring+release)*48000)),
                     damping=np.exp(-math.log(1000)/(release*(440*2**((pitch_end[0]-69)/12)))) if stopped else 1.,
                     owner=owner, intensity=(row['velocity']/90)**1.2, grain=noise_scale,
-                    sway=noise_scale*(fiddle_player.steadiness(row['pitch']) if played else 1.))
+                    sway=noise_scale*(fiddle_player.steadiness(table, row['pitch']) if played else 1.))
         notes.append(note)
     return notes, assignment
 
@@ -426,7 +600,7 @@ def _fill(notes, a, b, c):
     """Unsmoothed control signals of the four strings over samples [a, b)."""
     m = b-a
     p = np.repeat(np.asarray(c['strings']['open_midi'], float)[:, None], m, axis=1)
-    force, speed = np.zeros((4, m)), np.zeros((4, m))
+    force, speed, excite = np.zeros((4, m)), np.zeros((4, m)), np.zeros((4, m))
     beta = np.full((4, m), c['bow']['position'])
     damping = np.ones((4, m))
     attribution = np.zeros((4, m), dtype=np.int32)
@@ -444,7 +618,7 @@ def _fill(notes, a, b, c):
         i, j = max(on, a), min(off, b)
         put(beta, s, on, b, note['position'])
         if i < j:
-            p[s, i-a:j-a], force[s, i-a:j-a], speed[s, i-a:j-a], beta[s, i-a:j-a] = _curves(note, i, j)
+            p[s, i-a:j-a], force[s, i-a:j-a], speed[s, i-a:j-a], beta[s, i-a:j-a], excite[s, i-a:j-a] = _curves(note, i, j)
         put(p, s, off, b, note['pitch_end'])
         # A slur onto the next note holds the bow through the gap.
         put(force, s, off, note['gap_end'], note['force_end'])
@@ -456,7 +630,18 @@ def _fill(notes, a, b, c):
         put(intensity, s, on, b, note['intensity'])
         put(grain, s, on, b, note['grain'])
         put(sway, s, on, b, note['sway'])
-    return p, force, speed, beta, damping, attribution, intensity, grain, sway
+    return p, force, speed, beta, damping, attribution, intensity, grain, sway, excite
+
+
+def _drive(notes, a, b, default):
+    """The pickup's volume knob over samples [a, b): a note's `drive` from its
+    onset, its drive controls from theirs, the latest anywhere winning."""
+    events = sorted([(note['on'], note['drive']) for note in notes if note['drive'] is not None]
+                    + [(t, value) for note in notes for t, control, value in note['controls'] if control == 'drive'])
+    drive = np.full(b-a, float(default))
+    for t, value in events:
+        drive[max(0, min(t, b)-a):] = value
+    return drive
 
 
 class _Controls:
@@ -469,7 +654,9 @@ class _Controls:
     pressure following it as an arm does, so the Helmholtz motion's amplitude
     breathes; `pressure_wobble` adds independent pressure variation. Both
     scale per note by the grit's grain and by how much room the note's
-    corridor leaves.
+    corridor leaves. A player's `drift` wanders the contact point and the
+    pressure and speed slowly (`drift_hz`), so a held tone's level and colour move. A player who
+    `dig`s in bows harder and grainier as the pickup's drive goes up.
     """
 
     def __init__(self, notes, config, noise=True):
@@ -479,9 +666,11 @@ class _Controls:
             seed, b = config['engine']['seed'], config['bow']
             self.grain = [_Noise([seed, 911, s], float(b['roughness_hz']), 'lowpass') for s in range(4)]
             self.sway = [[_Noise([seed, 1213, k, s], tuple(b['wobble_hz']), 'bandpass') for s in range(4)] for k in (0, 1)]
+            if config['player']['drift']:
+                self.drift = [[_Noise([seed, 1409, k, s], tuple(config['player']['drift_hz']), 'bandpass') for s in range(4)] for k in (0, 1, 2)]
 
     def __call__(self, a, b):
-        p, force, speed, beta, damping, attribution, intensity, grain, sway = _fill(self.notes, a, b, self.c)
+        p, force, speed, beta, damping, attribution, intensity, grain, sway, excite = _fill(self.notes, a, b, self.c)
         smooth = math.exp(-1/240)
         intensity, self.state['intensity'] = lfilter([1-smooth], [1, -smooth], intensity, axis=-1, zi=self.state['intensity'])
         # Slew continuous controls to keep CC boundaries from injecting impulses.
@@ -498,8 +687,19 @@ class _Controls:
                 arm[s] = 1+np.clip(bow['speed_wobble']*np.sqrt(sway[s])*self.sway[0][s](b-a), -.5, .5)
                 hand[s] = 1+np.clip(bow['pressure_wobble']*np.sqrt(sway[s])*self.sway[1][s](b-a), -.5, .5)
             force, speed = force*arm*hand, speed*arm
+            dig = self.c['player']['dig']
+            if dig:
+                drive = _drive(self.notes, a, b, self.c['pickup']['drive'])
+                force *= np.exp(dig*(drive-.5))
+                rough = np.clip(rough*(1+dig*drive), -.8, .8)
+            drift = self.c['player']['drift']
+            if drift:
+                for s in range(4):
+                    beta[s] = np.clip(beta[s]*np.exp(drift*self.drift[0][s](b-a)), .04, .3)
+                    force[s] *= np.exp(drift*self.drift[1][s](b-a))
+                    speed[s] *= np.exp(drift*self.drift[2][s](b-a))
         return dict(pitch=p, force=force, speed=speed, beta=beta, damping=damping, roughness=rough,
-                    attribution=attribution, intensity=intensity)
+                    attribution=attribution, intensity=intensity, excite=excite)
 
 
 def controls(rows, seconds, config, owners, player=True):
@@ -547,6 +747,54 @@ class _Decimator:
         return self(np.zeros((self.state.shape[0], self.delay)))
 
 
+class _Pickup:
+    """A magnetic pickup under steel strings, as a stream: each string's
+    velocity at `position` (a fraction of its open length from the bridge),
+    the bridge wave less its reflection, through the coil's resonance."""
+
+    def __init__(self, config):
+        k = config['pickup']
+        self.delay = np.array([k['position']*48000/(440*2**((m-69)/12)) for m in config['strings']['open_midi']])
+        self.history = np.zeros((4, int(self.delay.max())+2))
+        w = 2*math.pi*k['resonance_hz']/48000
+        alpha = math.sin(w)/(2*k['resonance_q'])
+        self.b = np.array([(1-math.cos(w))/2, 1-math.cos(w), (1-math.cos(w))/2])/(1+alpha)
+        self.a = np.array([1, -2*math.cos(w), 1-alpha])/(1+alpha)
+        self.state = np.zeros((4, 2))
+
+    def __call__(self, signal):
+        x = np.concatenate([self.history, signal], axis=1)
+        h, n = self.history.shape[1], signal.shape[1]
+        y = np.empty_like(signal)
+        for s in range(4):
+            where = np.arange(h, h+n)-self.delay[s]
+            y[s] = signal[s]-np.interp(where, np.arange(h+n), x[s])
+        self.history = x[:, -h:]
+        y, self.state = lfilter(self.b, self.a, y, axis=-1, zi=self.state)
+        return y
+
+
+def amplify(mono, notes, config):
+    """Each owner's pickup signal through the amplifier and loudspeaker.
+
+    The pickup's volume knob, `drive` 0..1 (a note's `drive` or its drive
+    controls, the latest anywhere winning), sets the level into the valves
+    across `drive_db`; half of that gain is taken back after the speaker, so
+    turning it up mostly adds grit. Turned down, it also darkens the pickup
+    towards `dark_hz`.
+    """
+    from soundbench.scripts.models.amplifier import amplify as valve_amp
+    k = config['pickup']
+    pole = math.exp(-1/(.03*48000))
+    drive = _drive(notes, 0, mono.shape[-1], k['drive'])
+    drive = lfilter([1-pole], [1, -pole], drive, zi=[drive[0]*pole])[0]
+    # A passive volume knob turned down also loses treble to the cable.
+    dark = math.exp(-2*math.pi*k['dark_hz']/48000)
+    mono = drive*mono+(1-drive)*lfilter([1-dark], [1, -dark], mono, axis=-1)
+    gain = 10**((k['drive_db'][0]+(k['drive_db'][1]-k['drive_db'][0])*drive)/20)
+    return valve_amp(mono, config['amplifier'], input_gain=gain)/np.sqrt(gain)
+
+
 HELMHOLTZ_FACTORS = (.6, .75, .88, 1., 1.15, 1.33, 1.6)
 BLOCK_SECONDS = 2.
 
@@ -592,7 +840,7 @@ def _choose_force(x, force, active, parameters, state, decisions, on, off):
         for factor in HELMHOLTZ_FACTORS:
             trial = force.copy()
             trial[s] = np.clip(trial[s]*factor, 0, 1)
-            _, adhered, _ = _kernel(x[0], trial, x[2], x[3], x[4], x[5], *parameters, state)
+            _, adhered, _ = _kernel(x[0], trial, x[2], x[3], x[4], x[5], x[6], *parameters, state)
             # Check the bow contact mid-note and at its end, after the entry.
             checks = [helmholtz(adhered[s, round(a*n):round(b*n)], x[0][s, round(a*n):round(b*n)], RATE)
                       for a, b in ((.3, .6), (.65, .94))]
@@ -627,13 +875,13 @@ def render(rows, seconds, owners=1, config=None, diagnostics=False, player=True,
     n = round(seconds*48000)
     block = max(1, round(block_seconds*48000))
     source = _Controls(notes, c, noise)
-    bank, phase = _loss(json.dumps(c['strings'], sort_keys=True))
+    bank, phase, low = _loss(json.dumps(c['strings'], sort_keys=True))
     # Friction coefficients are kernel arguments, not synthesis-layer gains.
-    parameters = (bank, phase, np.array(c['strings']['impedance']), c['strings']['dispersion'], c['strings']['coupling'],
-                  c['bow']['mu_static'], c['bow']['mu_dynamic'], c['bow']['stribeck_velocity'], float(RATE))
-    inputs = _Queue((6, 4))
+    parameters = (bank, phase, low, np.array(c['strings']['impedance']), c['strings']['dispersion'], c['strings']['coupling'],
+                  c['bow']['mu_static'], c['bow']['mu_dynamic'], c['bow']['stribeck_velocity'], c['bow'].get('friction', 'gaussian') == 'hyperbolic', float(RATE))
+    inputs = _Queue((7, 4))
     weights, places, bridge = _Queue((4,)), _Queue((4,), np.int32), _Queue((4,))
-    decimate, radiate = _Decimator(4), _Body(c, (4, 1))
+    decimate, radiate = _Decimator(4), (_Pickup(c) if 'pickup' in c else _Body(c, (4, 1)))
     mono = np.zeros((owners, n))
     traced = {k: [] for k in ('bridge', 'stick', 'force', 'speed', 'pitch', 'roughness')}
     produced = done = 0
@@ -657,12 +905,12 @@ def render(rows, seconds, owners=1, config=None, diagnostics=False, player=True,
         done += k
 
     factors = []
-    for on, off, active, first, end in _spans(assignment, n*OVERSAMPLE, player and feedback, block*OVERSAMPLE):
+    for on, off, active, first, end in _spans(assignment, n*OVERSAMPLE, player and feedback and c['player']['preview'], block*OVERSAMPLE):
         while on+len(inputs) < off:
             k = source(produced, min(n, produced+block))
             # Controls are smooth at 48 kHz; hold them for the oversampled junction.
             # Per-sample finger damping is re-rooted to keep its decay per second.
-            held = np.repeat(np.stack([k[name] for name in ('pitch', 'force', 'speed', 'beta', 'damping', 'roughness')]), OVERSAMPLE, axis=2)
+            held = np.repeat(np.stack([k[name] for name in ('pitch', 'force', 'speed', 'beta', 'damping', 'roughness', 'excite')]), OVERSAMPLE, axis=2)
             held[4] **= 1/OVERSAMPLE
             inputs.put(held)
             weights.put(k['intensity'])
@@ -681,7 +929,7 @@ def render(rows, seconds, owners=1, config=None, diagnostics=False, player=True,
                 force[s] = np.clip(force[s]*factor, 0, 1)
         # This is the only committed mechanical state, including all passive
         # strings and the adhesion history at slurred finger changes.
-        result, adhered, state = _kernel(x[0], force, x[2], x[3], x[4], x[5], *parameters, state)
+        result, adhered, state = _kernel(x[0], force, x[2], x[3], x[4], x[5], x[6], *parameters, state)
         if trace:
             traced['stick'].append(adhered)
             traced['force'].append(force)
@@ -691,6 +939,9 @@ def render(rows, seconds, owners=1, config=None, diagnostics=False, player=True,
         bridge.put(decimate.flush()[:, :n-done-len(bridge)])
         emit(final=True)
     mono /= math.sqrt(2)
+    if 'pickup' in c:
+        mono = amplify(mono, notes, c)
+        peak = np.max(np.abs(mono), initial=0)*math.sqrt(2)
     # The limit is on the written channel. np.maximum carries a NaN through,
     # and a NaN peak fails the comparison.
     if not peak/math.sqrt(2) < .98:

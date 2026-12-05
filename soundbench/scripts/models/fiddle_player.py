@@ -9,34 +9,24 @@ import numpy as np
 from scipy.signal import periodogram
 from soundbench.scripts.paths import data_path
 
-CALIBRATION = data_path('fiddle', 'player.json')
 
-
-@lru_cache(maxsize=1)
-def force_ratios():
-    data = json.loads(CALIBRATION.read_text())
-    return np.array([n['pitch'] for n in data['notes']]), np.array([n['ratio'] for n in data['notes']])
-
-
-@lru_cache(maxsize=1)
-def intonation_table():
-    data = json.loads(CALIBRATION.read_text())
-    return np.array([n['pitch'] for n in data['notes']]), np.array([n.get('cents', 0.) for n in data['notes']])
-
-
-@lru_cache(maxsize=1)
-def corridor_table():
-    data = json.loads(CALIBRATION.read_text())
-    pitches = np.array([n['pitch'] for n in data['notes']])
-    found = np.array([bool(n.get('corridor')) for n in data['notes']])
-    widths = np.array([np.log(n['corridor'][1]/n['corridor'][0]) if n.get('corridor') else 0. for n in data['notes']])
+@lru_cache(maxsize=8)
+def calibration(instrument):
+    """An instrument's calibrated player: per pitch, the force ratio, the bow's
+    pitch flattening in cents and the log width of the Helmholtz corridor."""
+    data = json.loads(data_path(instrument, 'player.json').read_text())
+    notes = data['notes']
+    pitches = np.array([n['pitch'] for n in notes])
+    found = np.array([bool(n.get('corridor')) for n in notes])
+    widths = np.array([np.log(n['corridor'][1]/n['corridor'][0]) if n.get('corridor') else 0. for n in notes])
     # A pitch with no clean corridor borrows its neighbours' width; a
     # single-point corridor is genuinely narrow and keeps width 0.
     widths[~found] = np.interp(pitches[~found], pitches[found], widths[found]) if found.any() else 0.
-    return pitches, widths
+    return dict(pitches=pitches, ratios=np.array([n['ratio'] for n in notes]),
+                cents=np.array([n.get('cents', 0.) for n in notes]), widths=widths)
 
 
-def steadiness(pitch):
+def steadiness(table, pitch):
     """How freely the player lets the arm sway on this note, 0..1.
 
     A player feels how much room the string gives before the tone breaks:
@@ -44,19 +34,20 @@ def steadiness(pitch):
     or more, none where it is a single point. Pitches without a clean
     corridor take their neighbours' width.
     """
-    pitches, widths = corridor_table()
-    return float(np.clip(np.interp(pitch, pitches, widths)/np.log(1.8), 0, 1))
+    return float(np.clip(np.interp(pitch, table['pitches'], table['widths'])/np.log(1.8), 0, 1))
 
 
-def intonation(pitch):
+def intonation(table, pitch):
     """Semitones the player adds to correct the bow's pitch flattening."""
-    pitches, cents = intonation_table()
-    return -float(np.interp(pitch, pitches, cents))/100
+    return -float(np.interp(pitch, table['pitches'], table['cents']))/100
 
 
-def normal_force(pitch, speed, position, impedance):
-    pitches, ratios = force_ratios()
-    ratio = np.interp(pitch, pitches, ratios)
+def force_ratio(table, pitch):
+    """The calibrated normal force over 2 x impedance x bow speed at this pitch."""
+    return np.interp(pitch, table['pitches'], table['ratios'])
+
+
+def normal_force(ratio, speed, position, impedance):
     # Schelleng-like velocity/position scaling. The empirical corridor is
     # measured at beta=.12; the inverse-position extension is a design prior.
     return np.clip(2*impedance*speed*ratio*.12/position, .002, 1.)
