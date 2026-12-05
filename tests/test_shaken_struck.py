@@ -90,7 +90,7 @@ class ShakenTests(unittest.TestCase):
         # below the peak doesn't depend on the stroke.
         c = shaken.load_config("tambourine")
         lengthening = []
-        for rest in (c["particles"]["rest"], 0.):
+        for rest in (.0067, 0.):
             c["particles"]["rest"] = rest
             soft, hard = (sounding(high_band(shaken.render([note(61, v)], 1.5, c)), 30) for v in (40, 120))
             lengthening.append(hard-soft)

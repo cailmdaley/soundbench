@@ -127,31 +127,34 @@ def damper_times(rows, controls, seconds):
     note-off comes before a pedal change at its time, as in a MIDI file
     written from a note list.
     """
-    pedal = sorted(((t, cc_seq[0] if cc_seq else 1, i, v >= 64) for i, (t, cc, v, *cc_seq) in enumerate(controls) if cc == 64))
+    # Event keys (time, place in the track, place in `controls`); a release's is (off, off_seq, -1).
+    pedal = sorted(((t, cc_seq[0] if cc_seq else 1, i), v >= 64) for i, (t, cc, v, *cc_seq) in enumerate(controls) if cc == 64)
 
     def down_at(key):
         state = False
-        for t, seq, _, s in pedal:
-            if (t, seq) <= key:
+        for k, s in pedal:
+            if k <= key:
                 state = s
         return state
 
+    def release(row):
+        return (row["off"], row.get("off_seq", 0), -1)
+
     falls = []
     for row in rows:
-        key = (row["off"], row.get("off_seq", 0))
+        key = release(row)
         while True:
             if down_at(key):
-                lift = next(((t, seq) for t, seq, _, s in pedal if (t, seq) > key and not s), None)
+                lift = next((k for k, s in pedal if k > key and not s), None)
                 if lift is None:
-                    key = (seconds, 0)
+                    key = (seconds,)
                     break
                 key = lift
                 continue
             holders = [r for r in rows if r is not row and r["pitch"] == row["pitch"] and r["time"] <= key[0] < r["off"]]
             if not holders:
                 break
-            first = min(holders, key=lambda r: (r["off"], r.get("off_seq", 0)))
-            key = (first["off"], first.get("off_seq", 0))
+            key = min(release(r) for r in holders)
         falls.append(key[0])
     return falls
 
