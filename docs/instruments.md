@@ -22,6 +22,7 @@ The playing sheet under `references/` documents each instrument's controls and p
 | `piano` | 60 | `default`: modal grand fitted to Salamander recordings; `close`: close-recorded and darker | Approved; both on Era. Plays none of the recordings' samples. |
 | `banjo` | 60 | `default`: gut strings; `steel`: steel strings; `membrane`: the hand-set design with a modal head, where fits start | Gut approved and on Era; steel and membrane unreviewed. |
 | `guitar` | 60 | `default`: steel strings; `nylon`: nylon strings | Both on Era. The strummed tone can sound dull beside a recorded guitar. |
+| `electric-guitar` | 62 | `default`: clean jangle (bridge); `hollow`: warm hollow-body (neck); `tremolo`: tremolo & spring lead; `ostrich`: all-D drone tuning; `twelve-string`: paired unison/octave courses | Fitted to EGFxSet (Bridge/Neck + Spring) and Guitar-TECHS (DI→amp); no listening approval recorded. |
 | `bass` | 43 | `default`: gut upright; `steel`: steel upright | No listening approval recorded. |
 | `electric-bass` | 43 | `default`: flatwounds; `round`: roundwounds; `warm`: dark, soft-fingered | No listening approval recorded. |
 | `fiddle` | 69 | `default`: old-time fiddle; `modern`: brighter, untilted body | On Era with `tuning = "ADAE"`. Some exposed tones are shrill; the bowing is approximate. |
@@ -44,3 +45,4 @@ The playing sheet under `references/` documents each instrument's controls and p
 
 The room, microphone and tape stage (`soundbench.scripts.models.nagra`, settings in `soundbench/rooms/nagra.toml`) is approved and plays on Era with its `stage` and `basement` presets.
 Its geometry, saturation and noise include unmeasured priors, and it ships no recorded impulse response.
+The shared valve amplifier, loudspeaker cabinet, optical tremolo and dispersive spring tank (`soundbench.scripts.models.amplifier`, settings in `soundbench/rooms/amplifier.toml`) serves electric instruments without bundled impulse responses.

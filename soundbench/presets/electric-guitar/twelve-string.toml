@@ -1,0 +1,40 @@
+# Twelve-string electric jangle: unison high courses and octave-up lower courses with staggered pick crossing.
+
+inherits = "default"
+
+[strings]
+course_mix = 0.44
+course_octave = [
+    0,
+    0,
+    12,
+    12,
+    12,
+    12,
+]
+course_detune_cents = [
+    5.5,
+    4.8,
+    3.8,
+    3.2,
+    2.8,
+    2.2,
+]
+course_delay_ms = 2.2
+course_position_spread = 0.014
+
+[pickup]
+resonant_hz = 2900.0
+tone = 0.96
+
+[amp]
+preset = "combo-clean"
+input_gain = 18.0
+drive = 1.1
+asymmetry = 0.11
+sag = 0.1
+tone = 0.74
+speaker = "open-back"
+
+[engine]
+output_gain = 2.0

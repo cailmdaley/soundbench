@@ -11,3 +11,5 @@ The instrument source assignments and inferred recording chain do not establish 
 The parameters are MIT-licensed with the rest of the library; the source's terms cover its samples, none of which are included.
 
 `nagra.toml` sets the tape machine, microphones and room as physical and design priors checked against recording diagnostics; no impulse response or reference waveform is bundled.
+
+`amplifier.toml` sets the shared small valve amplifier, open-back loudspeaker cabinet, optical tremolo and dispersive spring tank parameters calibrated against Guitar-TECHS DI-to-amp pairs (Pedroza et al., 2025, CC BY 4.0, https://zenodo.org/records/14963133) and EGFxSet Clean-to-Spring-Reverb pairs (Pedroza et al., 2022, CC BY 4.0, https://zenodo.org/records/7044411); no impulse response or reference audio is bundled.

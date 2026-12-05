@@ -20,11 +20,11 @@ from scipy.signal import butter, lfilter, sosfilt
 from soundbench.scripts.models.amplifier import amplify, SR as AMP_SR
 from soundbench.scripts.models.banjo import _render, _output_guard, _rich_coefficients
 from soundbench.scripts.models.string_loss import design_loss, PITCHES
-from soundbench.scripts.paths import data_path, preset_path, read_preset
+from soundbench.scripts.paths import PRESETS, data_path, preset_path, read_preset
 
 SR = 48000
 ROOT = Path(__file__).resolve().parents[2]
-CONFIG = preset_path("electric-guitar")
+CONFIG = PRESETS / "electric-guitar" / "default.toml"
 TUNINGS = {
     "standard": [64, 59, 55, 50, 45, 40],
     "drop-d": [64, 59, 55, 50, 45, 38],
