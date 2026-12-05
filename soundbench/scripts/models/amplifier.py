@@ -21,22 +21,22 @@ CONFIG = ROOMS / "amplifier.toml"
 
 SPEAKER_PRESETS = {
     "combo-10": dict(
-        highpass_hz=100.0, resonance_hz=135.0, resonance_db=2.0, resonance_q=1.2,
-        mid_dip_hz=550.0, mid_dip_db=-1.5, mid_dip_q=0.8,
-        presence_hz=2600.0, presence_db=2.2, presence_q=1.1,
-        lowpass_hz=4800.0, lowpass_order=3,
+        highpass_hz=125.0, resonance_hz=165.0, resonance_db=3.2, resonance_q=1.1,
+        mid_dip_hz=535.0, mid_dip_db=-2.6, mid_dip_q=0.85,
+        presence_hz=3200.0, presence_db=2.2, presence_q=1.0,
+        lowpass_hz=5600.0, lowpass_order=3,
     ),
     "combo-12": dict(
-        highpass_hz=85.0, resonance_hz=110.0, resonance_db=2.5, resonance_q=1.1,
-        mid_dip_hz=480.0, mid_dip_db=-2.0, mid_dip_q=0.85,
-        presence_hz=2300.0, presence_db=2.0, presence_q=1.0,
-        lowpass_hz=4500.0, lowpass_order=3,
+        highpass_hz=95.0, resonance_hz=135.0, resonance_db=2.8, resonance_q=1.1,
+        mid_dip_hz=500.0, mid_dip_db=-2.2, mid_dip_q=0.85,
+        presence_hz=2600.0, presence_db=1.6, presence_q=1.0,
+        lowpass_hz=4800.0, lowpass_order=3,
     ),
     "open-back": dict(
-        highpass_hz=95.0, resonance_hz=125.0, resonance_db=1.8, resonance_q=1.1,
-        mid_dip_hz=600.0, mid_dip_db=-1.0, mid_dip_q=0.8,
-        presence_hz=2900.0, presence_db=2.5, presence_q=1.1,
-        lowpass_hz=5200.0, lowpass_order=3,
+        highpass_hz=115.0, resonance_hz=155.0, resonance_db=2.6, resonance_q=1.1,
+        mid_dip_hz=540.0, mid_dip_db=-2.4, mid_dip_q=0.85,
+        presence_hz=3400.0, presence_db=2.4, presence_q=1.0,
+        lowpass_hz=5800.0, lowpass_order=3,
     ),
     "flat": dict(
         highpass_hz=40.0, resonance_hz=100.0, resonance_db=0.0, resonance_q=1.0,
@@ -128,8 +128,8 @@ def tone_stack_stage(y, tone=0.65, sr=SR):
     shelf = _highshelf_sos(1400.0, shelf_db, slope=0.65, sr=sr)
     if shelf is not None:
         sos_parts.append(shelf)
-    if tone < 0.85:
-        lp_hz = 1400.0 * (12000.0 / 1400.0) ** (tone / 0.85)
+    if tone < 0.55:
+        lp_hz = 1400.0 * (9000.0 / 1400.0) ** (tone / 0.55)
         sos_parts.append(butter(1, min(lp_hz, sr * 0.45), "lowpass", fs=sr, output="sos"))
     out = sosfilt(np.vstack(sos_parts), y, axis=1)
     return out[0] if mono else out
@@ -251,37 +251,34 @@ def tremolo_stage(y, *, depth=0.0, rate_hz=4.5, shape="optical", sr=SR):
 
 
 @njit(cache=True)
-def _spring_tank_numba(x, delays, fb_gains, lp_a, hp_a, disp_a, disp_k, disp_stages,
-                       in_d1, in_d2, in_g, couple):
+def _spring_tank_numba(x, delays, fb_gains, lp_a, dc_a, disp_a, disp_k, disp_stages,
+                       in_d1, in_d2, in_g, m00, m01, m02, m10, m11, m12, m20, m21, m22):
     """3-spring dispersive feedback tank (Parker-Bilbao stretched-allpass dispersion).
 
     Unconditionally passive: stretched allpasses are lossless, damping filters are
-    <= 1, orthogonal Householder mixing preserves norm, and fb_gains < 0.995.
+    <= 1, the 3x3 Rodrigues mixing matrix M is strictly orthogonal (||M||_2 = 1),
+    and fb_gains < 0.995.
     """
     n = len(x)
     out = np.zeros(n)
-    # Input transducer diffusion (2 short allpasses)
     buf_i1 = np.zeros(in_d1)
     buf_i2 = np.zeros(in_d2)
     p1 = 0
     p2 = 0
-    # 3 parallel springs
     ns = 3
     max_d = max(delays[0], max(delays[1], delays[2])) + 4
     dl = np.zeros((ns, max_d))
     dp = np.zeros(ns, np.int64)
-    # Stretched allpass chains: H(z) = (a + z^-K) / (1 + a z^-K)
     ap_x = np.zeros((ns, disp_stages, disp_k))
     ap_y = np.zeros((ns, disp_stages, disp_k))
     ap_pos = 0
     lp_z = np.zeros(ns)
-    hp_x = np.zeros(ns)
-    hp_y = np.zeros(ns)
+    dc_x = np.zeros(ns)
+    dc_y = np.zeros(ns)
     vals = np.zeros(ns)
-    # Output tap signs alternate so common-mode peaks cancel slightly.
     signs = np.array([1.0, -1.0, 1.0])
+    inv_sqrt3 = 0.5773502691896258
     for i in range(n):
-        # Input diffusion
         v1 = buf_i1[p1]
         u1 = x[i] - in_g * v1
         buf_i1[p1] = u1
@@ -294,18 +291,16 @@ def _spring_tank_numba(x, delays, fb_gains, lp_a, hp_a, disp_a, disp_k, disp_sta
         y2 = v2 + in_g * u2
         p2 = (p2 + 1) % in_d2
 
-        # Read each spring delay line, pass through stretched dispersive allpasses + band-limit
         total_out = 0.0
         for s in range(ns):
             r = dl[s, dp[s]]
-            # Band-limiting in the loop: one-pole LP + one-pole HP
+            # Gentle HF damping + 10 Hz DC blocker inside loop
             lp_z[s] = (1.0 - lp_a) * r + lp_a * lp_z[s]
             v = lp_z[s]
-            hv = hp_a * (hp_y[s] + v - hp_x[s])
-            hp_x[s] = v
-            hp_y[s] = hv
-            w = hv
-            # Dispersive helical-wire chain
+            dv = dc_a * (dc_y[s] + v - dc_x[s])
+            dc_x[s] = v
+            dc_y[s] = dv
+            w = dv
             if disp_stages > 0 and abs(disp_a) > 1e-6:
                 for st in range(disp_stages):
                     xd = ap_x[s, st, ap_pos]
@@ -317,22 +312,37 @@ def _spring_tank_numba(x, delays, fb_gains, lp_a, hp_a, disp_a, disp_k, disp_sta
             vals[s] = w
             total_out += signs[s] * w
 
-        # Orthogonal Householder cross-coupling blended with independent springs
-        mean_v = (vals[0] + vals[1] + vals[2]) * (2.0 / 3.0)
+        # Strictly orthogonal 3x3 rotation around (1,1,1)/sqrt(3) preserves energy on all modes.
+        v0, v1s, v2s = vals[0], vals[1], vals[2]
+        m0 = m00 * v0 + m01 * v1s + m02 * v2s
+        m1 = m10 * v0 + m11 * v1s + m12 * v2s
+        m2 = m20 * v0 + m21 * v1s + m22 * v2s
+        dl[0, dp[0]] = (y2 * signs[0]) + fb_gains[0] * m0
+        dl[1, dp[1]] = (y2 * signs[1]) + fb_gains[1] * m1
+        dl[2, dp[2]] = (y2 * signs[2]) + fb_gains[2] * m2
         for s in range(ns):
-            mixed = (1.0 - couple) * vals[s] + couple * (vals[s] - mean_v)
-            inp = (y2 * signs[s]) * 0.5773502691896258
-            dl[s, dp[s]] = inp + fb_gains[s] * mixed
             dp[s] = (dp[s] + 1) % delays[s]
 
         ap_pos = (ap_pos + 1) % disp_k
-        out[i] = total_out * 0.5773502691896258
+        out[i] = total_out * inv_sqrt3
     return out
 
 
+def _orthogonal_mix_3x3(coupling):
+    """Exact 3x3 orthogonal rotation around (1,1,1)/sqrt(3) by angle coupling*pi/2."""
+    theta = float(np.clip(coupling, 0.0, 1.0)) * (math.pi * 0.5)
+    c, s = math.cos(theta), math.sin(theta)
+    u = 1.0 / math.sqrt(3.0)
+    # Rodrigues formula: R = c*I + (1-c)*u*u^T + s*[u]_x
+    diag = c + (1.0 - c) * (u * u)
+    off_p = (1.0 - c) * (u * u) + s * u
+    off_m = (1.0 - c) * (u * u) - s * u
+    return (diag, off_m, off_p, off_p, diag, off_m, off_m, off_p, diag)
+
+
 def spring_reverb_stage(y, *, mix=0.0, decay_s=1.8, damping_hz=3200.0, highpass_hz=220.0,
-                        dispersion=0.58, chirp_hz=4000.0, dispersion_stages=10,
-                        delays_ms=(29.3, 37.1, 46.7), coupling=0.35, sr=SR):
+                        dispersion=-0.60, chirp_hz=4200.0, dispersion_stages=10,
+                        delays_ms=(29.3, 37.1, 46.7), coupling=0.45, sr=SR):
     """Dispersive 3-spring guitar tank supporting scalar or per-sample mix."""
     mono = y.ndim == 1
     y = np.atleast_2d(np.asarray(y, dtype=np.float64))
@@ -348,22 +358,26 @@ def spring_reverb_stage(y, *, mix=0.0, decay_s=1.8, damping_hz=3200.0, highpass_
     disp_k = max(2, min(16, round(sr / (2.0 * max(1200.0, float(chirp_hz))))))
     disp_a = float(np.clip(dispersion, -0.82, 0.82))
     stages = int(np.clip(dispersion_stages, 0, 24))
-    # Approximate low-frequency round-trip time including dispersive chain.
     disp_low = stages * disp_k * (1.0 - disp_a) / (1.0 + disp_a)
     decay_s = float(np.clip(decay_s, 0.15, 6.0))
     fb_gains = np.array([min(0.992, 10.0 ** (-3.0 * ((delays[k] + disp_low) / sr) / decay_s))
                          for k in range(3)], dtype=np.float64)
-    lp_a = math.exp(-2.0 * math.pi * float(np.clip(damping_hz, 600.0, 14000.0)) / sr)
-    hp_a = 1.0 / (1.0 + 2.0 * math.pi * float(np.clip(highpass_hz, 40.0, 1500.0)) / sr)
+    lp_a = math.exp(-2.0 * math.pi * float(np.clip(damping_hz, 800.0, 14000.0)) / sr)
+    dc_a = 1.0 / (1.0 + 2.0 * math.pi * 12.0 / sr)
     in_d1 = max(16, round(3.1 * sr / 1000.0))
     in_d2 = max(16, round(5.3 * sr / 1000.0))
-    couple = float(np.clip(coupling, 0.0, 1.0))
+    mat = _orthogonal_mix_3x3(coupling)
+    # Band-limit tank input outside feedback loop so bass stays clean without cutting mid RT60.
+    hp = float(np.clip(highpass_hz, 40.0, 1200.0))
+    tank_in = sosfilt(butter(2, hp, "highpass", fs=sr, output="sos"), y, axis=1)
     wet = np.empty_like(y)
     for o in range(y.shape[0]):
-        wet[o] = _spring_tank_numba(y[o], delays, fb_gains, lp_a, hp_a, disp_a, disp_k, stages,
-                                    in_d1, in_d2, 0.5, couple)
-    # Band-limit wet tank return to keep spring character warm and non-harsh.
-    wet = sosfilt(butter(2, min(float(damping_hz) * 1.25, sr * 0.45), "lowpass", fs=sr, output="sos"), wet, axis=1)
+        wet[o] = _spring_tank_numba(tank_in[o], delays, fb_gains, lp_a, dc_a, disp_a, disp_k, stages,
+                                    in_d1, in_d2, 0.5, *mat)
+    # Normalize wet gain so in-band (400-2000 Hz) wet energy at mix=1.0 is ~+1..+3 dB over dry.
+    mean_g = float(np.mean(fb_gains))
+    wet *= math.sqrt(max(0.02, 1.0 - mean_g * mean_g)) * 2.0
+    wet = sosfilt(butter(2, min(float(damping_hz) * 1.35, sr * 0.45), "lowpass", fs=sr, output="sos"), wet, axis=1)
     out = y + mix_arr[None, :] * wet
     return out[0] if mono else out
 
@@ -403,11 +417,11 @@ def amplify(signal_48k, config_table=None, *, sr=SR, drive=None, input_gain=None
         decay_s=spring.get("decay_s", 1.8),
         damping_hz=spring.get("damping_hz", 3200.0),
         highpass_hz=spring.get("highpass_hz", 220.0),
-        dispersion=spring.get("dispersion", 0.58),
-        chirp_hz=spring.get("chirp_hz", 4000.0),
+        dispersion=spring.get("dispersion", -0.60),
+        chirp_hz=spring.get("chirp_hz", 4200.0),
         dispersion_stages=spring.get("dispersion_stages", 10),
         delays_ms=tuple(spring.get("delays_ms", (29.3, 37.1, 46.7))),
-        coupling=spring.get("coupling", 0.35),
+        coupling=spring.get("coupling", 0.45),
         sr=sr,
     )
     trem = cfg.get("tremolo", {})
