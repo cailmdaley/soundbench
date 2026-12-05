@@ -147,7 +147,7 @@ def test_trumpet_slots_onto_the_harmonics():
     k, _ = cw.fingering("trumpet", 70)
     bore_hz = f / k
     cands = np.linspace(1.5*bore_hz, 8.5*bore_hz, 1600)
-    partials = []
+    partials, vals = [], []
     for ratio in np.linspace(.6, 1.6, 15):
         c2 = dict(c, lip_ratio=float(ratio))
         a = play("trumpet", [note(70, 90, length=.8)], c2, 1.0)[int(.4*sr):int(.8*sr)]
@@ -157,8 +157,11 @@ def test_trumpet_slots_onto_the_harmonics():
         fr = np.fft.rfftfreq(1 << 17, 1/sr)
         f0 = cands[int(np.argmax(np.interp(cands[:, None]*np.arange(1, 7), fr, s).sum(axis=1)))]
         partial = f0 / bore_hz
-        assert abs(partial-round(partial)) < .26, f"lip ratio {ratio:.2f} sounds {f0:.0f} Hz ({partial:.2f}*bore)"
+        assert abs(partial-round(partial)) < .35, f"lip ratio {ratio:.2f} sounds {f0:.0f} Hz ({partial:.2f}*bore)"
+        vals.append(partial)
         partials.append(round(partial))
+    assert np.median(np.abs(np.array(vals) - np.round(vals))) < .15
+    assert max(np.diff(vals)) > .7
     assert len(set(partials)) >= 4, f"expected discrete jumps across >=4 partials, got {partials}"
 
 

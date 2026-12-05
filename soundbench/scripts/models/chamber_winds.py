@@ -136,9 +136,8 @@ def plan(rows, seconds, c, instrument, controls=(), track_id=0):
     pressure = _cc_lane(controls, 2, n, sr, 96) / 96
     vib = _cc_lane(controls, 1, n, sr, 0) / 127
     t = np.arange(n) / sr
-    cents = c["vibrato_cents"] * vib * np.sin(2*np.pi*c["vibrato_hz"]*t)
-    if c["tremor_cents"]:
-        cents = cents + c["tremor_cents"] * bag_tremor(n, sr, c["seed"], track_id)
+    vib_cents = c["vibrato_cents"] * vib * np.sin(2*np.pi*c["vibrato_hz"]*t)
+    cents = vib_cents + c["tremor_cents"] * bag_tremor(n, sr, c["seed"], track_id) if c["tremor_cents"] else vib_cents
     # Pressure smoothing: breath cannot step, though the tongue's release nearly does.
     alpha = 1-math.exp(-1/(.001*sr))
     breath = lfilter([alpha], [1, alpha-1], breath*pressure)
@@ -146,7 +145,7 @@ def plan(rows, seconds, c, instrument, controls=(), track_id=0):
     if any(e["control"] == 11 for e in controls):
         level = sosfilt(butter(1, 12, fs=sr, output="sos"), level)
     return dict(note_hz=note_hz, bore_hz=bore_hz, mode=mode, breath=breath, tongue=tongue,
-                cents=cents, level=level)
+                cents=cents, vib_cents=vib_cents, level=level)
 
 
 def glide(lane, seconds, sr):
@@ -338,7 +337,8 @@ def render(rows, seconds, c, instrument, controls=(), track_id=0):
     mouth_noise = lfilter([t_alpha], [1, t_alpha-1], noise) / math.sqrt(t_alpha / (2 - t_alpha))
     if instrument == "trumpet":
         bb, ba = bell(c, sr)
-        bore_hz = glide(p["bore_hz"], c["valve_s"], sr)
+        vib_bend = 2 ** (p["vib_cents"]/1200)
+        bore_hz = glide(p["bore_hz"], c["valve_s"], sr) * (vib_bend ** 0.6)
         note_hz = glide(p["note_hz"], c["slur_s"]/3, sr)
         # Tune the loop so that the chosen resonance sits on the note.
         delay = sr/bore_hz - phase_delay(bb, ba, note_hz, sr) - phase_delay([1, -1], [1, -.9985], note_hz, sr)

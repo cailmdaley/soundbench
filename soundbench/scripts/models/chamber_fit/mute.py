@@ -19,10 +19,10 @@ from scipy.optimize import least_squares
 from scipy.signal import freqz
 from soundbench.scripts.models import chamber_winds as cw
 from soundbench.scripts.models.mallorca_winds import reed_formant
-from soundbench.scripts.models.chamber_fit.fit import model_features, FLOOR
+from soundbench.scripts.models.chamber_fit.fit import model_features, set_level, FLOOR
 
 SR = 48000
-START = [(350, -6, .7), (900, 3, 1.0), (1800, 6, 1.5), (3200, 3, 1.5), (6000, -6, .7)]
+START = [(300, 6, .8), (1250, -18, 1.5), (1300, -12, .7), (2600, 12, 2.0), (5500, -10, .8)]
 
 
 def mute_db(params, hz):
@@ -42,6 +42,8 @@ def residuals(x, rows):
         levels = np.array(open_["harmonics"][:n]) + mute_db(params, hz) + tilt*np.maximum(0, np.log2(hz/1000))
         levels -= 10*np.log10(np.sum(10**(levels/10)))
         out.append(np.maximum(levels, FLOOR) - np.maximum(note["harmonics"][:n], FLOOR))
+    # Keep the cascade centered around unity overall gain so bands don't all drift to a rail.
+    out.append(np.array([0.25 * np.sum(params.reshape(-1, 3)[:, 1])]))
     return np.concatenate(out)
 
 
@@ -63,10 +65,12 @@ def main():
     rms = lambda r: float(np.sqrt(np.mean(residuals(fit.x, r)**2)))
     open_rms = lambda r: float(np.sqrt(np.mean(residuals(np.r_[np.ravel([(1000, 0, 1)]*len(START)), 0], r)**2)))
     mute = [[round(float(f), 1), round(float(g), 2), round(float(q), 3)] for f, g, q in fit.x[:-1].reshape(-1, 3)]
+    c_muted = dict(c, mute=mute)
+    c_muted = set_level(c_muted, "trumpet", peak=.35)
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out/"preset.toml").write_text(
         '# A harmon mute: peaking filters fitted to muted sustains; the trumpet beneath is the default.\n'
-        f'inherits = "default"\nmute = {json.dumps(mute)}\n')
+        f'inherits = "default"\noutput_gain = {c_muted["output_gain"]}\nmute = {json.dumps(mute)}\n')
     summary = dict(mute=mute, tilt_db_per_octave=float(fit.x[-1]), train_rms_db=rms(train), held_rms_db=rms(held),
                    open_train_rms_db=open_rms(train), open_held_rms_db=open_rms(held))
     (args.out/"fit.json").write_text(json.dumps(summary, indent=1)+"\n")
