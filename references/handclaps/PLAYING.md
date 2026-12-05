@@ -8,7 +8,7 @@ claps = { model = "handclaps", gain_db = 0, pan = 0 }
 clappers = 6      # 1–32 people
 timing_ms = 12    # 0–50: how far each person sits off the beat
 # seed = 7        # picks the group: each person's hands, lean and level
-# output_gain = 1 # up to 4
+# output_gain = 6.0    # the default; lower it if the renderer refuses a clipping stem
 ```
 
 Each clap is a short burst of air from the cavity between the palms, sounding that cavity's resonance, plus the slap of skin on skin.
@@ -36,6 +36,6 @@ A tight, drum-machine-like clap wants a few clappers and a small `timing_ms`; a 
 
 Not yet heard by a human; checked only by measurement against recordings.
 The stem is mono, with fixed gain and no normalization.
-At the default gain the group is much quieter than the other instruments at the same velocity: raise `output_gain` (up to 4) or the track's `gain_db`, and check peaks.
+Claps on 2 and 4 at velocity 100 sit near −32 LUFS, and velocity 127 peaks near −6 dBFS.
 Each person's hand shape is drawn around one fitted resonance; cupped and flat claps are not separate gestures, and there are no finger snaps, thigh slaps or stereo seats in the group.
 The resonance is fitted to recordings made in rooms, so some of their rooms may remain in it.

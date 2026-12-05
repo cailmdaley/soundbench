@@ -4,7 +4,7 @@ instrument = "glockenspiel"
 sample_rate = 48000
 seed = 1971
 tail_seconds = 8.0
-output_gain = 0.12
+output_gain = 0.056
 
 [bar]
 tuning_cents = 2.0

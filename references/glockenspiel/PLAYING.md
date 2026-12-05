@@ -12,7 +12,7 @@ glock = { model = "glockenspiel", gain_db = 0, pan = 0 }
 [glockenspiel_model]
 preset = "default"
 # seed = 7             # picks each bar's small tuning error and the mallet noise
-# output_gain = 0.08   # lower it if the renderer refuses a clipping stem
+# output_gain = 0.056  # lower it if the renderer refuses a clipping stem
 ```
 
 Each bar is a set of damped modes: its fundamental and a few inharmonic partials, whose ratios and levels change smoothly along the compass.
@@ -36,7 +36,7 @@ A low final note can be cut before it has died away: lengthen its note (the leng
 ## Balance and limits
 
 Not yet heard by a human; checked only by measurement against recordings.
-The stem is mono, with fixed gain and no normalization.
-Dense fortissimo chords approach full scale at the default gain; the renderer refuses a clipping stem rather than normalizing it, so lower `output_gain`.
+The stem is mono, with fixed gain and no normalization: an eighth-note figure at velocity 90 sits near −24 LUFS, and velocity 127 peaks near −14 dBFS.
+The mallet click in the top octave (above about MIDI 100) is still louder than the recordings'.
 The preset is fitted to plastic-mallet notes at one loud dynamic; softer strokes follow the mallet's contact model, not recordings.
 There is one mallet: no brass or rubber mallets, dead strokes, hand-damped notes or rolls (write repeated notes instead).

@@ -12,7 +12,7 @@ celesta = { model = "celesta", gain_db = 0, pan = 0 }
 [celesta_model]
 preset = "default"
 # seed = 7             # picks each bar's small tuning error and the action's noise
-# output_gain = 0.1    # lower it if the renderer refuses a clipping stem
+# output_gain = 0.11   # lower it if the renderer refuses a clipping stem
 ```
 
 Each key's hammer strikes a steel bar: its fundamental and a few inharmonic partials, whose ratios and levels change smoothly along the compass.
@@ -38,7 +38,6 @@ A pedal held to the end rings to that boundary and can produce a cut tail: lift 
 ## Balance and limits
 
 Not yet heard by a human; checked only by measurement against recordings.
-The stem is mono, with fixed gain and no normalization.
-Dense fortissimo chords approach full scale at the default gain; the renderer refuses a clipping stem rather than normalizing it, so lower `output_gain`.
+The stem is mono, with fixed gain and no normalization: an eighth-note figure at velocity 90 sits near −24 LUFS, and velocity 127 peaks near −15 dBFS.
 The preset is fitted to one sampled celesta at a single dynamic; other velocities follow the hammer's contact model, not recordings.
 The resonator boxes under the bars and any sympathetic ringing of undamped bars are not modelled.

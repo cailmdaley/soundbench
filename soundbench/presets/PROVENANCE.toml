@@ -348,8 +348,8 @@ name = "Tambourine"
 files = [
     "tambourine/default.toml",
 ]
-basis = "Stochastic particle (PhISEM) jingle model with a modal head; jingle, frame and head resonances measured and collision dynamics fitted to recorded palm hits, shakes and rolls"
-limits = "The fingertip tap and the hand's push/pull lean are not fitted to tambourine recordings."
+basis = "Stochastic particle (PhISEM) jingle model with a settle threshold and a modal head; jingle and head resonances measured, collision dynamics, ring times, velocity laws and the jingles' colour fitted to concert-tambourine palm hits and shake rolls (pp, mf, ff; the ff hit and pp roll held out); the hand's push/pull lean measured from a player's eighth notes"
+limits = "No single shakes or taps among the fitted takes. Rolls sit about 5 dB hot against palm hits at mf and ff. Eighth-note shakes ring into a continuous shimmer, where the measured player's strokes are separated by silence. The palm's head tone rings longer than the recording's early decay."
 
 [[sets.sources]]
 creator = "Lawrence Fritts; University of Iowa MIS"
@@ -359,19 +359,19 @@ recording_terms = "MIS page grants use in projects without restrictions; not ass
 relation = "Measurement/calibration; no waveform is bundled"
 
 [[sets.sources]]
-creator = "Versilian Studios"
-title = "Versilian Community Sample Library (VCSL), Tambourine 1: hits, shakes and rolls"
-url = "https://github.com/sgossner/VCSL/tree/master/Idiophones/Struck%20Idiophones/Tambourine%201"
+creator = "radiopassiveboy"
+title = "Tambourine_Loop_80bpm.wav, Freesound 219269"
+url = "https://freesound.org/people/radiopassiveboy/sounds/219269/"
 recording_terms = "CC0 1.0"
-relation = "Measurement/calibration; no waveform is bundled"
+relation = "The hand's push/pull level and timing lean measured from it; no waveform is bundled"
 
 [[sets]]
 name = "Shaker"
 files = [
     "shaker/default.toml",
 ]
-basis = "Stochastic particle (PhISEM) bead model; shell resonances measured and collision dynamics fitted to recorded shakes and rolls, with the hand's push/pull lean measured from a shaker loop"
-limits = "A small bead shaker's single shakes and fast rolls; swirls and slaps are not modelled."
+basis = "Stochastic particle (PhISEM) bead model with a settle threshold; bead and shell resonances measured, collision dynamics, ring times and colour fitted to recorded shakes and fast rolls (every third shake held out), with the hand's push/pull lean measured from a shaker loop"
+limits = "A small bead shaker's single shakes and fast rolls; swirls and slaps are not modelled. Single shakes are shorter and sit about 8 dB hot against rolls."
 
 [[sets.sources]]
 creator = "Versilian Studios"
@@ -429,7 +429,7 @@ files = [
     "glockenspiel/default.toml",
 ]
 basis = "Modal steel-bar model; partial ratios, levels and decays, and the mallet click, fitted across the compass to plastic-mallet notes"
-limits = "Fitted at one dynamic (ff) with plastic mallets; the mallet contact and velocity response are design priors."
+limits = "Fitted at one dynamic (ff) with plastic mallets; the mallet contact and velocity response are design priors. The click's onset noise in the top octave stays 10–20 dB above the recordings'."
 
 [[sets.sources]]
 creator = "Lawrence Fritts; University of Iowa MIS"
@@ -444,7 +444,7 @@ files = [
     "celesta/default.toml",
 ]
 basis = "Modal steel-bar model with dampers; partial ratios, levels and decays, and the action's noise, fitted across the compass to a sampled celesta"
-limits = "One instrument at one dynamic; the hammer contact, velocity response and damper release are design priors."
+limits = "One instrument at one dynamic; the hammer contact, velocity response and damper release are design priors. The action's noise is measured over the recording's room floor."
 
 [[sets.sources]]
 creator = "Neil Bickford"

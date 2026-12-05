@@ -7,7 +7,7 @@ tambourine = { model = "tambourine", gain_db = 0, pan = 0.25 }
 [tambourine_model]
 preset = "default"
 # seed = 7             # picks the hand's small variations; same seed and score, same audio
-# output_gain = 0.05   # lower it if the renderer refuses a clipping stem
+# output_gain = 0.0012 # lower it if the renderer refuses a clipping stem
 ```
 
 The hand puts energy into the loose jingle pairs; they collide while that energy lasts and settle once it falls below what it takes to lift them.
@@ -50,8 +50,10 @@ There is no choke or damping gesture.
 ## Balance and limits
 
 Not yet heard by a human; checked only by measurement against recordings.
-The stem is mono, with fixed gain and no normalization.
-A palm on the head can be much louder than a shake at the same velocity; check the two against each other before trusting a pattern.
-Loud palms or overlapping loud gestures can exceed full scale, and the renderer refuses a clipping stem rather than normalizing it: lower `output_gain`.
-The preset is fitted to concert-tambourine palm hits, shakes and rolls; the fingertip tap and the push/pull lean are not fitted to tambourine recordings.
+The stem is mono, with fixed gain and no normalization: eighth-note shakes at velocity 76 with the backbeat at 112 sit near −27 LUFS, and velocity 127 peaks near −6 dBFS.
+For a pop backbeat, accent the shake (key 60 at 100–115) rather than the palm: the palm brings the head's low ring, a thump the album's tambourine doesn't have.
+The preset is fitted to a concert tambourine's palm hits and shake rolls.
+Its jingles ring about half a second, so eighth notes blend into a continuous shimmer; a pop player's strokes are separated by silence.
+Against a real player's eighths, loudness-matched, it carries no more energy above 10 kHz and somewhat less between 5 and 10 kHz: it is the darker of the two.
+Rolls sit about 5 dB hot against palm hits at mf and ff.
 There is no thumb roll, no hand-muted jingles and no control over shake direction beyond the alternation.

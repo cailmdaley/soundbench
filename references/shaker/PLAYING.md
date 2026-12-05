@@ -7,7 +7,7 @@ shaker = { model = "shaker", gain_db = 0, pan = -0.25 }
 [shaker_model]
 preset = "default"
 # seed = 7             # picks the hand's small variations; same seed and score, same audio
-# output_gain = 0.05   # lower it if the renderer refuses a clipping stem
+# output_gain = 0.003  # lower it if the renderer refuses a clipping stem
 ```
 
 Each stroke of the hand throws the beads against the shell; their impacts make a dense grain coloured by the shell's resonance, and they settle once the stroke's energy falls below what it takes to lift them.
@@ -44,6 +44,7 @@ A roll stops striking at note-off, and the beads settle within a fraction of a s
 ## Balance and limits
 
 Not yet heard by a human; checked only by measurement against recordings.
-The stem is mono, with fixed gain and no normalization; the renderer refuses a clipping stem rather than normalizing it.
+The stem is mono, with fixed gain and no normalization: eighth-note shakes at velocity 80 sit near −28 LUFS, and velocity 127 peaks near −8 dBFS; the renderer refuses a clipping stem rather than normalizing it.
+Single shakes come out shorter than the recordings and about 8 dB hot against rolls: bring a roll up with velocity.
 The preset is fitted to a small bead shaker's single shakes and fast rolls; the push/pull lean is measured from a recorded shaker loop.
 The beads are one grain source, not individually tracked: there is no swirl, no tilt-and-pour and no egg-shaker slap.

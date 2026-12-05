@@ -4,7 +4,7 @@ instrument = "handclaps"
 sample_rate = 48000
 seed = 1998
 tail_seconds = 0.5
-output_gain = 0.5
+output_gain = 6.0
 
 [claps]
 clappers = 4

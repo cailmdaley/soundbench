@@ -4,7 +4,9 @@
 
 `takes.json` lists {"path", "pitch", "velocity"}: a local recording of one
 gesture (60 shake, 61 palm on the head, 62 roll held for the take) and the
-key and velocity that the model plays for it. Every third take is held out.
+key and velocity that the model plays for it. A take marked "held_out" is
+held out of the fit; unmarked, the second of every three takes of each key is,
+so every gesture is both trained and tested.
 For handclaps it lists {"path", "clappers"}: recordings of one person or a
 group clapping, segmented into claps here.
 
@@ -17,7 +19,9 @@ recordings' band envelopes (above and below 1.5 kHz, 5-ms frames) and the
 graininess of the high band (the spread of its 1-ms level), which sets the
 collision rate, and the high band's colour: its sixth-octave spectral shape and
 its tonality (how far the strongest line in each band stands above the band),
-which set the ring times and how far the objects' tunings spread. Handclaps
+which set the ring times and how far the objects' tunings spread. A global
+search (differential evolution) and a local polish fit the dynamics; then each
+mode's weight is scaled by the colour error in its band. Handclaps
 are fitted to the solo takes' mean clap spectrum, their 20-dB decay and the spread of each clap's spectral peak; the group
 takes' clap width (how long a clap stays within 10 dB of its peak as hands
 land at slightly different times) sets the clappers' timing spread. It writes preset.toml,
@@ -34,7 +38,7 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 from scipy.ndimage import uniform_filter1d
-from scipy.optimize import minimize
+from scipy.optimize import differential_evolution, minimize
 from scipy.signal import butter, find_peaks, resample_poly, sosfiltfilt, welch
 
 from soundbench.scripts.models import shaken
@@ -127,6 +131,11 @@ def resonances(ys, lo_hz, hi_hz, count):
     peaks, props = find_peaks(np.where(band, mean, -300), prominence=2, distance=int(150/freqs[1]))
     peaks = sorted(peaks, key=lambda i: -mean[i])[:count]
     peaks = sorted(peaks)
+    # A broadband rattle has few peaks: modes at the centres of the sixth-octave
+    # bands that have none keep every band within reach of the colour fit.
+    centres = EDGES[:-1]*2**(1/12)
+    empty = [x for lo, hi, x in zip(EDGES, EDGES[1:], centres) if lo >= lo_hz and hi <= hi_hz and not any(lo <= freqs[i] < hi for i in peaks)]
+    peaks = sorted(list(peaks)+[int(round(x/freqs[1])) for x in empty])
     f = freqs[peaks]
     decay = np.array([np.median([band_decay(y, x) for y in ys]) for x in f])
     t60 = np.clip(60/np.maximum(decay, 1), .005, 2.)
@@ -149,6 +158,7 @@ PARAMS = {  # name: (section, key, log-scaled, lower, upper)
     "jingle_energy": ("head", "jingle_energy", True, .05, 100.),
     "palm_ms": ("head", "palm_ms", True, .3, 10.),
     "palm_velocity_exponent": ("head", "velocity_exponent", False, .5, 6.),
+    "head_ring": ("head", "t60", True, .05, 3.),
 }
 
 
@@ -163,9 +173,10 @@ def apply(x, names, c):
     for value, name in zip(x, names):
         section, key, log, lo, hi = PARAMS[name]
         value = float(np.clip(math.exp(value) if log else value, lo, hi))
-        if name == "ring":
-            # One factor on the measured ring times: a measurement taken while the
-            # objects still collide overstates how long one collision rings.
+        if name in ("ring", "head_ring"):
+            # One factor on a set of measured ring times: a measurement taken while
+            # the objects still collide, or over a room's late floor, overstates
+            # how long one stroke rings.
             value = [t*value for t in c[section][key]]
         c[section][key] = value
     return c
@@ -192,21 +203,55 @@ def loss(c, takes, targets, level_offset):
     return total/len(takes)
 
 
+class Objective:
+    """The training loss of a parameter vector; picklable for parallel workers.
+
+    The recordings' absolute level is unknown: one offset, re-estimated from the
+    loudest train take's high-band peak, aligns every take."""
+
+    def __init__(self, names, c, takes, targets, train):
+        self.names, self.c, self.takes, self.targets, self.train = names, c, takes, targets, train
+
+    def offset(self, c):
+        i = max(self.train, key=lambda i: self.targets[i]["high"].max())
+        return float(self.targets[i]["high"].max()-features(render_take(self.takes[i], c))["high"].max())
+
+    def __call__(self, x):
+        trial = apply(x, self.names, self.c)
+        return loss(trial, [self.takes[i] for i in self.train], [self.targets[i] for i in self.train], self.offset(trial))
+
+
+def equalize(c, objective, rounds=4):
+    """Scale each mode's weight by the train takes' mean colour error in its band."""
+    c = copy.deepcopy(c)
+    p = c["particles"]
+    real = np.mean([objective.targets[i]["shape"] for i in objective.train], axis=0)
+    for _ in range(rounds):
+        model = np.mean([features(render_take(objective.takes[i], c))["shape"] for i in objective.train], axis=0)
+        error = np.clip(real-model, -12, 12)
+        for prefix in ("", "shell_"):
+            band = np.clip(np.searchsorted(EDGES, p[prefix+"frequencies"])-1, 0, len(error)-1)
+            p[prefix+"weights"] = (np.asarray(p[prefix+"weights"])*10**(error[band]/20)).tolist()
+    return c
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("instrument", choices=("tambourine", "shaker", "handclaps"))
     p.add_argument("--takes", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
-    p.add_argument("--modes", type=int, default=10)
-    p.add_argument("--iterations", type=int, default=400)
+    p.add_argument("--modes", type=int, default=24)
+    p.add_argument("--iterations", type=int, default=40, help="generations of the global search")
     a = p.parse_args(argv)
     a.out.mkdir(parents=True, exist_ok=True)
     if a.instrument == "handclaps":
         return fit_claps(a)
     c = shaken.load_config(a.instrument)
     takes = json.loads(a.takes.read_text())
-    for i, take in enumerate(takes):
-        take["held_out"] = i % 3 == 1
+    seen = {}
+    for take in takes:
+        n = seen[take["pitch"]] = seen.get(take["pitch"], -1)+1
+        take.setdefault("held_out", n % 3 == 1)
     audio = [load(t["path"]) for t in takes]
     train = [i for i, t in enumerate(takes) if not t["held_out"]]
     pt = c["particles"]
@@ -217,39 +262,34 @@ def main(argv=None):
         palms = [audio[i] for i in train if takes[i]["pitch"] == 61]
         hf, ht, hw = resonances(palms, 80, 1500, 6)
         c["head"].update(frequencies=hf, t60=ht, weights=hw)
-        names += ["head_gain", "jingle_energy", "palm_ms", "palm_velocity_exponent"]
+        names += ["head_gain", "jingle_energy", "palm_ms", "palm_velocity_exponent", "head_ring"]
     else:
         names += ["shell_gain"]
     targets = [features(y) for y in audio]
-    # The recordings' absolute level is unknown: one offset, re-estimated from the
-    # loudest train take's high-band peak, aligns every take.
-    def offset(c):
-        i = max(train, key=lambda i: targets[i]["high"].max())
-        return float(targets[i]["high"].max()-features(render_take(takes[i], c))["high"].max())
     # Start with the objects rattling for a few tenths of a second and settling.
     c["particles"].update(decay_ms=100., rest=.01)
     def start(n):
-        if n == "ring":
+        if n in ("ring", "head_ring"):
             return 0.
         v = c[PARAMS[n][0]][PARAMS[n][1]]
         return math.log(v) if PARAMS[n][2] else v
     x0 = np.array([start(n) for n in names])
-    history = []
-    def objective(x):
-        trial = apply(x, names, c)
-        value = loss(trial, [takes[i] for i in train], [targets[i] for i in train], offset(trial))
-        history.append(value)
-        return value
-    start = simplex(x0, [PARAMS[n][2] for n in names], [PARAMS[n][4]-PARAMS[n][3] for n in names])
-    result = minimize(objective, x0, method="Nelder-Mead",
-                      options=dict(maxiter=a.iterations, xatol=1e-3, fatol=1e-3, initial_simplex=start))
+    objective = Objective(names, c, takes, targets, train)
+    bounds = [(math.log(PARAMS[n][3]), math.log(PARAMS[n][4])) if PARAMS[n][2] else PARAMS[n][3:] for n in names]
+    # A global search (the loss has many local minima: a short rattle with a long
+    # ring can mimic a long rattle with a short one), then a local polish.
+    found = differential_evolution(objective, bounds, x0=np.clip(x0, *np.array(bounds).T), maxiter=a.iterations,
+                                   popsize=10, tol=1e-3, seed=1, polish=False, workers=-1, updating="deferred")
+    result = minimize(objective, found.x, method="Nelder-Mead", options=dict(maxiter=600, xatol=1e-3, fatol=1e-3))
+    evaluations = found.nfev+result.nfev
     c = apply(result.x, names, c)
-    gain = offset(c)
+    c = equalize(c, objective)
+    gain = objective.offset(c)
     def score(indices):
         return float(loss(c, [takes[i] for i in indices], [targets[i] for i in indices], gain)) if indices else None
     held = [i for i, t in enumerate(takes) if t["held_out"]]
     report = dict(instrument=a.instrument, fitted=names, loss_train=score(train), loss_held_out=score(held),
-                  start_loss=history[0], evaluations=len(history), particles=c["particles"], hand=c["hand"],
+                  start_loss=objective(x0), evaluations=evaluations, particles=c["particles"], hand=c["hand"],
                   head=c.get("head"), takes=[dict(path=t["path"], pitch=t["pitch"], velocity=t["velocity"],
                   held_out=t["held_out"], grain=targets[i]["grain"],
                   model_grain=features(render_take(t, c))["grain"]) for i, t in enumerate(takes)])

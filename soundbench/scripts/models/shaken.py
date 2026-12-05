@@ -65,7 +65,7 @@ def load_config(instrument, path=None):
             if not np.all(np.isfinite(a)) or np.any(a < 0):
                 raise ValueError(f"{section}.{key} must be finite and nonnegative")
     e = c["engine"]
-    if e["sample_rate"] != SR or type(e["seed"]) is not int or not 0 < e["output_gain"] <= 4 or not .3 <= e["tail_seconds"] <= 10:
+    if e["sample_rate"] != SR or type(e["seed"]) is not int or not 0 < e["output_gain"] <= 50 or not .3 <= e["tail_seconds"] <= 10:
         raise ValueError("invalid engine parameters")
     if "particles" in c:
         p = c["particles"]

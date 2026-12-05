@@ -60,7 +60,7 @@ def selected_config(model, settings):
             continue
         if k in ("seed", "clappers") and (type(v) is not int or v < (1 if k == "clappers" else 0) or k == "clappers" and v > 32):
             raise ValueError(f"invalid {model}_model.{k}")
-        if k in ("output_gain", "timing_ms") and (not isinstance(v, (int, float)) or not math.isfinite(v) or not 0 <= v <= 50 or k == "output_gain" and not 0 < v <= 4):
+        if k in ("output_gain", "timing_ms") and (not isinstance(v, (int, float)) or not math.isfinite(v) or not 0 <= v <= 50 or k == "output_gain" and not 0 < v):
             raise ValueError(f"invalid {model}_model.{k}")
         c["claps" if k in ("clappers", "timing_ms") else "engine"][k] = v
     digest = hashlib.sha256(preset_bytes(path)+json.dumps(options, sort_keys=True).encode()).hexdigest()
