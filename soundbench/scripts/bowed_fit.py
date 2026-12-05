@@ -338,7 +338,9 @@ def main():
         write_preset(args.out/'preset.toml', args.out/'preset.toml', {'player': {'calibration': args.instrument}})
     from soundbench.scripts import bowed_report
     start = preset_path(args.instrument, args.preset)
-    notes = load_notes(args.notes)
+    strings = fiddle.load_config(start)['strings']
+    compass = range(min(strings['open_midi']), max(strings['open_midi'])+strings['max_semitones']+1)
+    notes = [n for n in load_notes(args.notes) if n['pitch'] in compass]
     real = {n['key']: measure(n['audio'], n['pitch'], n['kind']) for n in notes}
     train = [n for n in notes if not n['heldout']]
     held = [n for n in notes if n['heldout']]
