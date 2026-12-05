@@ -84,7 +84,8 @@ def test_breath_crescendo_and_expression(instrument):
     c = config(instrument)
     p = (c["compass"][0]+c["compass"][1])//2
     rows = [note(p, 72, length=2)]
-    swell = [(t, 2, int(30+95*t/2)) for t in np.arange(0, 2.05, .05)]
+    lo = 68 if instrument == "clarinet" else 30
+    swell = [(t, 2, int(lo+(127-lo)*t/2)) for t in np.arange(0, 2.05, .05)]
     a = play(instrument, rows, c, 2.5, [dict(time=t, control=k, value=v) for t, k, v in swell])
     early, late = a[int(.3*SR):int(.6*SR)], a[int(1.6*SR):int(1.9*SR)]
     assert db(late) > db(early) + 3
@@ -179,3 +180,59 @@ def test_clarinet_register_break_and_odd_harmonics():
 def test_flute_overblows_its_low_fingerings():
     assert cw.fingering("flute", 62) == (1, 62)
     assert cw.fingering("flute", 74) == (2, 62)
+
+
+def test_note_features_rejects_noise_silence_and_wrong_octave():
+    rng = np.random.default_rng(0)
+    for _ in range(10):
+        assert note_features(rng.standard_normal(SR) * 0.1, SR, 440.0) is None
+    assert note_features(np.zeros(SR), SR, 440.0) is None
+    t = np.arange(SR) / SR
+    assert note_features(0.2 * np.sin(2*np.pi*220.0*t), SR, 440.0) is None
+    assert note_features(0.2 * np.sin(2*np.pi*440.0*t), SR, 440.0) is not None
+
+
+def test_future_cc11_does_not_alter_earlier_audio():
+    c = config("trumpet")
+    rows = [note(68, 72, length=1.0)]
+    plain = play("trumpet", rows, c, 1.5)
+    later = play("trumpet", rows, c, 1.5, [dict(time=0.4, control=11, value=40)])
+    assert np.allclose(plain[:int(0.39*SR)], later[:int(0.39*SR)], atol=1e-7)
+
+
+def test_clarinet_has_no_dc_offset():
+    c = config("clarinet")
+    a = play("clarinet", [note(60, 100, length=1.2)], c, 1.6)
+    seg = a[int(0.4*SR):int(1.1*SR)]
+    assert abs(np.mean(seg)) < 1e-3 * np.sqrt(np.mean(seg**2))
+
+
+def test_midi_pitch_bend_and_unclipped_float_output():
+    import mido
+    from soundbench import Note, notes_to_midi, render as api_render
+    midi = notes_to_midi([Note(68, 0.05, 1.2, 72)])
+    # Insert +200 cent full-scale upward pitch wheel at 0.5 s.
+    bent = mido.MidiFile(ticks_per_beat=midi.ticks_per_beat)
+    track = mido.MidiTrack()
+    bent.tracks.append(track)
+    events, tick = [], 0
+    for msg in midi.tracks[0]:
+        tick += msg.time
+        events.append((tick, msg))
+    events.append((round(0.5 * 960), mido.Message("pitchwheel", pitch=8191)))
+    last = 0
+    for t_ev, msg in sorted(events, key=lambda x: x[0]):
+        track.append(msg.copy(time=t_ev - last)); last = t_ev
+    audio, sr = api_render("trumpet", midi=bent, preset="flugelhorn",
+                           settings={"trumpet_model": {"output_gain": 2.0}})
+    assert sr == SR and np.isfinite(audio).all() and np.max(np.abs(audio)) > 1.0
+    early = note_features(audio[:int(0.45*SR), 0], SR, 440*2**((68-69)/12))
+    late = note_features(audio[int(0.6*SR):int(1.15*SR), 0], SR, 440*2**((70-69)/12))
+    assert early is not None and abs(early["cents"]) < 20
+    assert late is not None and abs(late["cents"]) < 25
+
+
+def test_nonpositive_duration_rejected():
+    c = config("trumpet")
+    with pytest.raises(ValueError):
+        cw.plan([], 0.0, c, "trumpet")

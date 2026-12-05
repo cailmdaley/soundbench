@@ -2,7 +2,7 @@
 
     uv run python -m soundbench.scripts.models.chamber_fit.report trumpet \\
         --notes references/audio/fit/iowa/trumpet/notes.json --preset build/chamber-fit/trumpet/preset.toml \\
-        --out build/chamber-fit/trumpet/report --pitches 58 65 74 79
+        --out build/chamber-fit/trumpet/report --pitches 56 62 68 74 80
 
 For each named pitch and dynamic: a figure of the real note's spectrogram, the
 model's, their steady harmonic levels and their level envelopes; and a WAV of

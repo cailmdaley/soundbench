@@ -53,6 +53,16 @@ def note_features(x, sr, expected_hz, harmonics=24):
         i = int(round(f/bin_hz)); w = max(2, int(.04*f0/bin_hz))
         return spec[max(0, i-w):i+w+1].max()
     peaks = np.array([peak(h*f0) for h in range(1, count+1)])
+    # Require a genuine periodic tone at f0 (rejects white noise and wrong-register tones).
+    band = (freqs >= 0.5*f0) & (freqs <= min(6.5*f0, sr/2-200))
+    floor_med = float(np.median(spec[band])) if band.any() else 0.0
+    top_hnr = 20*np.log10((peaks[:min(6, count)].max() + 1e-15) / (floor_med + 1e-15))
+    if top_hnr < 14.0:
+        return None
+    # Reject subharmonic/wrong-octave tones whose strongest energy sits below 0.85*f0.
+    sub_band = (freqs >= max(50.0, 0.35*f0)) & (freqs <= 0.85*f0)
+    if sub_band.any() and spec[sub_band].max() > peaks[:min(6, count)].max():
+        return None
     power = 10*np.log10(np.sum(peaks**2) + 1e-30)
     levels = 20*np.log10(peaks + 1e-15) - power
     valleys = []

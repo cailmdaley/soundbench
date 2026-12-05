@@ -19,7 +19,7 @@ import json
 from pathlib import Path
 import numpy as np
 import tomli_w
-from scipy.optimize import differential_evolution, minimize
+from scipy.optimize import differential_evolution, minimize, minimize_scalar
 from soundbench.scripts.models import chamber_winds as cw
 from soundbench.scripts.models.chamber_fit.features import note_features
 
@@ -59,23 +59,34 @@ def model_features(c, instrument, pitch, dynamic, seconds=1.0):
     return note_features(audio, 48000, 440*2**((pitch-69)/12))
 
 
+def _tilted(harmonics, f0, tilt):
+    """Apply a microphone tilt (dB/oct above 1 kHz) in power space and renormalize to total harmonic power."""
+    h = np.asarray(harmonics, dtype=float)
+    x = np.maximum(0.0, np.log2(np.arange(1, len(h)+1)*f0/1000.0))
+    shifted = h + tilt*x
+    shifted = shifted - 10.0*np.log10(np.sum(10.0**(shifted/10.0)) + 1e-30)
+    return np.maximum(shifted, FLOOR)
+
+
 def losses(c, instrument, notes, tilt=None, max_cents=50):
     """Per-note loss terms and the shared tilt (fitted if not given)."""
     rows = []
     for note in notes:
         m = model_features(c, instrument, note["pitch"], note["dynamic"])
         rows.append((note, m))
-    # Shared tilt: least squares of the harmonic residual on log2(f/1 kHz) above 1 kHz.
-    num = den = 0.0
-    for note, m in rows:
-        if m is None or abs(m["cents"]) > max_cents:
-            continue
-        n = min(len(m["harmonics"]), len(note["harmonics"]))
-        x = np.maximum(0, np.log2(np.arange(1, n+1)*note["f0"]/1000))
-        d = np.maximum(note["harmonics"][:n], FLOOR) - np.maximum(m["harmonics"][:n], FLOOR)
-        num += np.sum(d*x); den += np.sum(x*x)
+    # Shared tilt: minimize the exact renormalized harmonic loss over [-2, 2] dB/oct above 1 kHz.
+    valid = [(note, m) for note, m in rows if m is not None and abs(m["cents"]) <= max_cents]
     if tilt is None:
-        tilt = float(np.clip(num/den if den else 0, -2, 2))
+        if valid:
+            def tilt_obj(t):
+                tot = 0.0
+                for note, m in valid:
+                    n = min(len(m["harmonics"]), len(note["harmonics"]))
+                    tot += float(np.mean((np.maximum(note["harmonics"][:n], FLOOR) - _tilted(m["harmonics"][:n], note["f0"], t))**2))
+                return tot
+            tilt = float(minimize_scalar(tilt_obj, bounds=(-2.0, 2.0), method="bounded").x)
+        else:
+            tilt = 0.0
     level = {(note["pitch"], note["dynamic"]): (note["rms_db"], m["rms_db"]) for note, m in rows if m}
     out = []
     for note, m in rows:
@@ -83,8 +94,7 @@ def losses(c, instrument, notes, tilt=None, max_cents=50):
             out.append(dict(pitch=note["pitch"], dynamic=note["dynamic"], spoke=False, total=400.0))
             continue
         n = min(len(m["harmonics"]), len(note["harmonics"]))
-        x = np.maximum(0, np.log2(np.arange(1, n+1)*note["f0"]/1000))
-        model_h = np.maximum(np.array(m["harmonics"][:n]) + tilt*x, FLOOR)
+        model_h = _tilted(m["harmonics"][:n], note["f0"], tilt)
         harm = float(np.mean((np.maximum(note["harmonics"][:n], FLOOR) - model_h)**2))
         valley = .25*(m["valley_db"]-note["valley_db"])**2 if m["valley_db"] is not None and note["valley_db"] is not None else 0.0
         # Capped at a factor of three, so a recorded note that swells in doesn't pull every attack slower.

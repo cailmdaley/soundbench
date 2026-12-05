@@ -20,7 +20,7 @@ from __future__ import annotations
 import math
 import numpy as np
 from numba import njit
-from scipy.signal import butter, sosfilt, lfilter
+from scipy.signal import butter, sosfilt, sosfilt_zi, lfilter
 from soundbench.scripts.models.mallorca_winds import _cc_lane, _read, bag_tremor, reed_formant
 from soundbench.scripts.models.note_random import wind_noise
 from soundbench.scripts.paths import preset_path, read_preset, data_path
@@ -75,7 +75,7 @@ def fingering(instrument, pitch):
     if instrument == "clarinet":
         k = 1 if pitch <= 68 else 3
     else:
-        k = 1 if pitch <= 73 else 2 if pitch <= 85 else 3 if pitch <= 90 else 4
+        k = 1 if pitch <= 73 else 2 if pitch <= 85 else 3
     return k, pitch - 12*math.log2(k)
 
 
@@ -86,17 +86,20 @@ def frequency(pitch, c):
 
 # --- Score to control lanes ----------------------------------------------
 
-def plan(rows, seconds, c, instrument, controls=(), track_id=0):
-    """Sample-rate lanes from notes {time, off, pitch, velocity} and controls {time, control, value}.
+def plan(rows, seconds, c, instrument, controls=(), track_id=0, bends=()):
+    """Sample-rate lanes from notes {time, off, pitch, velocity}, controls and pitch bends.
 
     Monophonic: each onset owns the instrument until the next one. A note that
     begins before the previous one ends, or while CC68 is held at 64 or more and
     within `slur_s` of the previous release, is slurred: breath continues and
     only the fingering (and lips or jet) move. Otherwise it is tongued.
     CC2 breath pressure (96 nominal), CC1 vibrato depth, CC11 radiated level.
+    `bends` is a sequence of `{time, cents}` pitch-wheel events.
     """
     sr = c["sample_rate"]
     n = round(seconds * sr)
+    if n <= 0:
+        raise ValueError(f"{instrument} render duration must be positive")
     rows = sorted(rows, key=lambda r: r["time"])
     low, high = c["compass"]
     for r in rows:
@@ -139,16 +142,22 @@ def plan(rows, seconds, c, instrument, controls=(), track_id=0):
     pressure = _cc_lane(controls, 2, n, sr, 96) / 96
     vib = _cc_lane(controls, 1, n, sr, 0) / 127
     t = np.arange(n) / sr
-    vib_cents = c["vibrato_cents"] * vib * np.sin(2*np.pi*c["vibrato_hz"]*t)
+    bend_cents = np.zeros(n)
+    if bends:
+        for e in sorted(bends, key=lambda e: e["time"]):
+            bend_cents[max(0, min(n, round(e["time"]*sr))):] = float(e["cents"])
+        bend_cents = glide(bend_cents, .003, sr)
+    vib_cents = c["vibrato_cents"] * vib * np.sin(2*np.pi*c["vibrato_hz"]*t) + bend_cents
     cents = vib_cents + c["tremor_cents"] * bag_tremor(n, sr, c["seed"], track_id) if c["tremor_cents"] else vib_cents
     # Pressure smoothing: breath cannot step, though the tongue's release nearly does.
     alpha = 1-math.exp(-1/(.001*sr))
     breath = lfilter([alpha], [1, alpha-1], breath*pressure)
     level = _cc_lane(controls, 11, n, sr, 127) / 127
     if any(e["control"] == 11 for e in controls):
-        level = sosfilt(butter(1, 12, fs=sr, output="sos"), level)
+        sos = butter(1, 12, fs=sr, output="sos")
+        level, _ = sosfilt(sos, level, zi=sosfilt_zi(sos)*level[0])
     return dict(note_hz=note_hz, bore_hz=bore_hz, mode=mode, breath=breath, tongue=tongue,
-                cents=cents, vib_cents=vib_cents, level=level)
+                cents=cents, vib_cents=vib_cents, bend_cents=bend_cents, level=level)
 
 
 def glide(lane, seconds, sr):
@@ -328,10 +337,10 @@ def _flute(delay, jet_delay, jet_smooth, breath, noise, sr, jet_gain, offset, lo
 
 # --- Render ---------------------------------------------------------------
 
-def render(rows, seconds, c, instrument, controls=(), track_id=0):
+def render(rows, seconds, c, instrument, controls=(), track_id=0, bends=()):
     """Finite mono audio for one monophonic part."""
     sr = c["sample_rate"]
-    p = plan(rows, seconds, c, instrument, controls, track_id)
+    p = plan(rows, seconds, c, instrument, controls, track_id, bends)
     n = len(p["breath"])
     bend = 2 ** (p["cents"]/1200)
     noise = wind_noise(rows, n, sr, c["seed"], track_id, 0)
@@ -340,8 +349,9 @@ def render(rows, seconds, c, instrument, controls=(), track_id=0):
     mouth_noise = lfilter([t_alpha], [1, t_alpha-1], noise) / math.sqrt(t_alpha / (2 - t_alpha))
     if instrument == "trumpet":
         bb, ba = bell(c, sr)
-        vib_bend = 2 ** (p["vib_cents"]/1200)
-        bore_hz = glide(p["bore_hz"], c["valve_s"], sr) * (vib_bend ** 0.6)
+        vib_only = 2 ** ((p["vib_cents"] - p["bend_cents"])/1200)
+        wheel_bend = 2 ** (p["bend_cents"]/1200)
+        bore_hz = glide(p["bore_hz"], c["valve_s"], sr) * (vib_only ** 0.6) * wheel_bend
         note_hz = glide(p["note_hz"], c["slur_s"]/3, sr)
         # Tune the loop so that the chosen resonance sits on the note.
         delay = sr/bore_hz - phase_delay(bb, ba, note_hz, sr) - phase_delay([1, -1], [1, -.9985], note_hz, sr)
@@ -368,6 +378,8 @@ def render(rows, seconds, c, instrument, controls=(), track_id=0):
         # Open holes radiate the reed's upper partials beyond the lattice cutoff.
         hp = sosfilt(butter(1, c["loss_hz"], btype="highpass", fs=sr, output="sos"), audio)
         audio = audio + c["radiation"]*hp
+        # Far-field radiated pressure carries no DC offset from the static reed flow.
+        audio = sosfilt(butter(1, 20, btype="highpass", fs=sr, output="sos"), audio)
     else:
         g = math.exp(-2*np.pi*c["loss_hz"]/sr)
         lb, la = np.array([c["loss_gain"]*(1-g), 0.0]), np.array([1.0, -g])

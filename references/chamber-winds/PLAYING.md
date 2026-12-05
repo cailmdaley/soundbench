@@ -10,7 +10,7 @@ clarinet = { model = "clarinet", gain_db = 0, pan = -0.15 }
 flute = { model = "flute", gain_db = 0, pan = -0.3 }
 [trumpet_model]
 preset = "flugelhorn"   # default, flugelhorn, harmon, or a file of your own
-output_gain = 1.0
+# Optional: output_gain overrides the preset's calibrated gain (use gain_db above for mix balance).
 ```
 
 **Write sounding pitch.** No transposition: the B-flat trumpet and clarinet sound what is written in the MIDI.
@@ -21,7 +21,7 @@ The renderer rejects notes outside the compass, missing note-offs and nonpositiv
 | --- | --- | --- |
 | `trumpet` | 52–84 (E3–C6) | The valve combination (0–6 semitones) sets the bore; the lips choose a partial 2–10 of its harmonic series (never the flat 7th). Fewest valves wins. |
 | `clarinet` | 50–84 (D3–C6) | Chalumeau and throat (to G♯4 = 68) on the bore's first mode; clarion (A4 = 69 up) on the third mode, a twelfth over its chalumeau fingering, with the register hole open. No altissimo. |
-| `flute` | 60–96 (C4–C7) | First octave on the first mode; second octave (D5 = 74 up) overblown from the first octave's fingerings; third octave on the third (D6–F♯6) and fourth (G6 up) modes. |
+| `flute` | 60–96 (C4–C7) | First octave on the first mode; second octave (D5 = 74 up) overblown from the first octave's fingerings; third octave (D6 = 86 up) on the third mode. |
 
 ## Dynamics
 
@@ -37,7 +37,8 @@ Velocity changes both level and colour: there is no separate loudness knob insid
 | Slur / legato | The next note starts before the previous note-off (overlap), or CC68 ≥ 64 with a gap of at most `slur_s` | Breath carries on; fingers, valves and lips move. The trumpet's lips glide over about 10 ms, so a lip slur between partials of one valve combination breaks over cleanly; a valve slur passes through a short transitional sound. |
 | Crescendo / diminuendo through a held note | CC2 (breath pressure), 96 nominal, 0–127 | Physical: louder *and* brighter, as a player's breath does. Very high values can overblow a flute or crack a high trumpet note. |
 | Written level arc without timbre change | CC11, 0 silent, 127 full | A 12-Hz-smoothed output level after the instrument. |
-| Vibrato | CC1, 0 off (default), 127 full | ± `vibrato_cents` at `vibrato_hz`. Trumpet: the lips (the bore holds the pitch, so it sounds smaller than asked). Flute: breath, so level swings with pitch. Clarinet: jaw. |
+| Vibrato | CC1, 0 off (default), 127 full | ± `vibrato_cents` at `vibrato_hz`. Trumpet: lips plus partial bore coupling (hand vibrato, ~60% depth). Flute: breath modulation, so level swings with pitch. Clarinet: bore pitch modulation (approximating jaw vibrato). |
+| Pitch bend | MIDI pitch wheel (±2 semitones) | Smoothly bends the sounding pitch across the bore and lips/reed/jet. |
 
 Even with CC1 at 0 a player's breath is never perfectly still: `tremor_cents` (about 2 cents at 1.5–6 Hz); set it to 0 for a machine-steady line.
 

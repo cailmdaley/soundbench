@@ -1,6 +1,6 @@
 sample_rate = 48000
 seed = 2102
-output_gain = 1.5927
+output_gain = 1.6073
 compass = [
     50,
     84,
@@ -32,7 +32,7 @@ tuning_cents = [
     -10.5,
     -11.0,
     -11.5,
-    -12.5,
+    -12.0,
     -12.5,
     -13.0,
     -13.0,
