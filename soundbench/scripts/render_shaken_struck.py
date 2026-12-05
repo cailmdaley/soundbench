@@ -28,8 +28,8 @@ ENGINES = {"tambourine": shaken, "shaker": shaken, "handclaps": shaken, "glocken
 def gestures(midi, index):
     """Notes paired FIFO with their releases, and the track's sustain pedal (CC64).
 
-    Each release and pedal change carries its place in the track, so events at
-    one instant keep their order."""
+    Each onset, release and pedal change carries its place in the track, so
+    events at one instant keep their order."""
     tempo = TempoMap(midi)
     active = defaultdict(deque)
     rows, pedal, tick = [], [], 0
@@ -39,7 +39,7 @@ def gestures(midi, index):
         if msg.type == "control_change" and msg.control == 64:
             pedal.append((t, 64, msg.value, seq))
         elif msg.type == "note_on" and msg.velocity:
-            row = dict(time=t, off=None, pitch=msg.note, velocity=msg.velocity)
+            row = dict(time=t, off=None, pitch=msg.note, velocity=msg.velocity, on_seq=seq)
             rows.append(row)
             active[msg.channel, msg.note].append(row)
         elif msg.type in ("note_off", "note_on"):

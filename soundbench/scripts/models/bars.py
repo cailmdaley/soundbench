@@ -122,12 +122,12 @@ def damper_times(rows, controls, seconds):
     A key has one damper. It falls once the key is up and the sustain pedal
     (CC64) is up: at the strike's note-off, or later when the pedal lifts or
     when a later strike of the same key, held at that moment, is released.
-    Events at one instant keep their order: a row's "off_seq" and a control's
-    optional fourth element place them in the MIDI stream; without them a
-    note-off comes before a pedal change at its time, as in a MIDI file
-    written from a note list.
+    Events at one instant keep their order: a row's "on_seq" and "off_seq" and a
+    control's optional fourth element place them in the MIDI stream; without
+    them a note-off comes before a pedal change and a pedal change before an
+    onset at the same time, as in a MIDI file written from a note list.
     """
-    # Event keys (time, place in the track, place in `controls`); a release's is (off, off_seq, -1).
+    # Event keys (time, place in the track, place in `controls`).
     pedal = sorted(((t, cc_seq[0] if cc_seq else 1, i), v >= 64) for i, (t, cc, v, *cc_seq) in enumerate(controls) if cc == 64)
 
     def down_at(key):
@@ -136,6 +136,9 @@ def damper_times(rows, controls, seconds):
             if k <= key:
                 state = s
         return state
+
+    def onset(row):
+        return (row["time"], row.get("on_seq", 2), -1)
 
     def release(row):
         return (row["off"], row.get("off_seq", 0), -1)
@@ -151,7 +154,7 @@ def damper_times(rows, controls, seconds):
                     break
                 key = lift
                 continue
-            holders = [r for r in rows if r is not row and r["pitch"] == row["pitch"] and r["time"] <= key[0] < r["off"]]
+            holders = [r for r in rows if r is not row and r["pitch"] == row["pitch"] and onset(r) <= key < release(r)]
             if not holders:
                 break
             key = min(release(r) for r in holders)

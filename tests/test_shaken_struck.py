@@ -252,6 +252,11 @@ class BarTests(unittest.TestCase):
         self.assertEqual(bars.damper_times(rows, [(0., 64, 127), (.6, 64, 0)], 4.), [1.2, 1.2])
         # Without the pedal, a release while the key is struck again waits for that strike's release.
         self.assertEqual(bars.damper_times([note(72, 90, 0., .6), note(72, 90, .3, .9)], [], 4.), [.9, .9])
+        # Played again on the instant it is released: the damper touches the bar between.
+        self.assertEqual(bars.damper_times([note(72, 90, 0., 1.), note(72, 90, 1., 2.)], [], 4.), [1., 2.])
+        # A strike held through a release keeps the key up even across a re-pedal at its own release.
+        rows = [dict(note(72, 90, 0., .5), on_seq=1, off_seq=3), dict(note(72, 90, .6, 1.), on_seq=4, off_seq=7)]
+        self.assertEqual(bars.damper_times(rows, [(.1, 64, 127, 2), (1., 64, 0, 5), (1., 64, 127, 6), (2., 64, 0, 8)], 4.), [2., 2.])
         # Another key holds nothing.
         self.assertEqual(bars.damper_times([note(72, 90, 0., .6), note(73, 90, .3, .9)], [], 4.), [.6, .9])
 
