@@ -415,9 +415,9 @@ def plan(rows, seconds, config, owners, player=True):
     directions = np.ones(4)
     # One fiddle, one bow: strokes that start together and any slurred
     # continuations share one bow-turn timeline from `stroke_start`.
-    bow, stroke_start, bow_turns, bow_stroke = 1., -1., [], 0.
+    bow, stroke_start, bow_turns, performed_turns, bow_stroke = 1., -1., [], set(), 0.
     def bow_at(t):
-        return bow*(-1. if sum(turn <= t+1e-6 for turn in bow_turns) % 2 else 1.)
+        return bow*(-1. if sum(turn <= t+1e-6 for turn in performed_turns) % 2 else 1.)
     def make_turns(t0, stroke_len):
         count = max(64, int(2*max(1., seconds-t0)/stroke_len)+16)
         lengths = np.random.default_rng([c['engine']['seed'], 7919, round(t0*48000)]).lognormal(0, .15, count)*stroke_len
@@ -461,11 +461,11 @@ def plan(rows, seconds, config, owners, player=True):
         if crossing:
             directions[s] = bow_at(row['time'])
         elif slur:
-            if bow_turns:
+            if performed_turns:
                 directions[s] = bow_at(row['time'])
         else:
             if abs(stroke_start-row['time']) > .015:
-                bow, stroke_start, bow_turns, bow_stroke = -bow_at(row['time']), row['time'], [], 0.
+                bow, stroke_start, bow_turns, performed_turns, bow_stroke = -bow_at(row['time']), row['time'], [], set(), 0.
             directions[s] = bow
         end[s] = row['off']
         assignment.append({'time': row['time'], 'pitch': row['pitch'], 'string': s+1, 'owner': owner, 'slur': slur, 'crossing': crossing})
@@ -529,7 +529,9 @@ def plan(rows, seconds, config, owners, player=True):
                 bow_turns = make_turns(stroke_start, stroke)
                 bow_stroke = stroke
             limit = row['off'] if (continued or rolled) else row['off']-.3*stroke
-            strokes = [turn-row['time'] for turn in bow_turns if row['time']+1e-6 < turn < limit]
+            used = [turn for turn in bow_turns if row['time']+1e-6 < turn < limit]
+            performed_turns.update(used)
+            strokes = [turn-row['time'] for turn in used]
         start_direction = directions[s]
         # The player changes bow quickly between connected strokes, rather
         # than lifting and setting down again as at a phrase start.

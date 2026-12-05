@@ -172,7 +172,8 @@ def test_long_note_turns_cover_full_duration_and_preserve_slur_direction():
     end_dir = cross_plan[1]['direction'] * (-1. if len(cross_plan[1]['strokes']) % 2 else 1.)
     assert cross_plan[2]['direction'] == end_dir
     conn_plan, _ = fiddle.plan(chain_base + [dict(time=12., off=14., pitch=57, velocity=90, string=1, slur=False, stroke_seconds=0.)], 15., c_cello, 1)
-    assert conn_plan[2]['direction'] == -end_dir
+    conn_end_dir = conn_plan[1]['direction'] * (-1. if len(conn_plan[1]['strokes']) % 2 else 1.)
+    assert conn_plan[2]['direction'] == -conn_end_dir
     # Held drone + slurred melody on an adjacent string share one bow timeline throughout the overlap and into a crossing.
     c_viola = config('viola')
     overlap = [dict(time=0, off=18., pitch=69, velocity=90, string=1, stroke_seconds=3.5),
@@ -185,6 +186,15 @@ def test_long_note_turns_cover_full_duration_and_preserve_slur_direction():
         assert ov_speed[0, i] != 0. and np.sign(ov_speed[0, i]) == np.sign(ov_speed[1, i]), t_chk
     i12 = round(12.3*SR)
     assert ov_speed[0, i12] != 0. and np.sign(ov_speed[0, i12]) == np.sign(ov_speed[2, i12])
+    # A suppressed end-of-note turn is not counted by a subsequent connected or detached bow change.
+    conn2 = [dict(time=0, off=3., pitch=50, velocity=90, string=2, stroke_seconds=3.5),
+             dict(time=3., off=4., pitch=52, velocity=90, string=2, stroke_seconds=3.5)]
+    p_conn2, _ = fiddle.plan(conn2, 5., c_cello, 1)
+    assert p_conn2[0]['strokes'] == [] and p_conn2[1]['direction'] == -p_conn2[0]['direction']
+    gap2 = [dict(time=0, off=3., pitch=50, velocity=90, string=2, stroke_seconds=3.5),
+            dict(time=5., off=6., pitch=52, velocity=90, string=2, stroke_seconds=3.5)]
+    p_gap2, _ = fiddle.plan(gap2, 7., c_cello, 1)
+    assert p_gap2[0]['strokes'] == [] and p_gap2[1]['direction'] == -p_gap2[0]['direction']
 
 
 @pytest.mark.parametrize('instrument, pitch', [('viola', 48), ('viola', 62), ('cello', 36), ('cello', 50)])
