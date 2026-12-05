@@ -42,7 +42,7 @@ weights = [
 ]
 
 [pickup]
-tone = 0.84
+tone = 0.92
 
 [amp]
 preset = "combo-clean"

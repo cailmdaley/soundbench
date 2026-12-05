@@ -92,8 +92,8 @@ files = [
     "electric-guitar/tremolo.toml",
     "electric-guitar/twelve-string.toml",
 ]
-basis = "Differentiable string/pickup fits to EGFxSet Clean Bridge and Neck notes, paired with amplifier/speaker parameters fitted to Guitar-TECHS DI-to-amp notes and dispersive spring-tank parameters fitted to EGFxSet Clean-to-Spring notes; hollow-body modes, ostrich tuning and twelve-string course pairing are physical priors"
-limits = "EGFxSet records a Fender Stratocaster; hollow-body acoustic coupling, Gretsch/Rickenbacker construction and ostrich micro-detuning are physical/design priors, not authenticated historical instruments."
+basis = "Differentiable dry string/pickup fits to EGFxSet Clean Bridge and Neck notes; speaker open-back resonance and vintage mid-scoop informed by Guitar-TECHS DI-to-amp linear measurements; valve drive/sag, tone roll-off, hollow-body modes, optical tremolo, dispersive spring tank, ostrich tuning and twelve-string course pairing are physical/design priors"
+limits = "EGFxSet records a Fender Stratocaster; valve saturation, spring tank, hollow-body coupling, ostrich micro-detuning and twelve-string companion courses are physical/design priors, not authenticated historical gear."
 
 [[sets.sources]]
 creator = "Hegel Pedroza, Gerardo Meza, and Iran R. Roman"

@@ -17,7 +17,7 @@ import tomllib
 import numpy as np
 from scipy.optimize import minimize_scalar
 from scipy.signal import butter, lfilter, sosfilt
-from soundbench.scripts.models.amplifier import amplify, SR as AMP_SR
+from soundbench.scripts.models.amplifier import amplify, SPEAKER_PRESETS, SR as AMP_SR
 from soundbench.scripts.models.banjo import _render, _output_guard, _rich_coefficients
 from soundbench.scripts.models.string_loss import design_loss, PITCHES
 from soundbench.scripts.paths import PRESETS, data_path, preset_path, read_preset
@@ -38,6 +38,7 @@ TUNINGS = {
 def load_config(path=CONFIG):
     c = read_preset(path)
     s = c.setdefault("strings", {})
+    s.setdefault("capo", 0)
     s.setdefault("string_detune_cents", [0.0] * len(s.get("open_midi", [0] * 6)))
     s.setdefault("release_hz", [80, 200, 500, 1200])
     s.setdefault("release_t60", [0.65, 0.55, 0.45, 0.35])
@@ -135,6 +136,21 @@ def load_config(path=CONFIG):
         raise ValueError("invalid pickup geometry or weights")
     if not 400.0 <= p["resonant_hz"] <= 14000.0 or not 0.4 <= p["resonant_q"] <= 6.0 or not 0.0 <= p["tone"] <= 1.0 or not 100.0 <= p["tone_min_hz"] <= 4000.0:
         raise ValueError("invalid pickup RLC or tone parameters")
+    allowed_amp = {
+        "preset", "bypass", "input_gain", "drive", "asymmetry", "sag",
+        "sag_threshold", "sag_attack_ms", "sag_release_ms", "tone", "speaker",
+        "output_trim", "tremolo", "spring",
+    }
+    if not isinstance(a, dict) or (set(a) - allowed_amp):
+        raise ValueError(f"unknown amp keys: {sorted(set(a) - allowed_amp)}")
+    if "speaker" in a and isinstance(a["speaker"], str) and a["speaker"] not in SPEAKER_PRESETS:
+        raise ValueError(f"unknown speaker preset {a['speaker']!r}")
+    if "tremolo" in a:
+        if not isinstance(a["tremolo"], dict) or (set(a["tremolo"]) - {"depth", "rate_hz", "shape"}):
+            raise ValueError(f"invalid amp.tremolo keys: {a['tremolo']!r}")
+    if "spring" in a:
+        if not isinstance(a["spring"], dict) or (set(a["spring"]) - {"mix", "decay_s", "damping_hz", "highpass_hz", "dispersion", "chirp_hz", "dispersion_stages", "delays_ms", "coupling"}):
+            raise ValueError(f"invalid amp.spring keys: {a['spring']!r}")
     return c
 
 
@@ -148,8 +164,10 @@ def configure(c, tuning=None, capo=0):
         c["strings"]["open_midi"] = [float(p) for p in opens]
     if not isinstance(capo, int) or not 0 <= capo <= 12:
         raise ValueError("capo must be integer 0..12")
-    if capo:
-        c["strings"]["open_midi"] = [float(p) + capo for p in c["strings"]["open_midi"]]
+    prev_capo = int(c["strings"].get("capo", 0))
+    if capo != prev_capo:
+        c["strings"]["open_midi"] = [float(p) - prev_capo + capo for p in c["strings"]["open_midi"]]
+        c["strings"]["capo"] = capo
     if any(not 28 <= p <= 88 for p in c["strings"]["open_midi"]):
         raise ValueError("open pitches must be in MIDI 28..88")
     return c
@@ -170,12 +188,13 @@ def assign_string(pitch, config, explicit=None, sounding=None, started=None):
 @lru_cache(maxsize=8)
 def _bank(serialized):
     s = json.loads(serialized)
+    min_rate = np.log(1000.0) / 10.0
     bank = np.empty((12, len(PITCHES), 65))
     for lane in range(12):
         string = lane % 6
-        rates = np.log(1000) / np.array(s["decay_t60"][string], float)
+        rates = np.maximum(np.log(1000.0) / np.array(s["decay_t60"][string], float), min_rate)
         if lane >= 6:
-            rates = rates * s["polarization_rate"][string]
+            rates = np.maximum(rates * s["polarization_rate"][string], min_rate)
         for i, pitch in enumerate(PITCHES):
             bank[lane, i] = design_loss(s["decay_hz"], rates, 440.0 * 2.0 ** ((pitch - 69.0) / 12.0))
     return bank
@@ -312,7 +331,7 @@ def _hollow_body(force_2d, body_cfg, sr=SR):
 
 
 def render(events, seconds, owners=1, config=None, *,
-           bypass_amp=False, tone=None, drive=None,
+           bypass_amp=False, tone=None, drive=None, input_gain=None,
            tremolo_depth=None, tremolo_rate_hz=None, spring_mix=None):
     """Render 11-column guitar events through waveguides, magnetic pickups and amp.
 
@@ -341,8 +360,13 @@ def render(events, seconds, owners=1, config=None, *,
     rows = rows[np.argsort(rows[:, 0], kind="stable")].copy()
     s, x, b, bridge, p, e = (c[k] for k in ("strings", "excitation", "body", "bridge", "pickup", "engine"))
     n_samples = round(seconds * SR)
+    if n_samples == 0:
+        return np.zeros((owners, 0), dtype=np.float64)
     detune = np.asarray(s["string_detune_cents"], dtype=float) / 100.0
     opens_base = np.asarray(s["open_midi"], dtype=float) + detune
+    # Capo shortens speaking length without changing string wave speed, so the magnetic
+    # pickup delay always tracks the un-capoed scale-length open pitch.
+    un_capoed_opens = opens_base - float(s.get("capo", 0))
 
     # Preprocess releases and automatic refret damping on pitch changes.
     current, choked, kept, moves, held = {}, set(), [], {}, {}
@@ -463,7 +487,7 @@ def render(events, seconds, owners=1, config=None, *,
     disp_all = np.tile(s["dispersion"], 2)
     bank_all = bank12
     stages_all = stages12
-    pickup_opens = list(opens_base)
+    pickup_opens = list(un_capoed_opens)
 
     if twelve:
         comp_rows = rows.copy()
@@ -503,7 +527,7 @@ def render(events, seconds, owners=1, config=None, *,
         disp_all = np.tile(disp_all, 2)
         bank_all = np.vstack((bank12, bank12))
         stages_all = np.vstack((stages12, stages12))
-        pickup_opens.extend(comp_opens)
+        pickup_opens.extend(un_capoed_opens + comp_oct + comp_det)
 
     if len(all_rows):
         order = np.argsort(all_rows[:, 0], kind="stable")
@@ -559,6 +583,7 @@ def render(events, seconds, owners=1, config=None, *,
         out = amplify(
             out, c["amp"], sr=SR,
             drive=drive,
+            input_gain=input_gain,
             tremolo_depth=tremolo_depth,
             tremolo_rate_hz=tremolo_rate_hz,
             spring_mix=spring_mix,

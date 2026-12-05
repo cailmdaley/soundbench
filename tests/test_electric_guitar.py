@@ -228,9 +228,58 @@ class ElectricGuitarTests(unittest.TestCase):
         t2.append(mido.MetaMessage("track_name", name="ost"))
         t2.append(mido.Message("note_on", note=50, velocity=92, time=0))
         t2.append(mido.Message("note_off", note=50, time=480))
-        s2 = {"electric_guitar_articulation": [{"track": "ost", "bar": 1, "beat": 1, "kind": "strum", "barre": True, "fret": 0}]}
+        s2 = {"electric_guitar_articulation": [
+            {"track": "ost", "bar": 1, "beat": 1, "kind": "strum", "barre": True, "fret": 0},
+            {"track": "ost", "bar": 1, "beat": 3, "kind": "damp"},
+        ]}
         ev2, _, asg2 = schedule(m2, m2, s2, [0], self.presets["ostrich"])
         self.assertEqual(len(asg2), 6)
+        # Damp after barre strum must target all 6 generated strum tokens without crashing
+        damp_tokens = {int(r[10]) for r in ev2 if r[1] == 5 and r[0] == round(1.0 * SR)}
+        self.assertEqual(damp_tokens, {rec["token"] for rec in asg2})
+
+    def test_review_regressions(self):
+        # 1) Secondary polarization decay is capped at <= 10 s (never 24-76 s ringing)
+        c = self.presets["default"]
+        y = render(note(0, 12.0, 40, 100, 6, 1), 11.0, config=c, bypass_amp=True)[0]
+        early = float(np.sqrt(np.mean(y[round(0.2 * SR):round(1.0 * SR)] ** 2)))
+        late = float(np.sqrt(np.mean(y[round(9.5 * SR):round(10.5 * SR)] ** 2)))
+        self.assertLess(20 * np.log10(late / early + 1e-12), -45.0)
+
+        # 2) Pitchwheel bend on a strummed chord targets the generated strum tokens
+        m = mido.MidiFile(ticks_per_beat=480)
+        tr = mido.MidiTrack()
+        m.tracks.append(tr)
+        tr.append(mido.MetaMessage("track_name", name="eg"))
+        tr.append(mido.Message("note_on", note=55, velocity=90, time=0))
+        tr.append(mido.Message("note_on", note=59, velocity=90, time=0))
+        tr.append(mido.Message("pitchwheel", pitch=4096, time=240))
+        tr.append(mido.Message("note_off", note=55, time=240))
+        tr.append(mido.Message("note_off", note=59, time=0))
+        s = {"electric_guitar_articulation": [{"track": "eg", "bar": 1, "beat": 1, "kind": "strum", "speed_ms": 20}]}
+        ev, _, asg = schedule(m, m, s, [0], c)
+        strum_tokens = {rec["token"] for rec in asg}
+        ramp_tokens = {int(r[10]) for r in ev if r[1] == 2}
+        self.assertEqual(ramp_tokens, strum_tokens)
+
+        # 3) Capo does not shift magnetic pickup delay (wave speed is unchanged)
+        c_open = copy.deepcopy(c)
+        c_open["excitation"]["jitter"] = 0.0
+        c_capo = configure(c_open, capo=5)
+        y1 = render(note(0, 0.4, 45, 90, 6, 1), 0.5, config=c_open, bypass_amp=True)[0]
+        y2 = render(note(0, 0.4, 45, 90, 6, 1), 0.5, config=c_capo, bypass_amp=True)[0]
+        np.testing.assert_allclose(y1, y2, atol=1e-10)
+
+        # 4) Empty 0.0 s render returns empty array cleanly, and invalid amp keys fail
+        self.assertEqual(render([], 0.0, config=c).shape, (1, 0))
+        with tempfile.NamedTemporaryFile("w", suffix=".toml", delete=False) as tf:
+            tf.write('inherits = "electric-guitar/default"\n[amp]\ndriv = 3.0\n')
+            bad_path = Path(tf.name)
+        try:
+            with self.assertRaises(ValueError):
+                load_config(bad_path)
+        finally:
+            bad_path.unlink(missing_ok=True)
 
     def test_studio_dispatch_and_public_api(self):
         audio, sr = api_render("electric-guitar", [Note(62, 0.0, 0.4, 88)], preset="tremolo", controls=[(0.0, 92, 90)])

@@ -19,11 +19,12 @@ import numpy as np
 from scipy.signal import lfilter
 
 from soundbench.scripts.instrumentation import matching_tracks
+from soundbench.scripts.models.amplifier import load_amp_preset
 from soundbench.scripts.models.electric_guitar import (
     SR, assign_string, configure, load_config, note, render, strum,
 )
 from soundbench.scripts.models.guitar_release import finish
-from soundbench.scripts.paths import preset_bytes, preset_path
+from soundbench.scripts.paths import merged, preset_bytes, preset_path
 from soundbench.scripts.perform import BarMap, TempoMap
 from soundbench.scripts.plucked import track_options
 from soundbench.scripts.render_model import assignment_statistics, notes, write_wav
@@ -167,7 +168,7 @@ def schedule(performed, score, settings, indices, config):
                 raise ValueError("pitch ramp must be finite")
 
     current = [None] * 6
-    events, assignment = [], []
+    events, assignment, damp_history = [], [], []
     for r in sorted(rows, key=lambda r: (r["time"], -r["pitch"], r["owner"], r["token"])):
         if r.get("handled", False):
             continue
@@ -179,7 +180,6 @@ def schedule(performed, score, settings, indices, config):
         chord = [q for q in rows if q["index"] == r["index"] and q["score_tick"] == r["score_tick"]] if kind in ("strum", "chuck", "rasgueado") else [r]
         barre = bool(art.get("barre", False)) or ("fret" in art)
         if kind in ("strum", "chuck", "rasgueado") and barre:
-            # Ostrich / barre strum across all chosen strings at one common fret.
             target_strings = list(art.get("strings", [1, 2, 3, 4, 5, 6]))
             if "fret" in art:
                 fret = int(art["fret"])
@@ -215,6 +215,7 @@ def schedule(performed, score, settings, indices, config):
                     tok = int(max(struck, key=lambda ev: ev[0])[10])
                     rec = dict(index=r["index"], owner=r["owner"], time=t, end=end_s, pitch=p_val, string=s_num, token=tok)
                     current[s_num - 1] = rec
+                    damp_history.append(rec)
                     assignment.append(dict(track=names[r["index"]], time_s=t, off_time_s=end_s, pitch=p_val, string=s_num, kind=kind, token=tok))
             continue
 
@@ -236,7 +237,6 @@ def schedule(performed, score, settings, indices, config):
             q["previous"] = current[s]
             current[s] = q
             q["handled"] = True
-            assignment.append(dict(track=names[q["index"]], time_s=t, off_time_s=q["end"], pitch=q["pitch"], string=s + 1, kind=kind, token=q["token"]))
         if kind in ("strum", "chuck", "rasgueado"):
             generated = strum(
                 t, max(0.02, max(q["end"] for q in chord) - t),
@@ -264,6 +264,8 @@ def schedule(performed, score, settings, indices, config):
                     current[q["string"] - 1] = q["previous"]
                     continue
                 q["token"] = int(max(struck, key=lambda ev: ev[0])[10])
+                damp_history.append(q)
+                assignment.append(dict(track=names[q["index"]], time_s=t, off_time_s=q["end"], pitch=q["pitch"], string=q["string"], kind=kind, token=q["token"]))
         else:
             k = 3 if kind == "hammer" else 4 if kind == "pull" else 0
             generated = note(
@@ -273,6 +275,8 @@ def schedule(performed, score, settings, indices, config):
             )
             generated[0][8] = float(art.get("position", 0))
             events += generated
+            damp_history.append(r)
+            assignment.append(dict(track=names[r["index"]], time_s=t, off_time_s=r["end"], pitch=r["pitch"], string=r["string"], kind=kind, token=r["token"]))
             if kind == "palm-mute":
                 events.append([round((t + 0.03) * SR), 5, r["string"] - 1, r["owner"], 0, 0, 0, 0, 0, 0, r["token"]])
             if kind in ("slide", "bend"):
@@ -282,7 +286,6 @@ def schedule(performed, score, settings, indices, config):
                 length = round((at(r["index"], end_tick) - t) * SR)
                 events.append([round(t * SR), 2, r["string"] - 1, r["owner"], target, 0, max(1, length), art.get("shape") == "ease", 0, 0, r["token"]])
 
-    # MIDI pitchwheel bends on held notes (range = ±max_bend_semitones, default ±2).
     max_bend = max(0.0, float(config["strings"]["max_bend_semitones"]))
     if max_bend > 0.0:
         for owner, index in enumerate(indices):
@@ -303,7 +306,7 @@ def schedule(performed, score, settings, indices, config):
 
     for index, tick, string in damps:
         t = at(index, tick)
-        candidates = [r for r in rows if r["index"] == index and r["time"] < t and not r.get("silent", False) and (string is None or r["string"] == string)]
+        candidates = [r for r in damp_history if r["index"] == index and r["time"] < t and (string is None or r["string"] == string)]
         if not candidates:
             raise ValueError("damp needs a preceding note")
         for s in set(r["string"] for r in candidates):
@@ -314,9 +317,12 @@ def schedule(performed, score, settings, indices, config):
     end_tick = max(sum(m.time for m in track) for track in performed.tracks)
     end = max(tempo.seconds_at(end_tick), max((ev[0] + ev[6] for ev in events), default=0) / SR)
     tail = float(config["engine"]["tail_seconds"])
-    spring_cfg = config.get("amp", {}).get("spring", {})
-    if spring_cfg.get("mix", 0.0) > 0.0 and not config.get("amp", {}).get("bypass", False):
-        tail = max(tail, min(6.0, 1.35 * float(spring_cfg.get("decay_s", 1.8))))
+    amp_eff = dict(config.get("amp", {}))
+    if "preset" in amp_eff:
+        amp_eff = merged(load_amp_preset(amp_eff["preset"]), {k: v for k, v in amp_eff.items() if k != "preset"})
+    spring_cfg = amp_eff.get("spring", {})
+    if spring_cfg.get("mix", 0.0) > 0.0 and not amp_eff.get("bypass", False):
+        tail = max(tail, min(6.0, 1.35 * float(spring_cfg.get("decay_s", 2.0))))
     events = finish(events, end + min(1.0, tail * 0.45))
     events.sort(key=lambda ev: (ev[0], 0 if ev[1] == 1 else 1))
     return events, end + tail, assignment
@@ -357,23 +363,25 @@ def main():
     performed, score = mido.MidiFile(data["performed_midi"]), mido.MidiFile(data["score_midi"])
     indices = [job["index"] for job in data["jobs"]]
     tempo = TempoMap(performed)
-    # Check if CC91 (spring) or CC92/94 (tremolo) or CC74 (tone) or CC1 (drive) are present.
+    amp_eff = dict(c.get("amp", {}))
+    if "preset" in amp_eff:
+        amp_eff = merged(load_amp_preset(amp_eff["preset"]), {k: v for k, v in amp_eff.items() if k != "preset"})
     has_spring_cc = any(
         msg.type == "control_change" and msg.control == 91 and msg.value > 0
         for idx in indices for msg in performed.tracks[idx]
     )
-    if has_spring_cc and c["amp"].get("spring", {}).get("mix", 0.0) == 0.0:
+    if has_spring_cc and amp_eff.get("spring", {}).get("mix", 0.0) == 0.0:
         c["amp"].setdefault("spring", {})["mix"] = 0.01  # ensure spring tail window is allocated
 
     events, seconds, assignment = schedule(performed, score, data["settings"], indices, c)
     n_samples = round(seconds * SR)
-    spring_curve = _cc_curve(performed, indices, tempo, 91, n_samples, c["amp"].get("spring", {}).get("mix", 0.0), lambda v: v / 127.0)
-    trem_depth = _cc_curve(performed, indices, tempo, 92, n_samples, c["amp"].get("tremolo", {}).get("depth", 0.0), lambda v: v / 127.0)
-    trem_rate = _cc_curve(performed, indices, tempo, 94, n_samples, c["amp"].get("tremolo", {}).get("rate_hz", 4.5), lambda v: 0.5 + 9.5 * v / 127.0)
+    spring_curve = _cc_curve(performed, indices, tempo, 91, n_samples, amp_eff.get("spring", {}).get("mix", 0.0), lambda v: v / 127.0)
+    trem_depth = _cc_curve(performed, indices, tempo, 92, n_samples, amp_eff.get("tremolo", {}).get("depth", 0.0), lambda v: v / 127.0)
+    trem_rate = _cc_curve(performed, indices, tempo, 94, n_samples, amp_eff.get("tremolo", {}).get("rate_hz", 4.6), lambda v: 0.5 + 9.5 * v / 127.0)
     expr_curve = _cc_curve(performed, indices, tempo, 11, n_samples, 1.0, lambda v: v / 127.0)
-    drive_base = float(c["amp"].get("drive", 1.4))
-    drive_curve = _cc_curve(performed, indices, tempo, 1, n_samples, drive_base, lambda v: drive_base * (0.5 + 2.5 * v / 127.0))
-    # CC74 sets pickup tone (uses first event if present).
+    in_base = float(amp_eff.get("input_gain", 1.0))
+    push_scale = _cc_curve(performed, indices, tempo, 1, n_samples, 1.0, lambda v: 0.7 + 2.3 * v / 127.0)
+    input_gain_curve = (in_base * push_scale) if push_scale is not None else None
     tone_override = None
     for idx in indices:
         for msg in performed.tracks[idx]:
@@ -388,11 +396,13 @@ def main():
     audio = render(
         events, seconds, len(indices), c,
         tone=tone_override,
-        drive=drive_curve,
+        input_gain=input_gain_curve,
         tremolo_depth=trem_depth,
         tremolo_rate_hz=trem_rate,
         spring_mix=spring_curve,
     )
+    if push_scale is not None:
+        audio = audio / np.sqrt(push_scale)[None, :]
     if expr_curve is not None:
         audio = audio * expr_curve[None, :]
     elapsed = time.perf_counter() - start

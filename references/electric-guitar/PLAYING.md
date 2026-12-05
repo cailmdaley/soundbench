@@ -61,7 +61,7 @@ When spring reverb is active (`spring_mix > 0`), the renderer automatically exte
 | CC91 | 0..127 → 0..1 | Spring reverb wet mix (smoothed 15 ms) |
 | CC92 | 0..127 → 0..1 | Optical tremolo depth (smoothed 15 ms) |
 | CC94 | 0..127 → 0.5..10.0 Hz | Optical tremolo rate (smoothed 15 ms) |
-| CC1 | 0..127 → 0.5×..3.0× | Modulates valve amp drive smoothly around the preset value |
+| CC1 | 0..127 → 0.7×..3.0× | Pushes valve amp input gain (with inverse sqrt makeup so grit rises without losing level) |
 | CC11 | 0..127 → 0..1 | Expression volume swell (post-amp) |
 | Pitch wheel | ±2 semitones (preset `max_bend_semitones`) | Smooth bend on held notes of that track |
 
@@ -91,4 +91,4 @@ speed_ms = 24
 - On `hollow`, velocities **85–115** bring out its soft even-harmonic edge; keep quiet duet notes around **50–78**.
 - The loudspeaker cabinet rolls off above ~4.5–5 kHz, keeping jangle focused in 1–4 kHz without shrill treble fizz.
 - Magnetic pickups use traveling-wave spatial comb + Gaussian polepiece aperture + bilinear RLC coil resonance; pickup-to-string magnetic pull ("stratitis"), acoustic cabinet-to-string feedback, and natural harmonics are not modelled.
-- Listening status: fitted to EGFxSet Clean (Bridge and Neck), Guitar-TECHS DI→Amp pairs, and EGFxSet Clean→Spring pairs; awaiting human listening verdict.
+- Listening status: dry bridge/neck strings and pickups fitted to EGFxSet Clean, speaker low-resonance/mid-scoop informed by Guitar-TECHS DI→amp, valve/spring/tremolo/hollow-body/12-string settings are physical priors; awaiting human listening verdict.

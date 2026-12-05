@@ -12,7 +12,7 @@ position = [
 ]
 resonant_hz = 2800.0
 resonant_q = 2.1
-tone = 0.88
+tone = 0.96
 
 [amp]
 preset = "spring-tremolo"
@@ -33,6 +33,6 @@ mix = 0.36
 decay_s = 2.1
 damping_hz = 3100.0
 highpass_hz = 190.0
-dispersion = 0.6
+dispersion = -0.6
 chirp_hz = 4200.0
 coupling = 0.45

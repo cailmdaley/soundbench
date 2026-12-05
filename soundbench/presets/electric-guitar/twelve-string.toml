@@ -25,7 +25,7 @@ course_position_spread = 0.014
 
 [pickup]
 resonant_hz = 2900.0
-tone = 0.96
+tone = 1.0
 
 [amp]
 preset = "combo-clean"

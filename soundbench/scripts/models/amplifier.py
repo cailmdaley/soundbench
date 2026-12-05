@@ -23,20 +23,20 @@ SPEAKER_PRESETS = {
     "combo-10": dict(
         highpass_hz=125.0, resonance_hz=165.0, resonance_db=3.2, resonance_q=1.1,
         mid_dip_hz=535.0, mid_dip_db=-2.6, mid_dip_q=0.85,
-        presence_hz=3200.0, presence_db=1.8, presence_q=1.0,
-        lowpass_hz=5000.0, lowpass_order=3,
+        presence_hz=3200.0, presence_db=2.2, presence_q=1.0,
+        lowpass_hz=6200.0, lowpass_order=2,
     ),
     "combo-12": dict(
         highpass_hz=95.0, resonance_hz=135.0, resonance_db=2.8, resonance_q=1.1,
         mid_dip_hz=500.0, mid_dip_db=-2.2, mid_dip_q=0.85,
-        presence_hz=2600.0, presence_db=1.4, presence_q=1.0,
-        lowpass_hz=4400.0, lowpass_order=3,
+        presence_hz=2600.0, presence_db=1.6, presence_q=1.0,
+        lowpass_hz=5000.0, lowpass_order=2,
     ),
     "open-back": dict(
         highpass_hz=115.0, resonance_hz=155.0, resonance_db=2.6, resonance_q=1.1,
         mid_dip_hz=540.0, mid_dip_db=-2.4, mid_dip_q=0.85,
-        presence_hz=3300.0, presence_db=2.0, presence_q=1.0,
-        lowpass_hz=5200.0, lowpass_order=3,
+        presence_hz=3400.0, presence_db=2.4, presence_q=1.0,
+        lowpass_hz=6400.0, lowpass_order=2,
     ),
     "flat": dict(
         highpass_hz=40.0, resonance_hz=100.0, resonance_db=0.0, resonance_q=1.0,
@@ -128,8 +128,8 @@ def tone_stack_stage(y, tone=0.65, sr=SR):
     shelf = _highshelf_sos(1400.0, shelf_db, slope=0.65, sr=sr)
     if shelf is not None:
         sos_parts.append(shelf)
-    if tone < 0.85:
-        lp_hz = 1400.0 * (12000.0 / 1400.0) ** (tone / 0.85)
+    if tone < 0.55:
+        lp_hz = 1400.0 * (9000.0 / 1400.0) ** (tone / 0.55)
         sos_parts.append(butter(1, min(lp_hz, sr * 0.45), "lowpass", fs=sr, output="sos"))
     out = sosfilt(np.vstack(sos_parts), y, axis=1)
     return out[0] if mono else out
@@ -341,8 +341,8 @@ def _orthogonal_mix_3x3(coupling):
 
 
 def spring_reverb_stage(y, *, mix=0.0, decay_s=1.8, damping_hz=3200.0, highpass_hz=220.0,
-                        dispersion=0.58, chirp_hz=4000.0, dispersion_stages=10,
-                        delays_ms=(29.3, 37.1, 46.7), coupling=0.35, sr=SR):
+                        dispersion=-0.60, chirp_hz=4200.0, dispersion_stages=10,
+                        delays_ms=(29.3, 37.1, 46.7), coupling=0.45, sr=SR):
     """Dispersive 3-spring guitar tank supporting scalar or per-sample mix."""
     mono = y.ndim == 1
     y = np.atleast_2d(np.asarray(y, dtype=np.float64))
@@ -417,11 +417,11 @@ def amplify(signal_48k, config_table=None, *, sr=SR, drive=None, input_gain=None
         decay_s=spring.get("decay_s", 1.8),
         damping_hz=spring.get("damping_hz", 3200.0),
         highpass_hz=spring.get("highpass_hz", 220.0),
-        dispersion=spring.get("dispersion", 0.58),
-        chirp_hz=spring.get("chirp_hz", 4000.0),
+        dispersion=spring.get("dispersion", -0.60),
+        chirp_hz=spring.get("chirp_hz", 4200.0),
         dispersion_stages=spring.get("dispersion_stages", 10),
         delays_ms=tuple(spring.get("delays_ms", (29.3, 37.1, 46.7))),
-        coupling=spring.get("coupling", 0.35),
+        coupling=spring.get("coupling", 0.45),
         sr=sr,
     )
     trem = cfg.get("tremolo", {})

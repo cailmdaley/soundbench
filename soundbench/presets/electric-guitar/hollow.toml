@@ -1,4 +1,4 @@
-# Warm hollow-body: neck pickup fitted to EGFxSet Clean Neck, subtle hollow-body resonance, soft valve edge when pushed.
+# Warm hollow-body: starts from EGFxSet Clean Neck dry string/pickup fit, with tone rolled back, hollow-body modal priors, and soft-edge valve amp.
 
 inherits = "default"
 
@@ -204,7 +204,7 @@ weight = [
 ]
 resonant_hz = 4073.3425
 resonant_q = 1.688273
-tone = 0.58
+tone = 0.65
 
 [amp]
 preset = "hollow-warm"
@@ -212,7 +212,7 @@ input_gain = 14.0
 drive = 2.8
 asymmetry = 0.18
 sag = 0.22
-tone = 0.48
+tone = 0.52
 speaker = "combo-12"
 
 [engine]
