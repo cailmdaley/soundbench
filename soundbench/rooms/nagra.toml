@@ -72,3 +72,188 @@ delay_ms = 19.584          # fitted downstream delay, not tape transport
 lowpass_hz = 1200          # fitted parameter ~1162–1258 Hz
 poles = 1.5                # fitted effective order ~1.47–1.61
 side_mid_db = -4.7         # measured L−R/L+R energy ratio; normalize per render
+
+# ------------------------------------------------------------------ stereo studio presets
+# Parameters fitted to 26 tracks across The Velvet Underground & Nico (1966),
+# The Velvet Underground Closet Mix (1969), Tigermilk (1996) and If You're
+# Feeling Sinister (1996); unmeasurable geometry and transport values are priors.
+
+[preset.four-track]
+channels = 2
+
+[preset.four-track.mic]
+default_distance_m = 1.2   # close-medium spot mics in a shabby NYC room (prior)
+pan_spread = 0.72          # narrow 1966 four-track bounce (VU & Nico stereo S/M median -9.4 dB)
+low_mono_hz = 180          # centered bass below 180 Hz (measured 40-300 Hz S/M -14 dB)
+highpass_hz = 45
+hf_corner_hz = 16000
+presence_hz = 2800         # vintage condenser/preamp upper-mid forwardness
+presence_db = 2.5
+presence_q = 0.9
+
+[preset.four-track.room]
+rt60_s = 1.00              # fitted to VU & Nico stop decay median (0.91-1.11 s)
+hf_damping_hz = 2000
+hf_rt60_ratio = 0.74       # fitted to measured high/mid RT60 ratio (0.74)
+wet_db = -9.5
+stereo_width = 0.50
+pan_coupling = 0.30
+tone_dbfs = -54            # NYC room rumble above tape hiss (H/R -7 to -10 dB)
+tone_hz = 220
+
+[preset.four-track.send]
+kind = "plate"             # mono/narrow steel studio plate (EMT-140 style)
+rt60_s = 1.25
+hf_rt60_ratio = 0.65
+predelay_ms = 14.0
+wet_db = -10.5
+width = 0.18
+hp_hz = 350
+lp_hz = 5800
+default_level = 0.42
+
+[preset.four-track.tape]
+operating_level_dbfs = -16.5  # pushed four-track flux (VU & Nico PLR 10.7-11.1 dB)
+emphasis_hz = 2800
+emphasis_db = 3.5
+drive = 1.85                  # fitted to P99.9/P95 (~1.55), negative kurtosis, Q-L crest drop
+asymmetry = 0.045
+comp_threshold_db = -19.5     # console/tube leveling (VU & Nico LRA 3.7-4.6 LU)
+comp_ratio = 1.85
+comp_attack_ms = 25.0
+comp_release_ms = 240.0
+head_bump_hz = 78             # 40-125 Hz foundation (-5.9 to -7.0 dB re total on all 4 records)
+head_bump_db = 3.5
+head_bump_q = 0.85
+lowpass_hz = 12500            # 1966 four-track HF rolloff without over-darkening acoustic bands
+hiss_dbfs = -76.0             # -59.5 dB rel operating level (below room rumble, matching VU & Nico)
+crosstalk_db = -24.0          # four-track head bleed prior
+
+[preset.four-track.wow]
+hz = 0.9
+cents = 1.8
+wander = 0.4
+wander_hz = 0.15
+
+[preset.four-track.flutter]
+hz = 8.5
+cents = 0.9
+wander = 0.4
+wander_hz = 0.6
+
+[preset.closet]
+channels = 2
+
+[preset.closet.mic]
+default_distance_m = 0.65  # close, dry mic placement (prior)
+pan_spread = 2.40          # wide intimate separation (Closet Mix S/M median -6.5 dB, r=+0.63)
+low_mono_hz = 120          # wide mids, centered sub-bass (40-125 Hz S/M -10.2 dB)
+highpass_hz = 40
+hf_corner_hz = 12500       # warm close dynamic/ribbon rolloff
+presence_hz = 2800
+presence_db = -0.5         # smooth, dark intimacy (Closet Mix centroid 399 Hz)
+presence_q = 0.8
+
+[preset.closet.room]
+rt60_s = 0.38              # short, dry studio decay (Beginning To See The Light mid RT60 0.28 s)
+hf_damping_hz = 2000
+hf_rt60_ratio = 0.85
+wet_db = -21.0             # very dry direct-to-room balance
+stereo_width = 0.70
+pan_coupling = 0.50
+tone_dbfs = -60            # quiet closet floor (-61.6 dB rel program, warm rumble > hiss)
+tone_hz = 180
+
+[preset.closet.send]
+kind = "none"              # dry by default; a score can enable plate/spring per roll
+default_level = 0.0
+
+[preset.closet.tape]
+operating_level_dbfs = -18.0  # gentle warm operating level (Closet Mix PLR 14.1 dB)
+emphasis_hz = 2500
+emphasis_db = 3.0
+drive = 1.35                  # mild rounding (P99.9/P95 1.62, kurtosis -0.22)
+asymmetry = 0.025
+comp_ratio = 1.0              # uncrushed ballad dynamics (LRA 5.2-11.5 LU)
+head_bump_hz = 72
+head_bump_db = 3.0            # warm 40-125 Hz body (-6.4 dB re total)
+head_bump_q = 0.80
+lowpass_hz = 10500            # warm HF rolloff (Closet Mix 8-16 kHz -32.3 dB)
+hiss_dbfs = -82.0             # -64 dB rel operating level (quietest of the three chains)
+crosstalk_db = -34.0
+
+[preset.closet.wow]
+hz = 0.85
+cents = 1.0
+wander = 0.35
+wander_hz = 0.15
+
+[preset.closet.flutter]
+hz = 8.5
+cents = 0.5
+wander = 0.35
+wander_hz = 0.6
+
+[preset.hall]
+channels = 2
+
+[preset.hall.mic]
+default_distance_m = 1.6   # band playing together in a church hall (prior)
+pan_spread = 0.90          # cohesive hall image (Sinister S/M median -12.9 dB, r=+0.89)
+low_mono_hz = 160          # anchored hall bass (40-125 Hz S/M -14.3 dB)
+highpass_hz = 42
+hf_corner_hz = 18000       # airy condensers
+presence_hz = 2600
+presence_db = 1.0          # gentle clarity without harshness
+presence_q = 0.8
+
+[preset.hall.room]
+rt60_s = 1.15              # fitted to Sinister church-hall stop decay (median 1.09 s, range 0.72-1.82 s)
+hf_damping_hz = 1600
+hf_rt60_ratio = 0.45       # fitted to Sinister HF/Mid decay damping (0.49)
+wet_db = -5.5              # enveloping hall bloom around the band without turning muddy
+default_send = 0.55        # balanced room feed when a score omits per-stem room_sends
+stereo_width = 0.55        # cohesive ORTF church-hall width (Sinister S/M -12.9 dB, r=+0.89)
+pan_coupling = 0.35
+tone_dbfs = -47            # living hall air (Sinister floor -40 to -54 dB, rumble-dominant)
+tone_hz = 200
+
+[preset.hall.send]
+kind = "spring"            # clean guitar / lead spring tank shimmer
+rt60_s = 1.35
+hf_rt60_ratio = 0.60
+predelay_ms = 18.0
+wet_db = -14.0
+width = 0.55
+hp_hz = 280
+lp_hz = 4400
+default_level = 0.22
+
+[preset.hall.tape]
+operating_level_dbfs = -17.5  # open 1996 analogue master (Sinister PLR 14.4 dB, LRA 7.8 LU)
+emphasis_hz = 3500
+emphasis_db = 2.5
+drive = 1.25                  # gentle transient rounding (P99.9/P95 1.63-1.81)
+asymmetry = 0.015
+comp_threshold_db = -18.0
+comp_ratio = 1.35
+comp_attack_ms = 35.0
+comp_release_ms = 300.0
+head_bump_hz = 68
+head_bump_db = 2.8            # warm low end (-6.5 dB re total on Sinister & Tigermilk)
+head_bump_q = 0.85
+lowpass_hz = 16000            # open studio bandwidth (Sinister 8-16 kHz -24.0 dB)
+hiss_dbfs = -78.0             # -60.5 dB rel operating level (clean tape under warm hall air)
+crosstalk_db = -38.0
+
+[preset.hall.wow]
+hz = 0.8
+cents = 0.6
+wander = 0.35
+wander_hz = 0.15
+
+[preset.hall.flutter]
+hz = 9.0
+cents = 0.3
+wander = 0.35
+wander_hz = 0.6

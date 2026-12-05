@@ -208,6 +208,199 @@ class NagraTests(unittest.TestCase):
         self.assertGreater(measured, 3)
         self.assertLess(measured, 12)
 
+    def test_mono_presets_render_byte_exact(self):
+        import hashlib, platform
+        rng = np.random.default_rng(42)
+        t = np.arange(SR * 2) / SR
+        s1 = 0.2 * np.sin(2 * np.pi * 220 * t) * np.exp(-0.5 * t)
+        s2 = 0.15 * np.sin(2 * np.pi * 550 * t) * np.exp(-0.8 * t)
+        ir = rng.normal(size=SR) * np.exp(-np.arange(SR) / SR * np.log(1000))
+        ir /= np.linalg.norm(ir)
+        cfg_base = nagra.load_config()
+        darwin_arm64 = {
+            None: "ea4a44169e30cb60d659bda71713b0e116de9c387d75e715abb67c803ec3cbd8",
+            "stage": "938c21ddfa0259cfb9917dc1efd60ac763dd7500c6638571003e0102a4b88802",
+            "basement": "ac78b1788162eb3daaf65e042d8a62cba912de318be228e7adc065adc9139c4a",
+        }
+        for preset, digest in darwin_arm64.items():
+            cfg = nagra.preset_config(cfg_base, preset)
+            y, _ = nagra.render(
+                [("a", s1), ("b", s2)],
+                {"A": {"distances": {"a": 1.2, "b": 2.5}}},
+                [], cfg, ir, 1969, SR,
+            )
+            # Direct mono path identity holds on every platform/BLAS.
+            direct_rng = np.random.default_rng(np.random.SeedSequence([1969, 0x7A9E]))
+            roll_ir = nagra.shape_room_ir(ir, cfg["room"].get("rt60_s"), SR)
+            rec = nagra.record(nagra.mic([s1, s2], [1.2, 2.5], cfg, roll_ir, direct_rng, SR), cfg, SR)
+            y_direct, _ = nagra.splice({"A": rec}, [], {"A": cfg}, direct_rng, SR)
+            np.testing.assert_array_equal(y, y_direct)
+            if sys.platform == "darwin" and platform.machine() == "arm64":
+                self.assertEqual(hashlib.sha256(y.tobytes()).hexdigest(), digest)
+            if preset == "stage":
+                ys = nagra.transfer_stereo(y, cfg["transfer"], SR)
+                if sys.platform == "darwin" and platform.machine() == "arm64":
+                    self.assertEqual(
+                        hashlib.sha256(ys.tobytes()).hexdigest(),
+                        "cab046389953de7001c08dce82300a877a62b0f3b11100207aa1c7e8abaebce6",
+                    )
+
+    def test_preset_names_lists_mono_and_stereo_presets(self):
+        names = nagra.preset_names()
+        for expected in ("stage", "basement", "four-track", "closet", "hall"):
+            self.assertIn(expected, names)
+
+    def test_stereo_presets_seed_reproducibility_and_width_ordering(self):
+        cfg_base = nagra.load_config()
+        sr = SR
+        t = np.arange(sr) / sr
+        s1 = 0.2 * np.sin(2 * np.pi * 330 * t) * np.exp(-0.4 * t)
+        s2 = 0.2 * np.sin(2 * np.pi * 660 * t) * np.exp(-0.5 * t)
+        stems = [("left_guitar", s1), ("right_piano", s2), ("center_bass", 0.2 * np.sin(2 * np.pi * 110 * t))]
+        roll = {"A": {"pans": {"left_guitar": -0.35, "right_piano": 0.35, "center_bass": 0.0}}}
+        widths = {}
+        for name in ("four-track", "closet", "hall"):
+            cfg = nagra.preset_config(cfg_base, name)
+            y1, rep = nagra.render(stems, roll, [], cfg, None, 1969, sr)
+            y2, _ = nagra.render(stems, roll, [], cfg, None, 1969, sr)
+            y3, _ = nagra.render(stems, roll, [], cfg, None, 1970, sr)
+            self.assertEqual(y1.ndim, 2)
+            self.assertEqual(y1.shape[1], 2)
+            self.assertTrue(np.all(np.isfinite(y1)))
+            self.assertEqual(rep["channels"], 2)
+            np.testing.assert_array_equal(y1, y2)
+            self.assertFalse(np.array_equal(y1, y3))
+            m = 0.5 * (y1[:, 0] + y1[:, 1])
+            s = 0.5 * (y1[:, 0] - y1[:, 1])
+            widths[name] = 10 * np.log10((np.dot(s, s) + 1e-30) / (np.dot(m, m) + 1e-30))
+        self.assertGreater(widths["closet"], widths["four-track"] + 2.0)
+        self.assertGreater(widths["closet"], widths["hall"] + 1.5)
+
+    def test_stereo_low_mono_centers_bass_without_collapsing_mids(self):
+        cfg = nagra.preset_config(nagra.load_config(), "closet")
+        cfg["room"]["wet_db"] = -300.0
+        cfg["room"]["tone_dbfs"] = None
+        cfg["tape"]["hiss_dbfs"] = -300.0
+        cfg["tape"]["crosstalk_db"] = -200.0
+        cfg["wow"]["cents"] = cfg["flutter"]["cents"] = 0.0
+        sr = SR
+        t = np.arange(sr) / sr
+        low = 0.2 * np.sin(2 * np.pi * 65 * t)
+        mid = 0.2 * np.sin(2 * np.pi * 800 * t)
+        roll = {"A": {"pans": {"bass": -0.5, "guitar": 0.5}}}
+        y, _ = nagra.render([("bass", low), ("guitar", mid)], roll, [], cfg, np.zeros((1, 2)), 7, sr)
+        m, s = 0.5 * (y[:, 0] + y[:, 1]), 0.5 * (y[:, 0] - y[:, 1])
+        # Bandpass 40-100 Hz vs 500-1200 Hz
+        lo_sos = nagra.butter_sos(2, [40, 100], "bandpass", sr)
+        hi_sos = nagra.butter_sos(2, [500, 1200], "bandpass", sr)
+        from scipy.signal import sosfilt
+        sm_lo = 10 * np.log10(np.sum(sosfilt(lo_sos, s) ** 2) / (np.sum(sosfilt(lo_sos, m) ** 2) + 1e-30))
+        sm_hi = 10 * np.log10(np.sum(sosfilt(hi_sos, s) ** 2) / (np.sum(sosfilt(hi_sos, m) ** 2) + 1e-30))
+        self.assertLess(sm_lo, sm_hi - 3.0)
+
+    def test_shape_room_ir_hf_damping_decays_highs_faster_than_mids(self):
+        sr = 24_000
+        rng = np.random.default_rng(11)
+        t = np.arange(sr * 3) / sr
+        ir = np.column_stack([rng.normal(size=len(t)), rng.normal(size=len(t))]) * np.exp(-t * np.log(1000) / 1.5)[:, None]
+        shaped = nagra.shape_room_ir(ir, rt60_s=1.2, sr=sr, hf_damping_hz=1800, hf_rt60_ratio=0.45)
+        from scipy.signal import sosfilt
+        lo = sosfilt(nagra.butter_sos(2, [300, 1400], "bandpass", sr), shaped[:, 0])
+        hi = sosfilt(nagra.butter_sos(2, [2500, 7000], "bandpass", sr), shaped[:, 0])
+
+        def measure_rt60(sig):
+            e = np.cumsum((sig ** 2)[::-1])[::-1]
+            db = 10 * np.log10(np.maximum(e / e[0], 1e-30))
+            mask = (db <= -5) & (db >= -25)
+            return -60 / np.polyfit(np.flatnonzero(mask) / sr, db[mask], 1)[0]
+
+        rt_lo = measure_rt60(lo)
+        rt_hi = measure_rt60(hi)
+        self.assertAlmostEqual(rt_lo, 1.2, delta=0.12)
+        self.assertLess(rt_hi, rt_lo * 0.65)
+
+    def test_plate_and_spring_sends_produce_distinct_finite_tails(self):
+        sr = 16_000
+        rng = np.random.default_rng(3)
+        plate = nagra.reverb_send_ir({"kind": "plate", "rt60_s": 1.0, "width": 0.2}, rng, sr)
+        spring = nagra.reverb_send_ir({"kind": "spring", "rt60_s": 1.0, "width": 0.6}, rng, sr)
+        none = nagra.reverb_send_ir({"kind": "none"}, rng, sr)
+        self.assertEqual(plate.shape[1], 2)
+        self.assertEqual(spring.shape[1], 2)
+        self.assertEqual(none.shape, (1, 2))
+        self.assertEqual(np.count_nonzero(none), 0)
+        self.assertTrue(np.all(np.isfinite(plate)) and np.all(np.isfinite(spring)))
+        self.assertAlmostEqual(np.sqrt(np.sum(plate ** 2) / 2), 1.0, places=5)
+        self.assertAlmostEqual(np.sqrt(np.sum(spring ** 2) / 2), 1.0, places=5)
+        with self.assertRaisesRegex(ValueError, "unknown reverb send kind"):
+            nagra.reverb_send_ir({"kind": "cathedral"}, rng, sr)
+
+    def test_four_track_compresses_peaks_more_than_hall(self):
+        sr = SR
+        t = np.arange(sr * 2) / sr
+        # Bursty percussive+tonal probe with loud and quiet sections
+        env = np.where(t < 1.0, 0.15, 0.65) * (1.0 + 3.0 * np.exp(-((t % 0.25) / 0.015)))
+        sig = env * np.sin(2 * np.pi * 440 * t)
+        cfg_base = nagra.load_config()
+        crests = {}
+        for name in ("four-track", "hall"):
+            cfg = nagra.preset_config(cfg_base, name)
+            y, _ = nagra.render([("probe", sig)], {"A": {}}, [], cfg, np.zeros((1, 2)), 9, sr)
+            mono = 0.5 * (y[:, 0] + y[:, 1])
+            rms = np.sqrt(np.mean(mono ** 2))
+            crests[name] = 20 * np.log10(np.max(np.abs(mono)) / (rms + 1e-20))
+        self.assertLess(crests["four-track"], crests["hall"] - 0.8)
+
+    def test_render_tape_stereo_ending_and_transfer_rejection(self):
+        import json, tempfile
+        from scipy.io import wavfile
+        from soundbench.scripts import render_tape
+        sr = SR
+        t = np.arange(sr * 3) / sr
+        tone = np.zeros(sr * 6, dtype=np.float32)
+        tone[: len(t)] = (0.2 * np.sin(2 * np.pi * 440 * t)).astype(np.float32)
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_p = Path(tmp)
+            stem_wav = tmp_p / "stem.wav"
+            wavfile.write(stem_wav, sr, (tone * (2 ** 31 - 1)).astype("<i4"))
+            out_wav = tmp_p / "out.wav"
+            manifest = {
+                "stems": [{"name": "guitar", "wav": str(stem_wav), "gain_db": 0.0, "pan": -0.4, "room_send": 0.4, "send": 0.5}],
+                "rolls": {"A": {}},
+                "changes": [],
+                "seed": 123,
+                "ir": None,
+                "preset": "closet",
+                "output": str(out_wav),
+                "ending": {"below_median_db": -35, "tail_s": 1.5, "hiss_fade_s": 0.5},
+            }
+            mpath = tmp_p / "m.json"
+            mpath.write_text(json.dumps(manifest))
+            render_tape.main([str(mpath)])
+            rate, pcm = wavfile.read(out_wav)
+            self.assertEqual(rate, sr)
+            self.assertEqual(pcm.ndim, 2)
+            self.assertEqual(pcm.shape[1], 2)
+            self.assertFalse(np.array_equal(pcm[:, 0], pcm[:, 1]))
+            # Transfer stereo layer is mono-only
+            manifest["transfer"] = True
+            mpath.write_text(json.dumps(manifest))
+            with self.assertRaisesRegex(ValueError, "mono tape presets"):
+                render_tape.main([str(mpath)])
+
+    def test_sunlit_targets_load_and_compare(self):
+        from soundbench.scripts import mix_targets
+        album = mix_targets.load_targets()
+        self.assertIn("bands_2000_4000_db", album)
+        for p in ("four-track", "closet", "hall"):
+            t = mix_targets.load_targets(preset=p)
+            self.assertIn("side_mid_db", t)
+            self.assertIn("lra_lu", t)
+        rows = mix_targets.compare_to_targets(
+            {"bands_40_125_db": -6.5, "low_side_mid_db": -12.0}, album
+        )
+        self.assertTrue(all(r["in_band"] for r in rows))
+
 
 if __name__ == "__main__":
     unittest.main()

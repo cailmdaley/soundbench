@@ -42,5 +42,5 @@ The playing sheet under `references/` documents each instrument's controls and p
 | `linn` | 36 | `default` | A procedural approximation of the LM-1 hits, not a ROM or sample set. |
 | `chimera` | 60 | singers `bass`, `baritone`, `tenor`, `alto`, `soprano` and their characters, in a `[singing]` block | An articulatory singer (branched airway, aerodynamic glottis) from the CHIMERA fork in `vendor/chimera`; build it with Cargo first. Bodies are provisional, not fitted singers. |
 
-The room, microphone and tape stage (`soundbench.scripts.models.nagra`, settings in `soundbench/rooms/nagra.toml`) is approved and plays on Era with its `stage` and `basement` presets.
-Its geometry, saturation and noise include unmeasured priors, and it ships no recorded impulse response.
+The room, microphone, reverb-send and tape stage (`soundbench.scripts.models.nagra`, settings in `soundbench/rooms/nagra.toml`, control sheet in `references/recording-chains/PLAYING.md`) provides mono presets `stage` and `basement` (approved, on Era) and stereo studio presets `four-track`, `closet` and `hall` (fitted to 1966–1996 indie/rock reference recordings; unreviewed).
+Its geometry, transport wow/flutter and internal plate/spring dispersion include documented priors; it ships no recorded impulse response (and synthesizes a diffused room tail when no IR is supplied).

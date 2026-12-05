@@ -10,4 +10,6 @@ The instrument source assignments and inferred recording chain do not establish 
 
 The parameters are MIT-licensed with the rest of the library; the source's terms cover its samples, none of which are included.
 
-`nagra.toml` sets the tape machine, microphones and room as physical and design priors checked against recording diagnostics; no impulse response or reference waveform is bundled.
+`nagra.toml` sets the tape machine, microphones, reverb sends and room parameters; no impulse response or reference waveform is bundled.
+The mono presets (`default`, `stage`, `basement`) use physical and design priors checked against recording diagnostics.
+The stereo presets (`four-track`, `closet`, `hall`) and `sunlit-targets.toml` are fitted to numerical spectral, stereo-width, loudness-range, saturation, noise-floor and decay statistics measured across 26 tracks of *The Velvet Underground & Nico* (1966), *The Velvet Underground* (1969 Closet Mix), *Tigermilk* (1996) and *If You're Feeling Sinister* (1996), with unmeasurable geometry, crosstalk and transport parameters set as documented priors. No reference audio is included.
