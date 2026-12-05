@@ -25,7 +25,7 @@ The renderer rejects notes outside the compass, missing note-offs and nonpositiv
 
 ## Dynamics
 
-Velocity sets the player's blowing pressure, and the fit pinned velocity 32 to the recordings' pp, 72 to mf and 112 to ff.
+Velocity sets the player's blowing pressure geometrically between the preset's two `pressure` values (`pressure[0]·(pressure[1]/pressure[0])^(velocity/127)`), so soft notes sit just above the threshold of speaking; the fit pinned velocity 32 to the recordings' pp, 72 to mf and 112 to ff.
 Every note of each compass speaks at velocities 32, 72 and 112 (the tests check each one, in every preset).
 Velocity changes both level and colour: there is no separate loudness knob inside the instrument.
 
@@ -33,7 +33,7 @@ Velocity changes both level and colour: there is no separate loudness knob insid
 
 | Score request | MIDI | Result |
 | --- | --- | --- |
-| Tongued note | A note that starts after the previous one ends | Breath rises over `attack_s` from silence; the oscillator starts from rest and takes a few cycles to speak. A short noise burst marks the tongue. |
+| Tongued note | A note that starts after the previous one ends | The tongue's release lets the breath in within a millisecond or so, then it settles over `attack_s`; a short noise burst marks the tongue. The trumpeter has already pitched the note, so the release starts the lips moving at that pitch (`tongue`, a fraction of blowing pressure) and the bore takes over within a few periods: 20–40 ms, as in the recordings. The clarinet and flute start from rest. |
 | Slur / legato | The next note starts before the previous note-off (overlap), or CC68 ≥ 64 with a gap of at most `slur_s` | Breath carries on; fingers, valves and lips move. The trumpet's lips glide over about 10 ms, so a lip slur between partials of one valve combination breaks over cleanly; a valve slur passes through a short transitional sound. |
 | Crescendo / diminuendo through a held note | CC2 (breath pressure), 96 nominal, 0–127 | Physical: louder *and* brighter, as a player's breath does. Very high values can overblow a flute or crack a high trumpet note. |
 | Written level arc without timbre change | CC11, 0 silent, 127 full | A 12-Hz-smoothed output level after the instrument. |

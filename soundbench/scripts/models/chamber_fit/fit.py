@@ -87,7 +87,9 @@ def losses(c, instrument, notes, tilt=None):
         model_h = np.maximum(np.array(m["harmonics"][:n]) + tilt*x, FLOOR)
         harm = float(np.mean((np.maximum(note["harmonics"][:n], FLOOR) - model_h)**2))
         valley = .25*(m["valley_db"]-note["valley_db"])**2 if m["valley_db"] is not None and note["valley_db"] is not None else 0.0
-        attack = 10*np.log(max(m["attack_s"], .01)/max(note["attack_s"], .01))**2 if note["attack_s"] is not None else 0.0
+        # Capped at a factor of three, so a recorded note that swells in doesn't pull every attack slower.
+        attack = 10*min(np.log(max(m["attack_s"], .01)/max(note["attack_s"], .01))**2, np.log(3)**2) \
+            if note["attack_s"] is not None else 0.0
         mf = level.get((note["pitch"], "mf"))
         step = .5*((m["rms_db"]-mf[1]) - (note["rms_db"]-mf[0]))**2 if mf and note["dynamic"] != "mf" else 0.0
         out.append(dict(pitch=note["pitch"], dynamic=note["dynamic"], spoke=True, cents=m["cents"], harm=harm,

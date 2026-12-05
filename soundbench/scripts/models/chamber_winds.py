@@ -164,11 +164,11 @@ def biquad_lowpass(hz, q, sr):
 
 
 def bell(c, sr):
-    """The bell's reflection: a low-pass whose gain never exceeds `bell_gain`, so the bore stays passive."""
+    """The bell's reflection: a low-pass whose gain never exceeds one, so the bell is passive."""
     b, a = biquad_lowpass(c["bell_hz"], c["bell_q"], sr)
     peak = np.abs(np.polyval(b[::-1], np.exp(-1j*np.linspace(0, np.pi, 4096))) /
                   np.polyval(a[::-1], np.exp(-1j*np.linspace(0, np.pi, 4096)))).max()
-    return b*c["bell_gain"]/peak, a
+    return b/peak, a
 
 
 def phase_delay(b, a, hz, sr):
@@ -182,9 +182,12 @@ def phase_delay(b, a, hz, sr):
 # --- Kernels --------------------------------------------------------------
 
 @njit(cache=True)
-def _brass(delay, lip_hz, mouth, seed, sr, lip_q, zeta, bb, ba, steep):
+def _brass(delay, lip_hz, mouth, seed, sr, lip_q, zeta, bb, ba, wall, steep):
     """Lip valve and equivalent-cone bore. Returns the bell's radiated (transmitted) wave.
 
+    The bell reflects low frequencies and radiates what it does not reflect,
+    so the radiated sound vanishes towards DC as a real bell's does; the bore's
+    walls keep `wall` of the reflected wave per round trip, and that loss is heat.
     `seed` is an extra force on the lips, as a fraction of mouth pressure.
     """
     size = 8192
@@ -202,6 +205,7 @@ def _brass(delay, lip_hz, mouth, seed, sr, lip_q, zeta, bb, ba, steep):
         r = bb[0]*a + bb[1]*xa1 + bb[2]*xa2 - ba[1]*ya1 - ba[2]*ya2
         xa2, xa1, ya2, ya1 = xa1, a, ya1, r
         out[i] = a - r
+        r *= wall
         # The open bore carries no static pressure back to the lips (unity-gain DC block).
         dcy = .99925*(r - dcx) + .9985*dcy
         dcx = r
@@ -330,7 +334,7 @@ def render(rows, seconds, c, instrument, controls=(), track_id=0):
         # lips moving at that pitch, and the bore takes over within a few periods.
         seed = c["tongue"]*p["tongue"]*np.sin(2*np.pi*np.cumsum(note_hz)/sr)
         audio = _brass(delay, note_hz*c["lip_ratio"]*bend, mouth, seed, sr, c["lip_q"], c["zeta"], bb, ba,
-                       c["steepening"])
+                       c["bell_gain"], c["steepening"])
     elif instrument == "clarinet":
         g = math.exp(-2*np.pi*c["loss_hz"]/sr)
         lb, la = np.array([c["loss_gain"]*(1-g), 0.0]), np.array([1.0, -g])
@@ -359,6 +363,8 @@ def render(rows, seconds, c, instrument, controls=(), track_id=0):
         jet_noise = c["jet_noise"]*wind_noise(rows, n, sr, c["seed"], track_id, 1, normal=True)
         jet_smooth = 1-np.exp(-2*np.pi*c["jet_lowpass"]*note_hz/sr)
         audio = _flute(delay, jet_delay, jet_smooth, speed, jet_noise, sr, c["jet_gain"], c["jet_offset"], lb, la)
+    # Far away, the pressure is the rate of change of the radiated flow (unit gain at 1 kHz).
+    audio = np.diff(audio, prepend=0.0) * sr/(2*np.pi*1000)
     if instrument == "trumpet":
         # A mute in the bell is a resonator: its transmission has peaks and troughs.
         for hz, db, q in c["mute"]:
