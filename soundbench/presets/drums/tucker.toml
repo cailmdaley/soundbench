@@ -1,0 +1,21 @@
+inherits = "default"
+
+# Standing, with mallets: a bass drum unmuffled and unported, a low floor tom,
+# a snare whose loose wires join only on the harder strokes. No cymbals.
+
+[kick]
+fundamental_hz = 58.0
+t60 = 0.7
+stick_ms = 4.5
+hardness = 0.1
+felt = 0.0
+port = 0.0
+
+[snare]
+stick_ms = 2.5
+snare_gain = 0.4
+snare_threshold = 0.04
+
+[toms]
+low_hz = 88.0
+t60 = 0.8

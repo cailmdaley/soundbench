@@ -216,6 +216,15 @@ recording_terms = "CC BY 4.0"
 relation = "Measurement/calibration; no waveform is bundled"
 
 [[sets]]
+name = "Drum kit, tucker"
+files = [
+    "drums/tucker.toml",
+]
+basis = "Hand-set, not fitted: mallets on an unmuffled, unported bass drum, a low floor tom and a loose-wired snare, a setting in the manner of Moe Tucker's standing mallet kit"
+sources = []
+limits = ""
+
+[[sets]]
 name = "Drum machines"
 files = [
     "linn/default.toml",
@@ -360,3 +369,113 @@ files = [
 basis = "Invented physical/design prior, not an imitation fit"
 sources = []
 limits = ""
+
+[[sets]]
+name = "Tambourine"
+files = [
+    "tambourine/default.toml",
+]
+basis = "Stochastic particle (PhISEM) jingle model with a settle threshold and a modal head; jingle and head resonances measured, collision dynamics, ring times, velocity laws and the jingles' colour fitted to concert-tambourine palm hits and shake rolls (pp, mf, ff; the ff hit and pp roll held out); the hand's push/pull lean measured from a player's eighth notes"
+limits = "No single shakes or taps among the fitted takes; the shake's level against rolls follows the shaker. Rolls sit about 5 dB hot against palm hits at mf and ff. Eighth-note strokes overlap more than the measured player's: at 160 BPM each rises a median 17 dB above the trough before it, the player's 35 dB (29 dB for the model at quarter = 116). The palm's head tone rings longer than the recording's early decay."
+
+[[sets.sources]]
+creator = "Lawrence Fritts; University of Iowa MIS"
+title = "Tambourine (tambourine1), normal strokes and shake rolls, pp/mf/ff"
+url = "https://theremin.music.uiowa.edu/sound%20files/MIS/Percussion/tambourines/tambourine1.shakeroll.mf.aif"
+recording_terms = "MIS page grants use in projects without restrictions; not asserted CC0"
+relation = "Measurement/calibration; no waveform is bundled"
+
+[[sets.sources]]
+creator = "radiopassiveboy"
+title = "Tambourine_Loop_80bpm.wav, Freesound 219269"
+url = "https://freesound.org/people/radiopassiveboy/sounds/219269/"
+recording_terms = "CC0 1.0"
+relation = "The hand's push/pull level and timing lean measured from it; no waveform is bundled"
+
+[[sets]]
+name = "Shaker"
+files = [
+    "shaker/default.toml",
+]
+basis = "Stochastic particle (PhISEM) bead model with a settle threshold; bead and shell resonances measured, collision dynamics, ring times and colour fitted to recorded shakes and fast rolls (every third shake held out), with the hand's push/pull lean measured from a shaker loop"
+limits = "A small bead shaker's single shakes and fast rolls; swirls and slaps are not modelled. Single shakes are shorter and sit about 8 dB hot against rolls."
+
+[[sets.sources]]
+creator = "Versilian Studios"
+title = "Versilian Community Sample Library (VCSL), Shaker, Small: shakes and rolls"
+url = "https://github.com/sgossner/VCSL/tree/master/Idiophones/Struck%20Idiophones/Shaker%2C%20Small"
+recording_terms = "CC0 1.0"
+relation = "Measurement/calibration; no waveform is bundled"
+
+[[sets.sources]]
+creator = "Sycopation"
+title = "Shaker loop, Freesound 257483"
+url = "https://freesound.org/people/Sycopation/sounds/257483/"
+recording_terms = "CC0 1.0"
+relation = "The hand's push/pull level and timing lean measured from it; no waveform is bundled"
+
+[[sets]]
+name = "Handclaps"
+files = [
+    "handclaps/default.toml",
+]
+basis = "Clap model after Peltola et al. (2007), a cavity resonance and a skin slap; fitted to solo claps' spectrum and decay and to group claps' width"
+limits = "Each clapper's hand shape is drawn around one fitted resonance; clap styles are not separate gestures. The recordings' rooms are not separated from the claps."
+
+[[sets.sources]]
+creator = "stevielematt"
+title = "Handclaps, Freesound 707810 and 707811"
+url = "https://freesound.org/people/stevielematt/sounds/707810/"
+recording_terms = "CC0 1.0"
+relation = "Measurement/calibration; no waveform is bundled"
+
+[[sets.sources]]
+creator = "DCphotofilm"
+title = "Handclaps, Freesound 456800"
+url = "https://freesound.org/people/DCphotofilm/sounds/456800/"
+recording_terms = "CC0 1.0"
+relation = "Measurement/calibration; no waveform is bundled"
+
+[[sets.sources]]
+creator = "Yuval"
+title = "Handclaps, Freesound 197435"
+url = "https://freesound.org/people/Yuval/sounds/197435/"
+recording_terms = "CC0 1.0"
+relation = "Measurement/calibration; no waveform is bundled"
+
+[[sets.sources]]
+creator = "Versilian Studios"
+title = "Versilian Community Sample Library (VCSL), Claps: Clap_rr2"
+url = "https://github.com/sgossner/VCSL/blob/master/Idiophones/Struck%20Idiophones/Claps/Clap_rr2.wav"
+recording_terms = "CC0 1.0"
+relation = "Measurement/calibration; no waveform is bundled"
+
+[[sets]]
+name = "Glockenspiel"
+files = [
+    "glockenspiel/default.toml",
+]
+basis = "Modal steel-bar model; partial ratios, levels and decays, and the mallet click, fitted across the compass to plastic-mallet notes"
+limits = "Fitted at one dynamic (ff) with plastic mallets; the mallet contact and velocity response are design priors. The click's onset noise in the top octave stays 10–20 dB above the recordings'."
+
+[[sets.sources]]
+creator = "Lawrence Fritts; University of Iowa MIS"
+title = "Bells (glockenspiel), plastic mallet, ff (MIS Pitches, 2014)"
+url = "https://theremin.music.uiowa.edu/sound%20files/MIS%20Pitches%20-%202014/Percussion/Bells/bells.plastic.ff.stereo.zip"
+recording_terms = "MIS page grants use in projects without restrictions; not asserted CC0"
+relation = "Measurement/calibration; no waveform is bundled"
+
+[[sets]]
+name = "Celesta"
+files = [
+    "celesta/default.toml",
+]
+basis = "Modal steel-bar model with dampers; partial ratios, levels and decays, and the action's noise, fitted across the compass to a sampled celesta"
+limits = "One instrument at one dynamic; the hammer contact, velocity response and damper release are design priors (the contact's velocity law takes the stiffness exponent of piano-hammer felt). The action's noise is measured over the recording's room floor."
+
+[[sets.sources]]
+creator = "Neil Bickford"
+title = "A Sampled Celesta"
+url = "https://gitlab.com/api/v4/projects/18547990/repository/files/Celeste%20Samples%20Source%20-%20H4n%20Pro.wav/raw?ref=main&lfs=true"
+recording_terms = "CC0 1.0"
+relation = "Measurement/calibration; no waveform is bundled"

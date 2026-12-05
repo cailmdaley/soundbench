@@ -1,0 +1,33 @@
+instrument = "celesta"
+
+[engine]
+sample_rate = 48000
+seed = 1880
+tail_seconds = 4.0
+output_gain = 0.1207
+
+[bar]
+tuning_cents = 2.0
+shear = 3.9146786339284305e-21
+ratios = [2.684167638967804, 5.23733248132977, 5.281598174800276]
+ratio_exponents = [-0.004635649208572732, 0.442718542770053, 0.03722230364052826]
+levels_db = [-27.845776332280632, -49.77539598230261, -21.23087969711596]
+level_slopes_db = [0.643102753811312, 12.0, 3.2435646921759003]
+decays_db = [113.1441877020391, 10.532894170413723, 124.1055709980731]
+decay_slopes = [0.3318534840547784, 1.7983149934222677, -0.3026427292821021]
+lowest = [90, 93, 60]
+highest = [108, 108, 84]
+fundamental_sigma0 = 0.03858025344485947
+fundamental_decay = 15.259069335932221
+fundamental_exponent = 0.35843081451596237
+
+[mallet]
+contact_ms = 0.8
+hardness = 0.45
+velocity_exponent = 1.3
+click_db = 18.43856939821958
+click_ms = 23.16266666666667
+click_hz = 300.0
+
+[damper]
+release_s = 0.12

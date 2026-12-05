@@ -1,0 +1,21 @@
+instrument = "handclaps"
+
+[engine]
+sample_rate = 48000
+seed = 1998
+tail_seconds = 0.5
+output_gain = 7.219
+
+[claps]
+clappers = 4
+frequency_hz = 929.869718396994
+spread_cents = 300.0
+variation_cents = 797.6262023402593
+q = 5.799014419469314
+q_spread = 0.3
+burst_ms = 1.3454865718294498
+slap_gain = 1.2185517109532313
+slap_hz = 1219.8826296726186
+timing_ms = 22.0
+level_db = 2.0
+velocity_exponent = 1.5

@@ -37,6 +37,11 @@ RENDERERS = {
     "tr808-bass": (ROOT / "scripts/render_drum_machine.py", "tr808-bass"),
     "tr909": (ROOT / "scripts/render_drum_machine.py", "tr909"),
     "linn": (ROOT / "scripts/render_drum_machine.py", "linn"),
+    "tambourine": (ROOT / "scripts/render_shaken_struck.py", "tambourine"),
+    "shaker": (ROOT / "scripts/render_shaken_struck.py", "shaker"),
+    "handclaps": (ROOT / "scripts/render_shaken_struck.py", "handclaps"),
+    "glockenspiel": (ROOT / "scripts/render_shaken_struck.py", "glockenspiel"),
+    "celesta": (ROOT / "scripts/render_shaken_struck.py", "celesta"),
 }
 # Models that sing a [singing] block; its marks are routed to each by part.
 SINGERS = {"chimera"}
