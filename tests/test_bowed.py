@@ -140,15 +140,31 @@ def test_long_note_turns_cover_full_duration_and_preserve_slur_direction():
     c = config('viola', 'drone')
     notes, _ = fiddle.plan([dict(time=0, off=400., pitch=62, velocity=90, string=2)], 401., c, 1)
     assert notes[0]['strokes'][-1] > 350.
+    # Simultaneous strings with odd or even turn counts share initial bow direction regardless of row order.
+    for dur, expected_parity in ((6., 1), (10., 0)):
+        pair = [dict(time=0, off=dur, pitch=62, velocity=90, string=2),
+                dict(time=0, off=dur, pitch=69, velocity=90, string=1)]
+        for ordered in (pair, list(reversed(pair))):
+            planned, _ = fiddle.plan(ordered, dur+1., c, 1)
+            assert len(planned[0]['strokes']) % 2 == expected_parity
+            assert planned[0]['direction'] == planned[1]['direction']
     c_cello = config('cello')
     # One stroke turn inside the first note flips bow direction; a following slur continues in that direction.
     first, _ = fiddle.plan([dict(time=0, off=6., pitch=50, velocity=90, string=2, stroke_seconds=3.5)], 8., c_cello, 1)
     assert len(first[0]['strokes']) == 1
+    turn_t = first[0]['strokes'][0]
     rows = [dict(time=0, off=6., pitch=50, velocity=90, string=2, stroke_seconds=3.5),
             dict(time=6., off=7.5, pitch=52, velocity=90, string=2, slur=True, stroke_seconds=0.)]
     _, _, speed, *_ = fiddle.controls(rows, 8., c_cello, 1)
     before, after = float(speed[1, round(5.8*SR)]), float(speed[1, round(6.2*SR)])
     assert before != 0. and np.sign(before) == np.sign(after)
+    # Staggered onsets before vs after the turn reverse from the bow's direction at onset time, not the future direction.
+    pre_stag, _ = fiddle.plan([dict(time=0, off=6., pitch=50, velocity=90, string=2, stroke_seconds=3.5),
+                               dict(time=max(.5, turn_t-1.), off=6., pitch=57, velocity=90, string=1, stroke_seconds=0.)], 7., c_cello, 1)
+    assert pre_stag[1]['direction'] == -pre_stag[0]['direction']
+    post_stag, _ = fiddle.plan([dict(time=0, off=6., pitch=50, velocity=90, string=2, stroke_seconds=3.5),
+                                dict(time=min(5.5, turn_t+1.), off=6., pitch=57, velocity=90, string=1, stroke_seconds=0.)], 7., c_cello, 1)
+    assert post_stag[1]['direction'] == pre_stag[0]['direction']
 
 
 @pytest.mark.parametrize('instrument, pitch', [('viola', 48), ('viola', 62), ('cello', 36), ('cello', 50)])

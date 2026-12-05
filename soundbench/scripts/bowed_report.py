@@ -81,14 +81,14 @@ def write(out, instrument, notes, real, model, audio, metrics):
             lines.append(f"- soft to loud, change in spectral tilt: real {d['real_tilt_shift_db_per_octave']:.2f} dB/oct, model {d['model_tilt_shift_db_per_octave']:.2f} "
                          f"(IQR {d['model_iqr'][0]:.2f} to {d['model_iqr'][1]:.2f}) at `dynamics_position` {d['position']}")
         lines.append('')
-    lines += ['## Held-out notes', '', '| note | kind | HNR real / model (dB) | attack real / model (s) | tilt real / model (dB/oct) | vibrato real / model (Hz, cents, delay s) |',
+    lines += ['## Held-out notes', '', '| note | kind | HNR real / model (dB) | attack real / model (s) | tilt real / model (dB/oct) | vibrato real / model (Hz, cents) |',
               '|---|---|---|---|---|---|']
     for n in held:
         r, m = summary(real[n['key']]), summary(model[n['key']])
         if n['kind'] == 'pizz':
             lines.append(f"| {n['key']} | pizz | | | {r['attack_tilt']:.1f} / {m['attack_tilt']:.1f} | T60 median {r['t60_median'] or 0:.2f} / {m['t60_median'] or 0:.2f} s |")
             continue
-        vib = lambda v: f"{v['rate']:.1f}, {v['depth']:.0f}, {v['delay']:.2f}" if v and not math.isnan(v['rate']) else 'none'
+        vib = lambda v: f"{v['rate']:.1f}, {v['depth']:.0f}" if v and not math.isnan(v['rate']) else 'none'
         lines.append(f"| {n['key']} | {n['dynamic']} | {r['hnr']:.1f} / {m['hnr']:.1f} | {r['attack']:.3f} / {m['attack']:.3f} | {r['tilt']:.1f} / {m['tilt']:.1f} | {vib(r['vibrato'])} / {vib(m['vibrato'])} |")
     lines.append('')
     for n in held:

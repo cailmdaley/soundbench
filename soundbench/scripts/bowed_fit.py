@@ -106,7 +106,7 @@ def pitch_track(y, f0, hop=.01, window=.046):
 
 
 def vibrato(times, cents):
-    """Rate (Hz), depth (cents, peak), delay and ramp (s) of a pitch track's vibrato."""
+    """Rate (Hz) and peak depth (cents) of a pitch track's settled vibrato."""
     rate = 1/(times[1]-times[0])
     bad = np.isnan(cents)
     cents = np.interp(times, times[~bad], cents[~bad])
@@ -114,13 +114,9 @@ def vibrato(times, cents):
     strength = np.abs(hilbert(band))
     settled = np.median(strength[len(strength)//2:])
     f, power = periodogram(band[len(band)//3:], rate, nfft=4096)
-    smooth = np.convolve(strength, np.ones(9)/9, mode='same')
     if settled < 2:
-        return dict(rate=float('nan'), depth=float(settled), delay=float('nan'), ramp=float('nan'))
-    t10 = times[np.argmax(smooth > .1*settled)]
-    t90 = times[np.argmax(smooth > .9*settled)]
-    return dict(rate=float(f[np.argmax(power*((f > 3) & (f < 9)))]), depth=float(settled),
-                delay=float(t10), ramp=float(max(.01, t90-t10)))
+        return dict(rate=float('nan'), depth=float(settled))
+    return dict(rate=float(f[np.argmax(power*((f > 3) & (f < 9)))]), depth=float(settled))
 
 
 def attack_time(y):

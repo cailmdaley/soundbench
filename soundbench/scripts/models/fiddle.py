@@ -413,8 +413,11 @@ def plan(rows, seconds, config, owners, player=True):
     opens = c['strings']['open_midi']
     end = np.zeros(4)
     directions = np.ones(4)
-    # One fiddle, one bow: strokes that start together share its direction.
-    bow, stroke_start = 1., -1.
+    # One fiddle, one bow: strokes that start together share its direction, and
+    # long-note turns flip the bow at their own timestamps rather than at onset.
+    bow, stroke_start, bow_turns = 1., -1., []
+    def bow_at(t):
+        return bow*(-1. if sum(turn <= t+1e-6 for turn in bow_turns) % 2 else 1.)
     assignment, notes = [], []
     rng = np.random.default_rng(c['engine']['seed'])
     ordered = sorted(rows, key=lambda r: r['time'])
@@ -452,10 +455,10 @@ def plan(rows, seconds, config, owners, player=True):
         # A connected bow change: the previous stroke on this string ends as this begins.
         joined = not slur and not crossing and end[s] > 0 and abs(end[s]-row['time']) <= .015
         if crossing:
-            directions[s] = bow
+            directions[s] = bow_at(row['time'])
         elif not slur:
             if abs(stroke_start-row['time']) > .015:
-                bow, stroke_start = -bow, row['time']
+                bow, stroke_start, bow_turns = -bow_at(row['time']), row['time'], []
             directions[s] = bow
         end[s] = row['off']
         assignment.append({'time': row['time'], 'pitch': row['pitch'], 'string': s+1, 'owner': owner, 'slur': slur, 'crossing': crossing})
@@ -515,7 +518,10 @@ def plan(rows, seconds, config, owners, player=True):
         start_direction = directions[s]
         if len(strokes) % 2:
             directions[s] = -directions[s]
-            bow = directions[s]
+        if strokes and (not bow_turns or abs(row['time']-stroke_start) <= .015):
+            turns = [row['time']+x for x in strokes]
+            if len(turns) > len(bow_turns):
+                bow_turns = turns
         next_row = following[row_index]
         phrase_end = bool(row.get('phrase_end', next_row is None or next_row['time'] > row['off']+.25))
         continued = bool(next_row and next_row.get('slur', False) and abs(next_row['time']-row['off']) <= .015)
