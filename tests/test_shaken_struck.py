@@ -245,20 +245,47 @@ class BarTests(unittest.TestCase):
         self.assertEqual(bars.damper_times(rows[:1], [(.5, 64, 127), (.5, 64, 0)], 4.), [1.])
         self.assertEqual(bars.damper_times(rows[:1], [(.5, 64, 0), (.5, 64, 127), (3., 64, 0)], 4.), [3.])
 
+    def test_a_key_has_one_damper(self):
+        # Released under the pedal, struck again and held: the pedal's lift
+        # leaves the first vibration ringing until the key comes up.
+        rows = [note(72, 100, 0., .3), note(72, 30, .4, 1.2)]
+        self.assertEqual(bars.damper_times(rows, [(0., 64, 127), (.6, 64, 0)], 4.), [1.2, 1.2])
+        # Without the pedal, a release while the key is struck again waits for that strike's release.
+        self.assertEqual(bars.damper_times([note(72, 90, 0., .6), note(72, 90, .3, .9)], [], 4.), [.9, .9])
+        # Another key holds nothing.
+        self.assertEqual(bars.damper_times([note(72, 90, 0., .6), note(73, 90, .3, .9)], [], 4.), [.6, .9])
+
+    def test_midi_keeps_the_order_of_events_at_one_instant(self):
+        for pedal_first, falls in ((True, [2.]), (False, [1.])):
+            midi = mido.MidiFile(ticks_per_beat=480)
+            track = mido.MidiTrack()
+            midi.tracks.append(track)
+            track.append(mido.MetaMessage("set_tempo", tempo=500000, time=0))
+            track.append(mido.Message("note_on", note=72, velocity=90, time=0))
+            first, second = mido.Message("control_change", control=64, value=127), mido.Message("note_off", note=72)
+            if not pedal_first:
+                first, second = second, first
+            track += [first.copy(time=960), second.copy(time=0), mido.Message("control_change", control=64, value=0, time=960)]
+            rows, pedal = gestures(midi, 0)
+            with self.subTest(pedal_first=pedal_first):
+                self.assertEqual(bars.damper_times(rows, pedal, 4.), falls)
+
     def test_repeated_and_overlapping_notes(self):
         for instrument, pitch in (("glockenspiel", 88), ("celesta", 76)):
             c = bars.load_config(instrument)
             one = bars.render([note(pitch, 90, 0., .6)], 2., c)
             with self.subTest(instrument=instrument):
                 np.testing.assert_array_equal(bars.render([note(pitch, 90, 0., .6)], 2., c), one)
-                # A second stroke while the first still sounds adds to it (same bar and a neighbour).
+                # A second stroke while the first still sounds adds to it (a neighbour,
+                # and the same bar, whose first vibration then rings until the key comes up).
                 for other in (pitch, pitch+1):
                     two = bars.render([note(pitch, 90, 0., .6), note(other, 90, .3, .9)], 2., c)
                     np.testing.assert_array_equal(one[:int(.29*SR)], two[:int(.29*SR)])
                     after = slice(int(.32*SR), int(.55*SR))
                     self.assertGreater(level_db(two[after]), level_db(one[after])+3)
+                    first = bars.render([note(pitch, 90, 0., .9 if other == pitch else .6)], 2., c)
                     alone = bars.render([note(other, 90, .3, .9)], 2., c)
-                    np.testing.assert_allclose(two, one+alone, atol=1e-12)
+                    np.testing.assert_allclose(two, first+alone, atol=1e-12)
 
     def test_seeded(self):
         for instrument in BARS:
@@ -283,7 +310,7 @@ class RouteTests(unittest.TestCase):
         track.append(mido.Message("note_off", note=62, time=480))
         rows, pedal = gestures(midi, 0)
         self.assertEqual([(r["time"], r["off"], r["velocity"]) for r in rows], [(0., 1., 80), (.5, 1.5, 100)])
-        self.assertEqual(pedal, [(1., 64, 127)])
+        self.assertEqual(pedal, [(1., 64, 127, 4)])
 
     def test_settings_override_and_refuse_unknown_options(self):
         c, _, _ = selected_config("handclaps", {"handclaps_model": {"clappers": 9, "timing_ms": 5, "output_gain": .2}})

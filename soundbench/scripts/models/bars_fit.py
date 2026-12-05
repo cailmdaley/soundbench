@@ -8,7 +8,8 @@ unmarked, every third note by pitch is. For
 each note the fitter measures the spectral peaks of its first 150 ms (ratio
 to the fundamental, level relative to it) and each peak's decay. Peaks are
 linked across neighbouring notes into branches, and the strongest branches
-become the model's partials. The fit then sets the branch laws (a shared
+become the model's partials, each sounding over the pitches where it was
+measured (three semitones beyond). The fit then sets the branch laws (a shared
 Timoshenko shear with each branch's base ratio and power-law exponent; a
 level line per branch), the fundamental's and partials' loss laws, and the
 click's level. It writes preset.toml, report.json and figure.png; a note's
@@ -206,7 +207,11 @@ def main(argv=None):
     bar = c["bar"]
     bar.update(shear=float(law["shear"]), ratios=[float(v) for v in law["R"]], ratio_exponents=[float(v) for v in law["e"]],
                levels_db=levels, level_slopes_db=slopes, decays_db=decays, decay_slopes=decay_slopes,
-               fundamental_sigma0=fd[0], fundamental_decay=fd[1], fundamental_exponent=fd[2])
+               fundamental_sigma0=fd[0], fundamental_decay=fd[1], fundamental_exponent=fd[2],
+               # A branch sounds where it was measured, and up to three semitones (the
+               # held-out spacing) beyond its outermost notes.
+               lowest=[max(bars.COMPASS[a.instrument][0], branches[b][0][0]-3) for b in kept],
+               highest=[min(bars.COMPASS[a.instrument][1], branches[b][-1][0]+3) for b in kept])
     fit_click(train, c)
     evaluate(notes, c)
     def summary(group):
@@ -266,7 +271,12 @@ def click_features(y, f1, hz, frame=.01, frames=15):
 
 
 def fit_click(notes, c):
-    """Set the click's level, duration and corner to the recordings' onset noise."""
+    """Set the click's level, duration and corner to the recordings' onset noise.
+
+    The 10-ms frames can't resolve a click shorter than about 2 ms (the next
+    frame holds only modal leakage), and the centroid above 500 Hz barely moves
+    with a corner below 500 Hz: a fit that ends at either limit has measured the
+    click's energy, not its shape."""
     m = c["mallet"]
     cfg = {**c, "bar": {**c["bar"], "tuning_cents": 0.}}
     reals = []
@@ -356,7 +366,7 @@ def figure(path, notes, c):
                 if e["decay_err"] is not None:
                     ax[2].scatter(n["pitch"], 60/model["t60"][mode]-e["decay_err"], **kw)
     ax[0].set(yscale="log", xlabel="MIDI", ylabel="partial / fundamental", title="ratio (grey: every peak; colour: matched; hollow: held out; bars: model)")
-    ax[1].set(xlabel="MIDI", ylabel="dB re fundamental, first 150 ms", title="partial levels")
+    ax[1].set(xlabel="MIDI", ylabel="dB re fundamental at the strike", title="partial levels")
     ax[2].set(yscale="log", xlabel="MIDI", ylabel="decay dB/s", title="decay (black: fundamental)")
     plt.tight_layout()
     plt.savefig(path, dpi=100)

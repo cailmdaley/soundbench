@@ -13,7 +13,7 @@ group clapping, segmented into claps here.
 The fit has two stages. The resonances are measured: the jingles' (or the
 shell's) modes are the strongest peaks above 1.5 kHz of the takes' smoothed
 spectrum from 100 to 500 ms, with each peak's decay; a tambourine's head modes
-are the strongest peaks below 1.5 kHz of its palm strokes. The collision
+are the strongest peaks below 1.5 kHz of its palm strokes from 20 to 200 ms. The collision
 dynamics are then fitted by rendering every training take and matching the
 recordings' band envelopes (above and below 1.5 kHz, 5-ms frames) and the
 graininess of the high band (the spread of its 1-ms level), which sets the
@@ -52,11 +52,13 @@ def align(y, seconds=1.2):
     """The gesture from 20 ms before its onset, `seconds` long.
 
     The onset is where the 10-ms level above 1.5 kHz first comes within 20 dB
-    of its peak: handling noise below that doesn't count. Recordings and the
-    model's renders are aligned the same way (a silent render from its start)."""
+    of its peak: handling noise below that doesn't count. A recording trimmed
+    closer than 20 ms before its onset is padded with silence. Recordings and
+    the model's renders are aligned the same way (a silent render from its start)."""
     frames = np.sqrt(np.maximum(uniform_filter1d(sosfiltfilt(HIGH, y)**2, 480), 0))
     onset = int(np.argmax(frames >= frames.max()*.1))
-    y = y[max(0, onset-int(.02*SR)):]
+    lead = int(.02*SR)
+    y = np.r_[np.zeros(max(0, lead-onset)), y[max(0, onset-lead):]]
     return np.r_[y, np.zeros(max(0, int(seconds*SR)-len(y)))][:int(seconds*SR)]
 
 
@@ -103,7 +105,7 @@ def features(y):
     return dict(high=hi, low=lo, grain=graininess(y), shape=shape, tonality=tonality)
 
 
-def smoothed_spectrum(y, start=.1, end=.5):
+def smoothed_spectrum(y, start, end):
     seg = y[int(start*SR):int(end*SR)]
     n = 1 << 16
     spec = np.abs(np.fft.rfft(seg*np.hanning(len(seg)), n))**2
@@ -118,7 +120,7 @@ def smoothed_spectrum(y, start=.1, end=.5):
     return freqs, 10*np.log10(out+1e-20)
 
 
-def band_decay(y, f, start=.1, end=.5):
+def band_decay(y, f, start, end):
     """dB/s decay of a third-of-a-semitone band around f."""
     sos = butter(2, [f*2**(-1/24), min(f*2**(1/24), .49*SR)], "bandpass", fs=SR, output="sos")
     e = envelope(y, sos, .01)
@@ -127,9 +129,10 @@ def band_decay(y, f, start=.1, end=.5):
     return float(-np.polyfit(t[use], e[use], 1)[0])
 
 
-def resonances(ys, lo_hz, hi_hz, count):
-    """Strongest smoothed-spectrum peaks in a range: frequencies, t60 seconds, amplitude weights."""
-    spectra = [smoothed_spectrum(y) for y in ys]
+def resonances(ys, lo_hz, hi_hz, count, start=.1, end=.5):
+    """Strongest smoothed-spectrum peaks in a range, measured from `start` to `end` seconds
+    of each take: frequencies, t60 seconds, amplitude weights."""
+    spectra = [smoothed_spectrum(y, start, end) for y in ys]
     freqs = spectra[0][0]
     mean = 10*np.log10(np.mean([10**(s/10) for _, s in spectra], axis=0))
     band = (freqs > lo_hz) & (freqs < hi_hz)
@@ -142,7 +145,7 @@ def resonances(ys, lo_hz, hi_hz, count):
     empty = [x for lo, hi, x in zip(EDGES, EDGES[1:], centres) if lo >= lo_hz and hi <= hi_hz and not any(lo <= freqs[i] < hi for i in peaks)]
     peaks = sorted(list(peaks)+[int(round(x/freqs[1])) for x in empty])
     f = freqs[peaks]
-    decay = np.array([np.median([band_decay(y, x) for y in ys]) for x in f])
+    decay = np.array([np.median([band_decay(y, x, start, end) for y in ys]) for x in f])
     t60 = np.clip(60/np.maximum(decay, 1), .005, 2.)
     # A mode's radiated energy goes as weight^2 * t60.
     power = 10**(mean[peaks]/10)
@@ -151,7 +154,7 @@ def resonances(ys, lo_hz, hi_hz, count):
 
 
 PARAMS = {  # name: (section, key, log-scaled, lower, upper)
-    "rate": ("particles", "rate", True, 100., 200000.),
+    "rate": ("particles", "rate", True, 100., 1e6),
     "decay_ms": ("particles", "decay_ms", True, 3., 400.),
     "rest": ("particles", "rest", True, 1e-5, 1.),
     "ring": ("particles", "t60", True, .005, 3.),
@@ -264,7 +267,8 @@ def main(argv=None):
     names = ["rate", "decay_ms", "rest", "ring", "spread_cents", "stroke_ms", "velocity_exponent"]
     if a.instrument == "tambourine":
         palms = [audio[i] for i in train if takes[i]["pitch"] == 61]
-        hf, ht, hw = resonances(palms, 80, 1500, 6)
+        # The head's own ring, before the recordings' room and handling floor.
+        hf, ht, hw = resonances(palms, 80, 1500, 6, .02, .2)
         c["head"].update(frequencies=hf, t60=ht, weights=hw)
         names += ["head_gain", "jingle_energy", "palm_ms", "palm_velocity_exponent", "head_ring"]
     else:
@@ -369,7 +373,9 @@ def clap_features(y):
         smooth = uniform_filter1d(10*np.log10(bands+1e-20), 2)
         peaks.append(np.sqrt(edges[np.argmax(smooth)]*edges[np.argmax(smooth)+1]))
         env = 10*np.log10(uniform_filter1d(y[i:i+int(.1*SR)]**2, 96)+1e-14)
-        t20.append(np.argmax(env < env[0]-20)/SR*1000)
+        # A clap that hasn't fallen 20 dB in the 100-ms window counts as 100 ms.
+        below = env < env[0]-20
+        t20.append((np.argmax(below) if below.any() else len(env))/SR*1000)
         # How long the clap stays within 10 dB of its peak (1-ms level): one pair of
         # hands, a few ms; a group whose hands land apart, longer.
         level = 10*np.log10(uniform_filter1d(y[max(0, i-int(.04*SR)):i+int(.04*SR)]**2, 48)+1e-14)

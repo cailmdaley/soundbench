@@ -26,15 +26,18 @@ ENGINES = {"tambourine": shaken, "shaker": shaken, "handclaps": shaken, "glocken
 
 
 def gestures(midi, index):
-    """Notes paired FIFO with their releases, and the track's sustain pedal (CC64)."""
+    """Notes paired FIFO with their releases, and the track's sustain pedal (CC64).
+
+    Each release and pedal change carries its place in the track, so events at
+    one instant keep their order."""
     tempo = TempoMap(midi)
     active = defaultdict(deque)
     rows, pedal, tick = [], [], 0
-    for msg in midi.tracks[index]:
+    for seq, msg in enumerate(midi.tracks[index]):
         tick += msg.time
         t = tempo.seconds_at(tick)
         if msg.type == "control_change" and msg.control == 64:
-            pedal.append((t, 64, msg.value))
+            pedal.append((t, 64, msg.value, seq))
         elif msg.type == "note_on" and msg.velocity:
             row = dict(time=t, off=None, pitch=msg.note, velocity=msg.velocity)
             rows.append(row)
@@ -42,7 +45,7 @@ def gestures(midi, index):
         elif msg.type in ("note_off", "note_on"):
             if not active[msg.channel, msg.note]:
                 raise ValueError("note-off has no matching onset")
-            active[msg.channel, msg.note].popleft()["off"] = t
+            active[msg.channel, msg.note].popleft().update(off=t, off_seq=seq)
     if any(active.values()):
         raise ValueError("notes need explicit releases")
     return rows, pedal

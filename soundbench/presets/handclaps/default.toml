@@ -8,14 +8,14 @@ output_gain = 6.0
 
 [claps]
 clappers = 4
-frequency_hz = 1010.7447904183491
+frequency_hz = 929.869718396994
 spread_cents = 300.0
-variation_cents = 713.1768687385202
-q = 5.144095912470984
+variation_cents = 797.6262023402593
+q = 5.799014419469314
 q_spread = 0.3
-burst_ms = 1.6819393024875207
-slap_gain = 1.0900677520752595
-slap_hz = 1126.6306474955877
-timing_ms = 17.0
+burst_ms = 1.3454865718294498
+slap_gain = 1.2185517109532313
+slap_hz = 1219.8826296726186
+timing_ms = 22.0
 level_db = 2.0
 velocity_exponent = 1.5

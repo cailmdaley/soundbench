@@ -27,7 +27,7 @@ All keys select gestures; there are no keyswitches, pitch bends or CCs.
 
 All other keys fail.
 Velocity 1–127 is continuous above a threshold; the ranges above come from the model's level response, not from listening.
-Below the threshold a stroke doesn't lift the jingles and they stay silent: a shake below about velocity 26, a tap below about 50, and a roll below about 20; a palm below about 27 sounds the head alone.
+A stroke too soft to lift the jingles leaves them silent: a shake or roll below about velocity 4, a tap below about 13.
 The tap is much quieter than a shake at the same velocity.
 
 ## Push and pull

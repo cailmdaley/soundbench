@@ -91,9 +91,10 @@ def _collide(injection, keep, rest, rate, uniform, choice, size):
 
     Energy decays by `keep` per sample; above `rest`, collisions arrive at
     rate*sqrt(E) per second with a random size proportional to sqrt(E). A
-    sample whose expected count p exceeds one holds floor(p) collisions, one
-    more with probability frac(p); they sound together as one impulse of the
-    same total power (sqrt(count) times one collision's size).
+    sample holds a Poisson number of collisions (drawn by inverting its CDF at
+    the sample's uniform draw). Several in one sample strike different objects
+    with unrelated phases, so they sound as one impulse of the same total
+    power: sqrt(count) times one collision's size, on one object.
     """
     n = len(injection)
     at = np.empty(max(16, n//64), np.int64)
@@ -104,9 +105,16 @@ def _collide(injection, keep, rest, rate, uniform, choice, size):
     for i in range(n):
         energy = energy*keep+injection[i]
         root = math.sqrt(energy)
-        expected = rate*root/48000.
-        hits = math.floor(expected)+(uniform[i] < expected-math.floor(expected))
-        if energy > rest and hits > 0:
+        hits = 0
+        if energy > rest:
+            expected = rate*root/48000.
+            prob = math.exp(-expected)
+            cum = prob
+            while uniform[i] > cum and prob > 0.:
+                hits += 1
+                prob *= expected/hits
+                cum += prob
+        if hits > 0:
             if count == len(at):
                 at = np.concatenate((at, np.empty(len(at), np.int64)))
                 which = np.concatenate((which, np.empty(len(which))))

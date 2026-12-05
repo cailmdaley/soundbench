@@ -2,7 +2,8 @@
 
 Each bar is a set of damped modes: its fundamental and a few partials, each
 partial on a branch whose ratio to the fundamental changes smoothly along the
-compass. A branch's ratio is its thin-bar ratio R lowered by a Timoshenko
+compass, between its lowest and highest pitch (a branch measured only in the
+treble doesn't sound below it). A branch's ratio is its thin-bar ratio R lowered by a Timoshenko
 factor 1/sqrt(1 + shear (f1/1 kHz)(R-1)), which flattens the upper partials of
 short treble bars, and by a power law (f1/1 kHz)^-e for branches (such as
 torsion) whose ratio falls as the bar shortens. Each branch's level relative to
@@ -14,8 +15,8 @@ rolls off the partials through the contact's spectrum. The fundamental
 decays at sigma0 + a (f1/1 kHz)^p dB per second; each branch at its own
 rate times (f1/1 kHz)^q. The mallet or the celesta's action adds a short noise click.
 
-A celesta's dampers stop a bar at note-off unless the sustain pedal (CC64)
-holds it; a glockenspiel has none (release_s = 0) and rings on.
+A celesta's damper stops a bar once its key is up and the sustain pedal (CC64)
+is up; a glockenspiel has none (release_s = 0) and rings on.
 
 Mono, fixed gain, no normalization.
 """
@@ -36,11 +37,12 @@ COMPASS = {"glockenspiel": (72, 112), "celesta": (60, 108)}
 SCHEMA = {
     "engine": {"sample_rate", "seed", "tail_seconds", "output_gain"},
     "bar": {"tuning_cents", "shear", "ratios", "ratio_exponents", "levels_db", "level_slopes_db",
-            "decays_db", "decay_slopes", "fundamental_sigma0", "fundamental_decay", "fundamental_exponent"},
+            "decays_db", "decay_slopes", "lowest", "highest", "fundamental_sigma0", "fundamental_decay",
+            "fundamental_exponent"},
     "mallet": {"contact_ms", "hardness", "velocity_exponent", "click_db", "click_ms", "click_hz"},
     "damper": {"release_s"},
 }
-BRANCH_KEYS = ("ratios", "ratio_exponents", "levels_db", "level_slopes_db", "decays_db", "decay_slopes")
+BRANCH_KEYS = ("ratios", "ratio_exponents", "levels_db", "level_slopes_db", "decays_db", "decay_slopes", "lowest", "highest")
 
 
 def load_config(instrument, path=None):
@@ -82,7 +84,9 @@ def partials(pitch, c, velocity=REFERENCE_VELOCITY):
     rng = note_rng(c["engine"]["seed"], 0, 0., SR, pitch)
     f1 = 440*2**((pitch-69)/12 + rng.normal(0, b["tuning_cents"])/1200)
     x = f1/1000
-    R, e, level, slope, decay, decay_slope = (np.asarray(b[k], float) for k in BRANCH_KEYS)
+    R, e, level, slope, decay, decay_slope, lowest, highest = (np.asarray(b[k], float) for k in BRANCH_KEYS)
+    here = (lowest <= pitch) & (pitch <= highest)
+    R, e, level, slope, decay, decay_slope = R[here], e[here], level[here], slope[here], decay[here], decay_slope[here]
     ratio = R*x**(-e)/np.sqrt(1+b["shear"]*x*(R-1))
     f = f1*np.r_[1., ratio]
     db = np.r_[0., np.minimum(level+slope*math.log2(x), 3.)]
@@ -113,19 +117,42 @@ def strike(pitch, velocity, n, c, rng):
 
 
 def damper_times(rows, controls, seconds):
-    """When each bar's damper falls: at note-off, or when the pedal next lifts.
+    """When each strike's damper falls.
 
-    Pedal events keep their input order within a tick. A pedal change at the
-    note-off's own time comes after the note-off, as in a MIDI file.
+    A key has one damper. It falls once the key is up and the sustain pedal
+    (CC64) is up: at the strike's note-off, or later when the pedal lifts or
+    when a later strike of the same key, held at that moment, is released.
+    Events at one instant keep their order: a row's "off_seq" and a control's
+    optional fourth element place them in the MIDI stream; without them a
+    note-off comes before a pedal change at its time, as in a MIDI file
+    written from a note list.
     """
-    pedal = sorted(((t, v >= 64) for t, cc, v in controls if cc == 64), key=lambda p: p[0])
+    pedal = sorted(((t, cc_seq[0] if cc_seq else 1, i, v >= 64) for i, (t, cc, v, *cc_seq) in enumerate(controls) if cc == 64))
+
+    def down_at(key):
+        state = False
+        for t, seq, _, s in pedal:
+            if (t, seq) <= key:
+                state = s
+        return state
+
     falls = []
     for row in rows:
-        down = False
-        for t, state in pedal:
-            if t < row["off"]:
-                down = state
-        falls.append(row["off"] if not down else next((t for t, state in pedal if t >= row["off"] and not state), seconds))
+        key = (row["off"], row.get("off_seq", 0))
+        while True:
+            if down_at(key):
+                lift = next(((t, seq) for t, seq, _, s in pedal if (t, seq) > key and not s), None)
+                if lift is None:
+                    key = (seconds, 0)
+                    break
+                key = lift
+                continue
+            holders = [r for r in rows if r is not row and r["pitch"] == row["pitch"] and r["time"] <= key[0] < r["off"]]
+            if not holders:
+                break
+            first = min(holders, key=lambda r: (r["off"], r.get("off_seq", 0)))
+            key = (first["off"], first.get("off_seq", 0))
+        falls.append(key[0])
     return falls
 
 

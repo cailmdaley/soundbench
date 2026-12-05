@@ -25,9 +25,10 @@ Each bar carries a small tuning error of its own, the same every time it is stru
 | Soft / normal / bright stroke | Velocities about 30–60 / 60–95 / 95–127 | Continuous: a harder stroke is louder and brighter, because the hammer leaves the bar sooner and excites more of its upper partials; above about C6 the partials already lie past the contact's reach, and a harder stroke is mostly just louder. |
 | Damper release | Note-off | The damper falls and the note fades out over a short release. |
 | Sustain | CC64 ≥64 down, <64 up | Holds released notes until the pedal lifts; then their dampers fall. No half-pedal. |
-| Repeated note | Same key again | Adds a new strike; each strike is damped at its own note-off. |
+| Repeated note | Same key again | Adds a new strike to the bar. A key has one damper: it falls once the key is up and the pedal is up, so while a later strike of the same key is held, earlier strikes keep ringing. |
 
 The pedal applies to the whole track, across its channels.
+A pedal change and a note-off at the same instant take effect in the order the MIDI file lists them.
 LilyPond `\sustainOn` / `\sustainOff` emits the supported CC64 messages.
 Every note needs an explicit note-off; an unclosed note fails rendering.
 Low notes ring for several seconds under the pedal, the top octave for two or three.
