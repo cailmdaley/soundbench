@@ -44,7 +44,7 @@ MIX_DEFAULTS = {
     "tr808": (0.0, 0.0), "tr808-bass": (0.0, 0.0), "tr909": (0.0, 0.0), "linn": (0.0, 0.0),
 }
 # Instruments whose sustain mechanism is verified by tests/probes. Others use note-off extension.
-CC64_SUSTAIN = frozenset(("grand", "upright", "bass", "guitar", "banjo", "banjo-thumb", "electric-piano"))
+CC64_SUSTAIN = frozenset(("grand", "upright", "bass", "guitar", "banjo", "banjo-thumb", "electric-piano", "celesta"))
 
 
 def aliases(name: str) -> set[str]:

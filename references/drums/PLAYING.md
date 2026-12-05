@@ -9,7 +9,7 @@ The engine renders at 48 kHz, with fixed gain and a stereo close/overhead image.
 kit = { model = "drums", gain_db = 0, pan = 0 }
 
 [drums_model]
-preset = "default"                # or "open", "rock"
+preset = "default"                # or "open", "rock", "tucker" (mallets; keys 36, 41/43/45, 38)
 seed = 1974
 # output_gain = 0.32
 ```
@@ -17,6 +17,7 @@ seed = 1974
 The `default` preset is the short felt-muffled, ported funk kit.
 `open` has an unported, unmuffled, softer-beater kick with a longer decay.
 `rock` is the recording-fitted rock alternative; it isn't a validated funk or jazz kit.
+`tucker` is mallets on an unmuffled, unported bass drum, a low floor tom and a snare whose loose wires join only on harder strokes (they enter around velocity 50 and are near full strength by 70); play it with keys 36, 41/43/45 and 38, with no cymbals or hi-hat.
 Keep `pan = 0` to retain the internal image (hats left, ride/floor tom right, kick center).
 The room stage applies once to the mix; the Nagra tape stage deliberately mono-sums the kit at its room microphone.
 

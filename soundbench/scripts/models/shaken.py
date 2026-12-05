@@ -4,9 +4,12 @@ Tambourine and shaker follow Perry Cook's stochastic particle model (PhISEM).
 The hand's stroke puts kinetic energy into a set of loose objects (jingle pairs,
 beads). They collide at a rate proportional to the square root of that energy,
 each collision an impulse of random size proportional to the square root of the
-energy, and collisions and friction drain it with one time constant. Each
+energy, and collisions and friction drain it with one time constant. Once the
+energy falls below what it takes to lift the objects (`rest`), they settle and
+stop colliding, so a harder stroke rattles longer before it falls silent. Each
 collision rings the object it struck: a jingle pair is a small bank of plate
-modes, tuned slightly differently from its neighbours; beads ring the shell.
+modes, tuned slightly differently from its neighbours; a bead rings its own
+modes and the shell.
 The frame or shell also hears every collision, and a palm on the tambourine's
 head rings the head.
 
@@ -39,9 +42,9 @@ INSTRUMENTS = ("tambourine", "shaker", "handclaps")
 KEYS = {"tambourine": (60, 61, 62, 63), "shaker": (60, 62), "handclaps": (60,)}
 ENGINE = {"sample_rate", "seed", "tail_seconds", "output_gain"}
 HAND = {"stroke_ms", "pull_level", "pull_ms", "timing_ms", "level_db", "roll_hz", "velocity_exponent"}
-PARTICLES = {"objects", "rate", "decay_ms", "spread_cents", "frequencies", "t60", "weights",
+PARTICLES = {"objects", "rate", "decay_ms", "rest", "spread_cents", "frequencies", "t60", "weights",
              "shell_frequencies", "shell_t60", "shell_weights", "shell_gain"}
-HEAD = {"frequencies", "t60", "weights", "palm_ms", "gain", "jingle_energy", "tap_energy"}
+HEAD = {"frequencies", "t60", "weights", "palm_ms", "gain", "jingle_energy", "tap_energy", "velocity_exponent"}
 CLAPS = {"clappers", "frequency_hz", "spread_cents", "variation_cents", "q", "q_spread",
          "burst_ms", "slap_gain", "slap_hz", "timing_ms", "level_db", "velocity_exponent"}
 SCHEMA = {"tambourine": {"engine": ENGINE, "hand": HAND, "particles": PARTICLES, "head": HEAD},
@@ -80,21 +83,39 @@ def load_config(instrument, path=None):
 
 
 @njit(cache=True)
-def _collide(injection, keep, rate, objects, uniform, choice, size):
-    """Collision impulses per object from the energy the hand injects.
+def _collide(injection, keep, rest, rate, uniform, choice, size):
+    """Collisions (sample, object fraction, impulse) from the energy the hand injects.
 
-    Energy decays by `keep` per sample; collisions arrive at rate*sqrt(E) per
-    second with a random size proportional to sqrt(E).
+    Energy decays by `keep` per sample; above `rest`, collisions arrive at
+    rate*sqrt(E) per second with a random size proportional to sqrt(E).
     """
     n = len(injection)
-    force = np.zeros((objects, n))
+    at = np.empty(max(16, n//64), np.int64)
+    which = np.empty(len(at))
+    impulse = np.empty(len(at))
+    count = 0
     energy = 0.
     for i in range(n):
         energy = energy*keep+injection[i]
         root = math.sqrt(energy)
-        if uniform[i] < rate*root/48000.:
-            force[int(choice[i]*objects), i] += root*size[i]
-    return force
+        if energy > rest and uniform[i] < rate*root/48000.:
+            if count == len(at):
+                at = np.concatenate((at, np.empty(len(at), np.int64)))
+                which = np.concatenate((which, np.empty(len(which))))
+                impulse = np.concatenate((impulse, np.empty(len(impulse))))
+            at[count], which[count], impulse[count] = i, choice[i], root*size[i]
+            count += 1
+    return at[:count], which[:count], impulse[:count]
+
+
+def draws(seed, track_id, n):
+    """Per-sample collision draws, one stream per second of the render, so a
+    stroke's collisions depend on when it sounds and never on the render's length."""
+    parts = []
+    for second in range(-(-n//SR)):
+        r = np.random.default_rng(np.random.SeedSequence([seed, track_id, 7919, second]))
+        parts.append((r.random(SR), r.random(SR), r.exponential(1., SR)))
+    return (np.concatenate(a)[:n] for a in zip(*parts))
 
 
 def stroke(n, sr, at, width_ms, energy):
@@ -134,7 +155,9 @@ def hand_strokes(rows, c, track_id):
                 t += 1/h["roll_hz"]*(1+rng.normal(0, .06))
                 flip = not flip
         else:
-            contacts.append((row["time"], p, level))
+            # A palm or fingertip's energy follows its own velocity law: a soft
+            # roll still keeps the jingles moving, a soft tap barely does.
+            contacts.append((row["time"], p, (row["velocity"]/127)**c["head"]["velocity_exponent"]))
     return strokes, contacts
 
 
@@ -155,18 +178,20 @@ def particle_render(rows, seconds, c, track_id=0):
             out[start:] += head["gain"]*modal_signal(force, head["frequencies"], head["t60"], head["weights"], SR)
         else:
             injection += stroke(n, SR, at, 1., level*head["tap_energy"])
-    rng = np.random.default_rng(np.random.SeedSequence([e["seed"], track_id, 7919]))
-    uniform, choice = rng.random(n), rng.random(n)
-    size = rng.exponential(1., n)
     keep = math.exp(-1/(p["decay_ms"]*SR/1000))
-    force = _collide(injection, keep, p["rate"], p["objects"], uniform, choice, size)
+    at, which, impulse = _collide(injection, keep, p["rest"], p["rate"], *draws(e["seed"], track_id, n))
+    which = (which*p["objects"]).astype(int)
     # Each jingle pair (or bead group) is its own object, tuned around the mean.
     tuning = 2**(np.random.default_rng(e["seed"]).normal(0, p["spread_cents"], p["objects"])/1200)
     f, t60, w = (np.asarray(p[k], float) for k in ("frequencies", "t60", "weights"))
     for j in range(p["objects"]):
-        if force[j].any():
-            out += modal_signal(force[j], f*tuning[j], t60, w, SR)
-    total = force.sum(0)
+        mine = which == j
+        if mine.any():
+            force = np.zeros(n)
+            np.add.at(force, at[mine], impulse[mine])
+            out += modal_signal(force, f*tuning[j], t60, w, SR)
+    total = np.zeros(n)
+    np.add.at(total, at, impulse)
     out += p["shell_gain"]*modal_signal(total, p["shell_frequencies"], p["shell_t60"], p["shell_weights"], SR)
     return out
 

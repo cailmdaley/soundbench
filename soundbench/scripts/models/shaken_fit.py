@@ -15,8 +15,10 @@ are the strongest peaks below 1.5 kHz of its palm strokes. The collision
 dynamics are then fitted by rendering every training take and matching the
 recordings' band envelopes (above and below 1.5 kHz, 5-ms frames) and the
 graininess of the high band (the spread of its 1-ms level), which sets the
-collision rate. Handclaps are fitted to the solo takes' mean clap spectrum,
-their 20-dB decay and the spread of each clap's spectral peak; the group
+collision rate, and the high band's colour: its sixth-octave spectral shape and
+its tonality (how far the strongest line in each band stands above the band),
+which set the ring times and how far the objects' tunings spread. Handclaps
+are fitted to the solo takes' mean clap spectrum, their 20-dB decay and the spread of each clap's spectral peak; the group
 takes' clap width (how long a clap stays within 10 dB of its peak as hands
 land at slightly different times) sets the clappers' timing spread. It writes preset.toml,
 report.json and figure.png.
@@ -33,7 +35,7 @@ import numpy as np
 import soundfile as sf
 from scipy.ndimage import uniform_filter1d
 from scipy.optimize import minimize
-from scipy.signal import butter, find_peaks, resample_poly, sosfiltfilt
+from scipy.signal import butter, find_peaks, resample_poly, sosfiltfilt, welch
 
 from soundbench.scripts.models import shaken
 
@@ -47,8 +49,10 @@ def load(path, seconds=1.2):
     y = y.mean(1)
     if sr != SR:
         y = resample_poly(y, SR, sr)
-    frames = np.sqrt(np.maximum(uniform_filter1d(y**2, 48), 0))
-    onset = int(np.flatnonzero(frames > frames.max()*10**(-30/20))[0])
+    # The gesture starts where the 10-ms level above 1.5 kHz first comes within
+    # 20 dB of its peak: handling noise below that doesn't count.
+    frames = np.sqrt(np.maximum(uniform_filter1d(sosfiltfilt(HIGH, y)**2, 480), 0))
+    onset = int(np.flatnonzero(frames > frames.max()*.1)[0])
     y = y[max(0, onset-int(.02*SR)):]
     return np.r_[y, np.zeros(max(0, int(seconds*SR)-len(y)))][:int(seconds*SR)]
 
@@ -68,9 +72,26 @@ def graininess(y):
     return float(np.std((fine-smooth)[loud]))
 
 
+EDGES = 1500*2**(np.arange(23)/6)  # sixth-octave bands, 1.5 to 20 kHz
+
+
+def colour(y):
+    """The high band's spectral shape (sixth-octave levels about their mean, dB) and
+    tonality (how far, on average, a band's strongest 6-Hz bin stands above its mean, dB)."""
+    f, p = welch(y, SR, nperseg=8192)
+    levels, peaks = [], []
+    for lo, hi in zip(EDGES, EDGES[1:]):
+        band = p[(f >= lo) & (f < hi)]
+        levels.append(10*np.log10(band.mean()+1e-30))
+        peaks.append(10*np.log10(band.max()/(band.mean()+1e-30)+1e-30))
+    levels = np.array(levels)
+    return levels-levels.mean(), float(np.mean(peaks))
+
+
 def features(y):
     hi, lo = envelope(y, HIGH), envelope(y, LOW)
-    return dict(high=hi, low=lo, grain=graininess(y))
+    shape, tonality = colour(y)
+    return dict(high=hi, low=lo, grain=graininess(y), shape=shape, tonality=tonality)
 
 
 def smoothed_spectrum(y, start=.1, end=.5):
@@ -118,12 +139,16 @@ def resonances(ys, lo_hz, hi_hz, count):
 PARAMS = {  # name: (section, key, log-scaled, lower, upper)
     "rate": ("particles", "rate", True, 100., 200000.),
     "decay_ms": ("particles", "decay_ms", True, 3., 400.),
+    "rest": ("particles", "rest", True, 1e-5, 1.),
+    "ring": ("particles", "t60", True, .05, 3.),
     "spread_cents": ("particles", "spread_cents", False, 0., 600.),
     "shell_gain": ("particles", "shell_gain", True, 1e-3, 10.),
     "stroke_ms": ("hand", "stroke_ms", True, 2., 120.),
+    "velocity_exponent": ("hand", "velocity_exponent", False, .5, 6.),
     "head_gain": ("head", "gain", True, 1e-3, 1e3),
     "jingle_energy": ("head", "jingle_energy", True, .05, 100.),
     "palm_ms": ("head", "palm_ms", True, .3, 10.),
+    "palm_velocity_exponent": ("head", "velocity_exponent", False, .5, 6.),
 }
 
 
@@ -137,7 +162,12 @@ def apply(x, names, c):
     c = copy.deepcopy(c)
     for value, name in zip(x, names):
         section, key, log, lo, hi = PARAMS[name]
-        c[section][key] = float(np.clip(math.exp(value) if log else value, lo, hi))
+        value = float(np.clip(math.exp(value) if log else value, lo, hi))
+        if name == "ring":
+            # One factor on the measured ring times: a measurement taken while the
+            # objects still collide overstates how long one collision rings.
+            value = [t*value for t in c[section][key]]
+        c[section][key] = value
     return c
 
 
@@ -157,6 +187,8 @@ def loss(c, takes, targets, level_offset):
             use = (a > -90) | (b > -90)
             total += weight*np.mean(np.clip(np.abs(a[use]-b[use]), 0, 30)**2)
         total += 4*(f["grain"]-target["grain"])**2
+        total += np.mean(np.clip(np.abs(f["shape"]-target["shape"]), 0, 20)**2)
+        total += 4*(f["tonality"]-target["tonality"])**2
     return total/len(takes)
 
 
@@ -180,12 +212,12 @@ def main(argv=None):
     pt = c["particles"]
     f, t60, w = resonances([audio[i] for i in train], 1500, 20000, a.modes)
     pt.update(frequencies=f, t60=t60, weights=w)
-    names = ["rate", "decay_ms", "spread_cents", "stroke_ms"]
+    names = ["rate", "decay_ms", "rest", "ring", "spread_cents", "stroke_ms", "velocity_exponent"]
     if a.instrument == "tambourine":
         palms = [audio[i] for i in train if takes[i]["pitch"] == 61]
         hf, ht, hw = resonances(palms, 80, 1500, 6)
         c["head"].update(frequencies=hf, t60=ht, weights=hw)
-        names += ["head_gain", "jingle_energy", "palm_ms"]
+        names += ["head_gain", "jingle_energy", "palm_ms", "palm_velocity_exponent"]
     else:
         names += ["shell_gain"]
     targets = [features(y) for y in audio]
@@ -194,7 +226,14 @@ def main(argv=None):
     def offset(c):
         i = max(train, key=lambda i: targets[i]["high"].max())
         return float(targets[i]["high"].max()-features(render_take(takes[i], c))["high"].max())
-    x0 = np.array([math.log(c[PARAMS[n][0]][PARAMS[n][1]]) if PARAMS[n][2] else c[PARAMS[n][0]][PARAMS[n][1]] for n in names])
+    # Start with the objects rattling for a few tenths of a second and settling.
+    c["particles"].update(decay_ms=100., rest=.01)
+    def start(n):
+        if n == "ring":
+            return 0.
+        v = c[PARAMS[n][0]][PARAMS[n][1]]
+        return math.log(v) if PARAMS[n][2] else v
+    x0 = np.array([start(n) for n in names])
     history = []
     def objective(x):
         trial = apply(x, names, c)

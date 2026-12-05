@@ -6,7 +6,8 @@ compass. A branch's ratio is its thin-bar ratio R lowered by a Timoshenko
 factor 1/sqrt(1 + shear (f1/1 kHz)(R-1)), which flattens the upper partials of
 short treble bars, and by a power law (f1/1 kHz)^-e for branches (such as
 torsion) whose ratio falls as the bar shortens. Each branch's level relative to
-the fundamental is a line in dB against the octave of f1, measured at the
+the fundamental is a line in dB against the octave of f1 (never more than
+3 dB above the fundamental), measured at the
 recordings' dynamic (velocity 112); a softer stroke keeps the mallet on the bar
 longer (Hertzian contact, width proportional to velocity^-hardness), which
 rolls off the partials through the contact's spectrum. The fundamental

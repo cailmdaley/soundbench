@@ -16,9 +16,10 @@ roll_hz = 16.0
 velocity_exponent = 2.0
 
 [particles]
-objects = 1
+objects = 24
 rate = 20000.0
 decay_ms = 25.0
+rest = 0.0
 spread_cents = 0.0
 frequencies = [4500.0]
 t60 = [0.004]

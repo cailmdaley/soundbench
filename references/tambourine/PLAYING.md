@@ -1,0 +1,57 @@
+# Tambourine: playing sheet
+
+```toml
+[instruments]
+tambourine = { model = "tambourine", gain_db = 0, pan = 0.25 }
+
+[tambourine_model]
+preset = "default"
+# seed = 7             # picks the hand's small variations; same seed and score, same audio
+# output_gain = 0.05   # lower it if the renderer refuses a clipping stem
+```
+
+The hand puts energy into the loose jingle pairs; they collide while that energy lasts and settle once it falls below what it takes to lift them.
+A harder stroke rattles louder, denser and a little longer before the jingles settle.
+Each jingle pair is tuned slightly differently from its neighbours, and the frame hears every collision.
+`preset`, `seed` and `output_gain` are the only `tambourine_model` options; any other key fails.
+
+Use a named pitched MIDI voice (`tambourine` here), **not** LilyPond `\drummode` with the GM map (GM key 54 isn't a gesture here).
+All keys select gestures; there are no keyswitches, pitch bends or CCs.
+
+| MIDI | LilyPond absolute pitch | Gesture | Note length | Useful velocity |
+| --- | --- | --- | --- | --- |
+| 60 (C4) | `c'` | Shake: one stroke of the hand | Ignored after the stroke | 50–100 |
+| 61 (C♯4) | `cis'` | Palm on the head: the head sounds and the jingles jump | Ignored after the hit | 40–90 |
+| 62 (D4) | `d'` | Shake roll: a fast tremolo of alternating strokes | The hand stops at note-off | 40–90 |
+| 63 (D♯4) | `dis'` | Fingertip tap: stirs the jingles lightly, no head tone | Ignored after the tap | 50–110 |
+
+All other keys fail.
+Velocity 1–127 is continuous; the ranges above come from the model's level response, not from listening.
+The tap is much quieter than a shake at the same velocity.
+
+## Push and pull
+
+Consecutive shakes (key 60) less than 0.6 s apart alternate push and pull, as a hand does.
+The first shake after a gap of 0.6 s or more is a push; the next is a pull, and so on.
+The pull is softer and lands a few milliseconds late.
+Eighth notes at quarter = 120 therefore lean onto every beat: put accents on the pushes, and shape dynamics with velocity on top of the lean.
+To make every shake a push, space them at least 0.6 s apart.
+Rolls, palms and taps don't change the alternation.
+Every stroke also varies a little in time and level, so repeated shakes never sound machine-identical.
+A stroke's energy is spread over a few tens of milliseconds centred on the onset, so the rattle starts slightly before the written time.
+
+## Release
+
+Every note needs an explicit note-off; an unclosed note fails rendering.
+Shakes, palms and taps ring their natural tail whatever the note length: the jingles rattle until they settle.
+A roll stops striking at note-off, and the jingles settle within a fraction of a second.
+There is no choke or damping gesture.
+
+## Balance and limits
+
+Not yet heard by a human; checked only by measurement against recordings.
+The stem is mono, with fixed gain and no normalization.
+A palm on the head can be much louder than a shake at the same velocity; check the two against each other before trusting a pattern.
+Loud palms or overlapping loud gestures can exceed full scale, and the renderer refuses a clipping stem rather than normalizing it: lower `output_gain`.
+The preset is fitted to concert-tambourine palm hits, shakes and rolls; the fingertip tap and the push/pull lean are not fitted to tambourine recordings.
+There is no thumb roll, no hand-muted jingles and no control over shake direction beyond the alternation.
