@@ -26,17 +26,23 @@ SPEAKER_PRESETS = {
         presence_hz=3200.0, presence_db=2.2, presence_q=1.0,
         lowpass_hz=5600.0, lowpass_order=3,
     ),
+    "combo-10-presence": dict(
+        highpass_hz=155.0, resonance_hz=162.0, resonance_db=6.0, resonance_q=1.1,
+        mid_dip_hz=1350.0, mid_dip_db=-5.5, mid_dip_q=0.75,
+        presence_hz=4400.0, presence_db=9.5, presence_q=1.1,
+        lowpass_hz=7200.0, lowpass_order=3,
+    ),
     "combo-12": dict(
-        highpass_hz=95.0, resonance_hz=135.0, resonance_db=2.8, resonance_q=1.1,
-        mid_dip_hz=500.0, mid_dip_db=-2.2, mid_dip_q=0.85,
-        presence_hz=2600.0, presence_db=1.6, presence_q=1.0,
-        lowpass_hz=4800.0, lowpass_order=3,
+        highpass_hz=95.0, resonance_hz=130.0, resonance_db=3.5, resonance_q=1.1,
+        mid_dip_hz=550.0, mid_dip_db=-2.8, mid_dip_q=0.85,
+        presence_hz=2850.0, presence_db=5.5, presence_q=1.4,
+        lowpass_hz=6200.0, lowpass_order=3,
     ),
     "open-back": dict(
-        highpass_hz=115.0, resonance_hz=155.0, resonance_db=2.6, resonance_q=1.1,
-        mid_dip_hz=540.0, mid_dip_db=-2.4, mid_dip_q=0.85,
-        presence_hz=3400.0, presence_db=2.4, presence_q=1.0,
-        lowpass_hz=5800.0, lowpass_order=3,
+        highpass_hz=140.0, resonance_hz=158.0, resonance_db=5.0, resonance_q=1.1,
+        mid_dip_hz=1250.0, mid_dip_db=-4.5, mid_dip_q=0.75,
+        presence_hz=4550.0, presence_db=10.0, presence_q=1.15,
+        lowpass_hz=7400.0, lowpass_order=3,
     ),
     "flat": dict(
         highpass_hz=40.0, resonance_hz=100.0, resonance_db=0.0, resonance_q=1.0,
@@ -117,12 +123,19 @@ def _sag_gains(total, threshold, amount, attack, release):
     return out
 
 
-def tone_stack_stage(y, tone=0.65, sr=SR):
-    """Passive amplifier tone voicing: 0 dark warm, 0.5 vintage neutral, 1.0 bright open."""
+def tone_stack_stage(y, tone=0.65, bright=0.0, sr=SR):
+    """Passive amplifier tone voicing plus Vox/Fender bright top-boost circuit.
+
+    `tone` in [0, 1]: 0 dark warm, 0.55 vintage neutral, 1.0 bright open.
+    `bright` in [0, 1] (scalar or per-sample 1D array): blends in a bright-cap /
+    top-boost presence shelf (+12 dB at 2.4-6 kHz) cleanly without ultrasonic fizz.
+    """
     tone = float(np.clip(tone, 0.0, 1.0))
     mono = y.ndim == 1
     y = np.atleast_2d(np.asarray(y, dtype=np.float64))
-    # High-pass subsonic rumble and tilt the upper spectrum around 1.2 kHz.
+    n = y.shape[1]
+    if n == 0:
+        return y[0] if mono else y
     sos_parts = [butter(2, 35.0, "highpass", fs=sr, output="sos")]
     shelf_db = (tone - 0.55) * 10.0
     shelf = _highshelf_sos(1400.0, shelf_db, slope=0.65, sr=sr)
@@ -131,7 +144,29 @@ def tone_stack_stage(y, tone=0.65, sr=SR):
     if tone < 0.55:
         lp_hz = 1400.0 * (9000.0 / 1400.0) ** (tone / 0.55)
         sos_parts.append(butter(1, min(lp_hz, sr * 0.45), "lowpass", fs=sr, output="sos"))
-    out = sosfilt(np.vstack(sos_parts), y, axis=1)
+    base = sosfilt(np.vstack(sos_parts), y, axis=1)
+
+    b_arr = np.asarray(bright, dtype=np.float64)
+    tb_full = np.vstack([
+        _highshelf_sos(3400.0, 12.0, slope=0.85, sr=sr),
+        _peaking_sos(5400.0, 6.5, 1.3, sr=sr),
+    ])
+    if b_arr.ndim == 0:
+        b_val = float(np.clip(b_arr, 0.0, 1.0))
+        if b_val <= 1e-6:
+            return base[0] if mono else base
+        # Linear dry/wet blend matches the per-sample CC75 path identically at every value.
+        boosted = sosfilt(tb_full, base, axis=1)
+        out = base * (1.0 - b_val) + boosted * b_val
+        return out[0] if mono else out
+
+    if b_arr.shape != (n,):
+        raise ValueError(f"bright array length {b_arr.shape} != signal length {n}")
+    b_arr = np.clip(b_arr, 0.0, 1.0)
+    if float(np.max(b_arr)) <= 1e-6:
+        return base[0] if mono else base
+    boosted = sosfilt(tb_full, base, axis=1)
+    out = base * (1.0 - b_arr[None, :]) + boosted * b_arr[None, :]
     return out[0] if mono else out
 
 
@@ -383,12 +418,12 @@ def spring_reverb_stage(y, *, mix=0.0, decay_s=1.8, damping_hz=3200.0, highpass_
 
 
 def amplify(signal_48k, config_table=None, *, sr=SR, drive=None, input_gain=None,
-            tremolo_depth=None, tremolo_rate_hz=None, spring_mix=None):
+            bright=None, tremolo_depth=None, tremolo_rate_hz=None, spring_mix=None):
     """Run a 1D or 2D `[owners, frames]` signal through the shared valve amp stage.
 
     Signal flow:
-      tone stack -> valve preamp/power stage (with sag) -> spring reverb
-      -> optical/bias tremolo -> loudspeaker cabinet -> output trim.
+      tone stack (+ optional bright top-boost) -> valve preamp/power stage (with sag)
+      -> spring reverb -> optical/bias tremolo -> loudspeaker cabinet -> output trim.
     """
     cfg = dict(config_table or {})
     if "preset" in cfg:
@@ -396,8 +431,9 @@ def amplify(signal_48k, config_table=None, *, sr=SR, drive=None, input_gain=None
     if cfg.get("bypass", False):
         return np.asarray(signal_48k, dtype=np.float64).copy()
     y = np.asarray(signal_48k, dtype=np.float64)
-    if "tone" in cfg:
-        y = tone_stack_stage(y, tone=cfg["tone"], sr=sr)
+    b_val = cfg.get("bright", 0.0) if bright is None else bright
+    if "tone" in cfg or bright is not None or cfg.get("bright", 0.0):
+        y = tone_stack_stage(y, tone=cfg.get("tone", 0.65), bright=b_val, sr=sr)
     y = valve_stage(
         y,
         input_gain=cfg.get("input_gain", 1.0) if input_gain is None else input_gain,

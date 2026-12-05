@@ -1,7 +1,9 @@
 # Shared small valve amplifier, loudspeaker cabinet, optical tremolo and dispersive spring tank
-# (soundbench/scripts/models/amplifier.py). Speaker open-back low resonance (~155-177 Hz) and
-# vintage mid scoop (~535 Hz) are informed by Guitar-TECHS DI-to-amp pairs; valve saturation,
-# rectifier sag, speaker HF roll-off, optical tremolo and spring tank are physical design priors.
+# (soundbench/scripts/models/amplifier.py). Speaker `combo-10-presence` adapts the Guitar-TECHS
+# P1 DI-to-amp transfer-function fit (open-back ~162 Hz resonance, ~1.35 kHz mid scoop, ~4.4 kHz
+# cone-breakup presence peak, tightened 7.2 kHz roll-off); `combo-10`, `combo-12`, `open-back`,
+# bright top-boost voicing, valve saturation, rectifier sag, optical tremolo and spring tank
+# are physical/design priors.
 
 input_gain = 1.0
 drive = 1.3
@@ -11,6 +13,7 @@ sag_threshold = 0.22
 sag_attack_ms = 10.0
 sag_release_ms = 120.0
 tone = 0.68
+bright = 0.0
 speaker = "combo-10"
 output_trim = 1.0
 
@@ -35,7 +38,24 @@ drive = 1.2
 asymmetry = 0.12
 sag = 0.10
 tone = 0.72
+bright = 0.0
 speaker = "combo-10"
+
+[preset.combo-jangle]
+drive = 1.2
+asymmetry = 0.12
+sag = 0.10
+tone = 0.72
+bright = 0.0
+speaker = "combo-10-presence"
+
+[preset.top-boost]
+drive = 1.25
+asymmetry = 0.12
+sag = 0.10
+tone = 0.78
+bright = 0.78
+speaker = "combo-10-presence"
 
 [preset.hollow-warm]
 drive = 2.8
