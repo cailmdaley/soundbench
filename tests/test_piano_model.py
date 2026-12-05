@@ -121,6 +121,13 @@ class PianoTests(unittest.TestCase):
         cfg['engine']['seed']=43
         self.assertFalse(np.array_equal(y,render([note()],1,cfg)))
 
+    def test_workers_are_bit_identical(self):
+        # Overlapping, pedalled and undamped notes, with releases, span every window boundary.
+        notes=[note(p,40+5*i,t=.13*i,off=.13*i+.4) for i,p in enumerate((36,93,48,60,67,96,72,55,64,100))]
+        pedal=[(.2,64,127),(.9,64,0),(.5,67,90)]
+        y=render(notes,2.5,self.cfg,pedal)
+        self.assertTrue(np.array_equal(y,render(notes,2.5,self.cfg,pedal,workers=3)))
+
     def test_release_and_half_pedal(self):
         levels=[]
         for value in (0,32,64,96,127):
