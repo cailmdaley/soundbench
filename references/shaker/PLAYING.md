@@ -46,6 +46,7 @@ A roll stops striking at note-off, and the beads settle within a fraction of a s
 
 Not yet heard by a human; checked only by measurement against recordings.
 The stem is mono, with fixed gain and no normalization: eighth-note shakes at velocity 80 sit near −28 LUFS, and velocity 127 peaks near −8 dBFS; the renderer refuses a clipping stem rather than normalizing it.
-Single shakes come out shorter than the recordings and about 8 dB hot against rolls: bring a roll up with velocity.
+Single shakes follow the recordings' envelopes, whose last tenth of a second is gate-trimmed in the samples, so the very end of a shake's decay is unmeasured.
+At one velocity a roll's sustained level sits about 7 dB above a single shake, as in the recordings.
 The preset is fitted to a small bead shaker's single shakes and fast rolls; the push/pull lean is measured from a recorded shaker loop.
 The beads are one grain source, not individually tracked: there is no swirl, no tilt-and-pour and no egg-shaker slap.
