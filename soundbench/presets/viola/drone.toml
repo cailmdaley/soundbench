@@ -1,0 +1,31 @@
+# Drone viola: steel guitar strings read by a magnetic pickup near the bridge
+# into a small valve amp and speaker, bowed hard and long on open strings.
+inherits = "default"
+
+[strings]
+decay_t60 = [3.0, 2.2, 1.2, 0.5, 0.2]
+release_seconds = 0.3
+
+[bow]
+position = 0.09
+roughness = 0.05
+pressure_wobble = 0.03
+speed_wobble = 0.03
+
+[player]
+stroke_seconds = 4.0
+change_dip = 0.015
+drift = 0.25
+drift_hz = [0.05, 2.0]
+dig = 0.8
+preview = false
+
+[pickup]
+position = 0.05
+resonance_hz = 4000
+resonance_q = 1.2
+drive = 0.35
+drive_db = [-10.0, 20.0]
+
+[amplifier]
+preset = "combo-clean"

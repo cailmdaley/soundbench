@@ -8,6 +8,7 @@ output_gain = 0.07
 [strings]
 open_midi = [69, 62, 55, 48]
 max_semitones = 24
+loss_taps = 257
 impedance = [0.12, 0.16, 0.20, 0.25]
 dispersion = -0.04
 coupling = 0.008

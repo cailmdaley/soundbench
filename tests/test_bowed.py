@@ -1,0 +1,125 @@
+"""Viola, cello and the drone viola: the bowed model's other instruments."""
+import copy
+
+import numpy as np
+import pytest
+
+from soundbench import render as api_render, Note
+from soundbench.scripts.drone_measure import measure as drone_measure
+from soundbench.scripts.fiddle_check import estimate_pitch
+from soundbench.scripts.models import fiddle
+from soundbench.scripts.paths import preset_path
+
+SR = 48000
+
+
+def config(instrument, preset=None):
+    return fiddle.load_config(preset_path(instrument, preset))
+
+
+def rms(y):
+    return float(np.sqrt(np.mean(y*y)))
+
+
+@pytest.mark.parametrize('instrument, pitches', [('viola', (48, 55, 62, 69, 76, 84, 93)), ('cello', (36, 43, 50, 57, 64, 72, 81))])
+def test_tuning_across_the_compass(instrument, pitches):
+    c = config(instrument)
+    for pitch in pitches:
+        y = fiddle.render([dict(time=0, off=1.2, pitch=pitch, velocity=90, vibrato=0)], 1.6, config=c, channels=1)[0, 14400:52800]
+        target = 440*2**((pitch-69)/12)
+        assert abs(1200*np.log2(estimate_pitch(y, target)/target)) < 10, pitch
+        assert rms(y) > 1e-4
+
+
+@pytest.mark.parametrize('instrument, pitch', [('viola', 62), ('cello', 50)])
+def test_velocity_response_and_limits(instrument, pitch):
+    c = config(instrument)
+    levels = []
+    for velocity in (20, 45, 70, 95, 127):
+        y = fiddle.render([dict(time=0, off=1., pitch=pitch, velocity=velocity)], 1.2, config=c, channels=1)[0]
+        assert np.isfinite(y).all() and abs(y).max() < .98
+        levels.append(rms(y[9600:40000]))
+    assert np.all(np.diff(levels) > 0)
+
+
+def test_seed_repeatability():
+    c = config('cello')
+    row = [dict(time=0, off=1., pitch=50, velocity=90, vibrato=15)]
+    np.testing.assert_array_equal(fiddle.render(row, 1.5, config=c), fiddle.render(row, 1.5, config=c))
+    other = copy.deepcopy(c)
+    other['engine']['seed'] += 1
+    assert not np.array_equal(fiddle.render(row, 1.5, config=other), fiddle.render(row, 1.5, config=c))
+
+
+@pytest.mark.parametrize('instrument, pitch', [('viola', 64), ('cello', 52)])
+def test_release_tail(instrument, pitch):
+    c = config(instrument)
+    y = fiddle.render([dict(time=0, off=1., pitch=pitch, velocity=90)], 1.+c['engine']['tail_seconds'], config=c, channels=1)[0]
+    held = rms(y[24000:44000])
+    assert rms(y[-9600:]) < held*.005
+    assert np.max(abs(y[48000:49000])) > 1e-6
+
+
+def test_pizzicato_rings_at_pitch_and_decays():
+    c = config('cello')
+    y = fiddle.render([dict(time=0, off=1.5, pitch=48, velocity=90, pizz=True)], 2.5, config=c, channels=1)[0]
+    target = 440*2**((48-69)/12)
+    assert abs(1200*np.log2(estimate_pitch(y[2400:24000], target)/target)) < 10
+    early, late = rms(y[2400:12000]), rms(y[52800:62400])
+    assert late < early*.5 and late > early*1e-3
+
+
+def test_dynamics_control_is_louder_and_brighter():
+    c = config('viola')
+    def note(level):
+        return fiddle.render([dict(time=0, off=1.5, pitch=60, velocity=90, vibrato=0, dynamics=level)], 1.8, config=c, channels=1)[0, 24000:62400]
+    soft, loud = note(.3), note(1.)
+    assert rms(loud) > 3*rms(soft)
+    centroid = lambda y: np.sum(np.abs(np.fft.rfft(y))*np.fft.rfftfreq(len(y), 1/SR))/np.sum(np.abs(np.fft.rfft(y)))
+    assert centroid(loud) > centroid(soft)
+    # A crescendo through one held note under the controller.
+    rows = [dict(time=0, off=3., pitch=60, velocity=90, vibrato=0, dynamics=.3, controls=[(t, 'dynamics', .3+.7*t/2.5) for t in np.arange(0, 2.6, .1)])]
+    y = fiddle.render(rows, 3.2, config=c, channels=1)[0]
+    assert rms(y[110000:130000]) > 2.5*rms(y[20000:40000])
+
+
+def test_long_notes_turn_the_bow_without_breaking_the_tone():
+    c = config('cello')
+    _, d = fiddle.render([dict(time=0, off=9., pitch=43, velocity=90, string=3)], 9.5, config=c, diagnostics=True)
+    speed = d['speed'][2, :9*SR]
+    turns = np.sum(np.diff(np.sign(speed[speed != 0])) != 0)
+    assert turns >= 1
+    y = d['bridge'][2]
+    frames = np.array([rms(y[i:i+2400]) for i in range(12000, 8*SR, 2400)])
+    assert frames.min() > .05*np.median(frames)
+
+
+def test_overlapping_notes_and_owners():
+    c = config('viola')
+    rows = [dict(time=0, off=1., pitch=62, velocity=90, owner=0, string=2), dict(time=0, off=1., pitch=69, velocity=80, owner=1, string=1)]
+    parts = fiddle.render(rows, 1.5, 2, c)
+    mono = fiddle.render([dict(r, owner=0) for r in rows], 1.5, 1, c)
+    np.testing.assert_allclose(parts.sum(axis=0), mono[0], atol=1e-12)
+    with pytest.raises(ValueError):
+        fiddle.render([dict(time=0, off=1., pitch=62, velocity=90, string=2), dict(time=.5, off=1., pitch=64, velocity=90, string=2)], 1.5, config=c)
+
+
+def test_drone_drive_adds_grit():
+    c = config('viola', 'drone')
+    def drone(drive):
+        rows = [dict(time=0, off=6., pitch=62, velocity=90, string=2, drive=drive), dict(time=0, off=6., pitch=69, velocity=90, string=1)]
+        y = fiddle.render(rows, 6.5, config=c, channels=1)[0]
+        assert np.isfinite(y).all() and abs(y).max() < .98
+        return drone_measure(y[SR:5*SR], SR, [293.66, 440.])
+    low, high = drone(.2), drone(.9)
+    assert high['hnr_1_5k_db'] < low['hnr_1_5k_db']-3
+    assert high['centroid_hz'] > low['centroid_hz']
+
+
+def test_midi_controllers_reach_the_viola():
+    notes = [Note(62, 0, 2., 90)]
+    plain, _ = api_render('viola', notes)
+    swelled, _ = api_render('viola', notes, controls=[(0, 11, 40), (1., 11, 127)])
+    assert rms(swelled[60000:90000]) > 1.5*rms(swelled[20000:40000])
+    plucked, _ = api_render('cello', [Note(48, 0, 1., 90)], controls=[(0, 28, 127)])
+    assert np.isfinite(plucked).all() and not np.array_equal(plain[:len(plucked)], plucked[:len(plain)])

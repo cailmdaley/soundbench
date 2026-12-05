@@ -142,6 +142,46 @@ recording_terms = "Custom permission: musical/commercial use allowed; no redistr
 relation = "Measurement/calibration; no waveform is bundled"
 
 [[sets]]
+name = "Viola"
+files = [
+    "viola/data/player.json",
+    "viola/default.toml",
+    "viola/drone.toml",
+]
+basis = "The fiddle's bow/string model; body, vibrato, attack, rosin noise and dynamics fitted to Philharmonia viola arco notes, string loss and pluck to Philharmonia viola pizzicato, odd pitches held out; player corridor calibrated on the engine. The drone preset's strings, pickup, bow and amp drive were set against measurements of John Cale's viola on The Velvet Underground & Nico (1967), used for analysis only."
+limits = "One orchestral viola and its recording room stand for the instrument; the drone preset is a setting chosen by measurement, not a model of Cale's instrument."
+
+[[sets.sources]]
+creator = "Philharmonia Orchestra"
+title = "Sound samples"
+url = "https://philharmonia.co.uk/resources/sound-samples/"
+recording_terms = "Custom permission: musical/commercial use allowed; no redistribution as samples or sampler instrument"
+relation = "Measurement/calibration; no waveform is bundled"
+
+[[sets]]
+name = "Cello"
+files = [
+    "cello/data/player.json",
+    "cello/default.toml",
+]
+basis = "The fiddle's bow/string model; body, vibrato, attack, rosin noise and dynamics fitted to Philharmonia cello arco notes, string loss and pluck to University of Iowa MIS cello pizzicato, odd pitches held out; player corridor calibrated on the engine."
+limits = "Two orchestral cellos in two rooms stand for the instrument."
+
+[[sets.sources]]
+creator = "Philharmonia Orchestra"
+title = "Sound samples"
+url = "https://philharmonia.co.uk/resources/sound-samples/"
+recording_terms = "Custom permission: musical/commercial use allowed; no redistribution as samples or sampler instrument"
+relation = "Measurement/calibration; no waveform is bundled"
+
+[[sets.sources]]
+creator = "University of Iowa Electronic Music Studios (Lawrence Fritts)"
+title = "Musical Instrument Samples: cello, pizzicato mf"
+url = "https://theremin.music.uiowa.edu/MIScello.html"
+recording_terms = "MIS page grants use in projects without restrictions; not asserted CC0"
+relation = "Measurement/calibration; no waveform is bundled"
+
+[[sets]]
 name = "Mandolin"
 files = [
     "mandolin/default.toml",

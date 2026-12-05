@@ -24,8 +24,9 @@ CONFIG = preset_path('fiddle')
 # The player's habits, where a preset doesn't set them: the house fiddler's.
 PLAYER = dict(calibration='fiddle', vibrato_cents=12., vibrato_after=.7, vibrato_delay=.25, vibrato_ramp=.12,
               vibrato_rate=5.5, stroke_seconds=0., change_dip=.03, drift=0., drift_hz=[.05, .6],
-              dynamics_speed=2.2, dynamics_position=.94, pluck_seconds=.004, pluck_position=.2, pluck_force=.3)
-PICKUP = dict(position=.06, resonance_hz=4500., resonance_q=1.5, drive=.4, drive_db=[-12., 18.])
+              dynamics_speed=2.2, dynamics_position=.94, pluck_seconds=.004, pluck_position=.2, pluck_force=.3,
+              preview=True, dig=0.)
+PICKUP = dict(position=.06, resonance_hz=4500., resonance_q=1.5, drive=.4, drive_db=[-12., 18.], dark_hz=1500.)
 
 
 def _finite(table):
@@ -59,6 +60,8 @@ def load_config(path=CONFIG, tuning='standard'):
         raise ValueError('four open strings, MIDI 36..96')
     if np.shape(s['impedance']) != (4,) or min(s['impedance']) <= 0 or not 0 <= s['coupling'] <= .05 or not -.3 <= s['dispersion'] <= 0 or not .03 <= s['release_seconds'] <= 1 or not 0 <= s['max_semitones'] <= 24:
         raise ValueError('invalid strings')
+    if 'loss_taps' in s and (type(s['loss_taps']) is not int or not 33 <= s['loss_taps'] <= 1025):
+        raise ValueError('loss_taps: an integer 33..1025')
     if len(s['decay_hz']) != len(s['decay_t60']) or len(s['decay_hz']) < 2 or min(s['decay_hz']+s['decay_t60']) <= 0 or np.any(np.diff(s['decay_hz']) <= 0):
         raise ValueError('invalid loss curve')
     if not 0 < b['mu_dynamic'] < b['mu_static'] <= 2 or not .002 <= b['stribeck_velocity'] <= .1 or not .002 <= b['force'] <= 1 or not .01 <= b['speed'] <= .5 or not .04 <= b['position'] <= .3 or not .001 <= b['attack_seconds'] <= .1 or not .001 <= b['change_seconds'] <= .05:
@@ -77,8 +80,11 @@ def load_config(path=CONFIG, tuning='standard'):
     if not (0 <= p['vibrato_cents'] <= 35 and 0 <= p['vibrato_delay'] <= 2 and .01 <= p['vibrato_ramp'] <= 2 and 4 <= p['vibrato_rate'] <= 8
             and p['vibrato_after'] >= 0 and (p['stroke_seconds'] == 0 or .3 <= p['stroke_seconds'] <= 20) and .005 <= p['change_dip'] <= .2
             and 0 <= p['drift'] <= .5 and 0 < p['drift_hz'][0] < p['drift_hz'][1] <= 5 and p['dynamics_speed'] >= 0 and p['dynamics_position'] >= 0
-            and .0005 <= p['pluck_seconds'] <= .03 and .04 <= p['pluck_position'] <= .5 and p['pluck_force'] > 0):
+            and .0005 <= p['pluck_seconds'] <= .03 and .04 <= p['pluck_position'] <= .5 and p['pluck_force'] > 0
+            and type(p['preview']) is bool and 0 <= p['dig'] <= 3):
         raise ValueError('invalid player')
+    if p['dig'] and 'pickup' not in c:
+        raise ValueError('a player digs in with a pickup\'s drive: dig needs a pickup')
     p['table'] = fiddle_player.calibration(p['calibration'])
     if 'pickup' in c and not (0 < c['pickup']['position'] < .5 and 500 <= c['pickup']['resonance_hz'] <= 16000 and 0 <= c['pickup']['drive'] <= 1):
         raise ValueError('invalid pickup')
@@ -107,13 +113,29 @@ RATE = 48000*OVERSAMPLE
 @lru_cache(maxsize=8)
 def _loss(serialized):
     """Loop filters and their phase delays per semitone, from a semitone below
-    the lowest open string to the top of the highest; the lowest is returned too."""
+    the lowest open string to the top of the highest; the lowest is returned too.
+
+    With `loss_taps`, a filter carries the decay exactly at its fundamental
+    and only the faster decay of the partials above as its shape, which a
+    short filter would otherwise smear across a low string's partials;
+    without it, one 65-tap filter carries the whole curve.
+    """
     s = json.loads(serialized)
     low = min(s['open_midi'])-1
+    rates = np.log(1000)/np.array(s['decay_t60'])
     bank, delay = [], []
     for p in range(low, max(s['open_midi'])+s['max_semitones']+1):
         f = 440*2**((p-69)/12)
-        h = design_loss(s['decay_hz'], np.log(1000)/np.array(s['decay_t60']), f, fs=RATE)
+        if 'loss_taps' in s:
+            at = np.interp(math.log(f), np.log(s['decay_hz']), rates)
+            h = design_loss(s['decay_hz'], np.maximum(rates-at, 0), f, taps=s['loss_taps'], fs=RATE)
+            _, response = freqz(h, worN=[2*np.pi*f/RATE])
+            h *= math.exp(-at/f)/abs(response[0])
+            # Still contractive: a filter that rose above unity anywhere comes back under it.
+            _, response = freqz(h, worN=32768, whole=True)
+            h *= min(1., (1-1e-6)/np.max(abs(response)))
+        else:
+            h = design_loss(s['decay_hz'], rates, f, fs=RATE)
         _, response = freqz(h, worN=[2*np.pi*f/RATE])
         a = s['dispersion']
         z = np.exp(-2j*np.pi*f/RATE)
@@ -136,7 +158,7 @@ def _kernel(pitches, force, speed, beta, damping, rough, excite, bank, phase, lo
     n = pitches.shape[1]
     if state is None:
         left, right = np.zeros((4, 2048)), np.zeros((4, 2048))
-        hist = np.zeros((4, 65))
+        hist = np.zeros((4, bank.shape[1]))
         apx, apy, previous = np.zeros(4), np.zeros(4), np.zeros(4)
         adhered = np.ones(4, dtype=np.uint8)
         start = 0
@@ -162,10 +184,11 @@ def _kernel(pitches, force, speed, beta, damping, rough, excite, bank, phase, lo
             dr = max(2., (1-beta[s, local])*period-comp-.15)
             a = -_read(left[s], i, dl)
             bridge = _read(right[s], i, dr)
-            hist[s, i % 65] = (1-coupling)*bridge+coupling*common
+            taps = hist.shape[1]
+            hist[s, i % taps] = (1-coupling)*bridge+coupling*common
             filtered = 0.
-            for j in range(65):
-                filtered += ((1-frac)*bank[k, j]+frac*bank[k+1, j])*hist[s, (i-j) % 65]
+            for j in range(taps):
+                filtered += ((1-frac)*bank[k, j]+frac*bank[k+1, j])*hist[s, (i-j) % taps]
             dispersed = dispersion*filtered+apx[s]-dispersion*apy[s]
             apx[s], apy[s] = filtered, dispersed
             b = -dispersed
@@ -541,6 +564,17 @@ def _fill(notes, a, b, c):
     return p, force, speed, beta, damping, attribution, intensity, grain, sway, excite
 
 
+def _drive(notes, a, b, default):
+    """The pickup's volume knob over samples [a, b): a note's `drive` from its
+    onset, its drive controls from theirs, the latest anywhere winning."""
+    events = sorted([(note['on'], note['drive']) for note in notes if note['drive'] is not None]
+                    + [(t, value) for note in notes for t, control, value in note['controls'] if control == 'drive'])
+    drive = np.full(b-a, float(default))
+    for t, value in events:
+        drive[max(0, min(t, b)-a):] = value
+    return drive
+
+
 class _Controls:
     """The strings' control signals block by block, carrying every filter and
     noise state across block edges.
@@ -552,7 +586,8 @@ class _Controls:
     breathes; `pressure_wobble` adds independent pressure variation. Both
     scale per note by the grit's grain and by how much room the note's
     corridor leaves. A player's `drift` wanders the contact point and the
-    pressure slowly (`drift_hz`), so a held tone's colour moves.
+    pressure and speed slowly (`drift_hz`), so a held tone's level and colour move. A player who
+    `dig`s in bows harder and grainier as the pickup's drive goes up.
     """
 
     def __init__(self, notes, config, noise=True):
@@ -563,7 +598,7 @@ class _Controls:
             self.grain = [_Noise([seed, 911, s], float(b['roughness_hz']), 'lowpass') for s in range(4)]
             self.sway = [[_Noise([seed, 1213, k, s], tuple(b['wobble_hz']), 'bandpass') for s in range(4)] for k in (0, 1)]
             if config['player']['drift']:
-                self.drift = [[_Noise([seed, 1409, k, s], tuple(config['player']['drift_hz']), 'bandpass') for s in range(4)] for k in (0, 1)]
+                self.drift = [[_Noise([seed, 1409, k, s], tuple(config['player']['drift_hz']), 'bandpass') for s in range(4)] for k in (0, 1, 2)]
 
     def __call__(self, a, b):
         p, force, speed, beta, damping, attribution, intensity, grain, sway, excite = _fill(self.notes, a, b, self.c)
@@ -583,11 +618,17 @@ class _Controls:
                 arm[s] = 1+np.clip(bow['speed_wobble']*np.sqrt(sway[s])*self.sway[0][s](b-a), -.5, .5)
                 hand[s] = 1+np.clip(bow['pressure_wobble']*np.sqrt(sway[s])*self.sway[1][s](b-a), -.5, .5)
             force, speed = force*arm*hand, speed*arm
+            dig = self.c['player']['dig']
+            if dig:
+                drive = _drive(self.notes, a, b, self.c['pickup']['drive'])
+                force *= np.exp(dig*(drive-.5))
+                rough *= 1+dig*drive
             drift = self.c['player']['drift']
             if drift:
                 for s in range(4):
                     beta[s] = np.clip(beta[s]*np.exp(drift*self.drift[0][s](b-a)), .04, .3)
                     force[s] *= np.exp(drift*self.drift[1][s](b-a))
+                    speed[s] *= np.exp(drift*self.drift[2][s](b-a))
         return dict(pitch=p, force=force, speed=speed, beta=beta, damping=damping, roughness=rough,
                     attribution=attribution, intensity=intensity, excite=excite)
 
@@ -670,18 +711,17 @@ def amplify(mono, notes, config):
     The pickup's volume knob, `drive` 0..1 (a note's `drive` or its drive
     controls, the latest anywhere winning), sets the level into the valves
     across `drive_db`; half of that gain is taken back after the speaker, so
-    turning it up mostly adds grit.
+    turning it up mostly adds grit. Turned down, it also darkens the pickup
+    towards `dark_hz`.
     """
     from soundbench.scripts.models.amplifier import amplify as valve_amp
     k = config['pickup']
-    n = mono.shape[-1]
-    events = sorted([(note['on'], note['drive']) for note in notes if note['drive'] is not None]
-                    + [(a, value) for note in notes for a, control, value in note['controls'] if control == 'drive'])
-    drive = np.full(n, float(k['drive']))
-    for a, value in events:
-        drive[min(a, n):] = value
     pole = math.exp(-1/(.03*48000))
+    drive = _drive(notes, 0, mono.shape[-1], k['drive'])
     drive = lfilter([1-pole], [1, -pole], drive, zi=[drive[0]*pole])[0]
+    # A passive volume knob turned down also loses treble to the cable.
+    dark = math.exp(-2*math.pi*k['dark_hz']/48000)
+    mono = drive*mono+(1-drive)*lfilter([1-dark], [1, -dark], mono, axis=-1)
     gain = 10**((k['drive_db'][0]+(k['drive_db'][1]-k['drive_db'][0])*drive)/20)
     return valve_amp(mono, config['amplifier'], input_gain=gain)/np.sqrt(gain)
 
@@ -796,7 +836,7 @@ def render(rows, seconds, owners=1, config=None, diagnostics=False, player=True,
         done += k
 
     factors = []
-    for on, off, active, first, end in _spans(assignment, n*OVERSAMPLE, player and feedback, block*OVERSAMPLE):
+    for on, off, active, first, end in _spans(assignment, n*OVERSAMPLE, player and feedback and c['player']['preview'], block*OVERSAMPLE):
         while on+len(inputs) < off:
             k = source(produced, min(n, produced+block))
             # Controls are smooth at 48 kHz; hold them for the oversampled junction.

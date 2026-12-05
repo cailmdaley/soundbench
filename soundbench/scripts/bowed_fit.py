@@ -180,7 +180,8 @@ def model_row(note, config):
     seconds = note['seconds']
     row = dict(time=0, off=seconds, pitch=note['pitch'], velocity=90, dynamics=DYNAMICS[note['dynamic']])
     if note['kind'] == 'pizz':
-        row = dict(row, pizz=True, off=min(seconds, 1.5))
+        # The finger stays down for as long as the recording rings.
+        row = dict(row, pizz=True)
     return row, seconds+config['engine']['tail_seconds']
 
 
@@ -225,8 +226,8 @@ def fit_loss(train, config, real):
         residual = y-basis@solution
         scale = 1.4826*np.median(abs(residual))
         weights = np.minimum(1, 1.5*scale/np.maximum(abs(residual), 1e-9))
-    # Knots beyond the data hold the fitted end values' trend, kept physical.
-    return np.clip(np.exp(solution), .03, 12)
+    # Higher partials never ring longer than lower ones: beyond the data the curve holds or falls.
+    return np.minimum.accumulate(np.clip(np.exp(solution), .03, 12))
 
 
 def decay_error(notes, real, model):
@@ -341,7 +342,7 @@ def main():
     real = {n['key']: measure(n['audio'], n['pitch'], n['kind']) for n in notes}
     train = [n for n in notes if not n['heldout']]
     held = [n for n in notes if n['heldout']]
-    pizz = [n for n in notes if n['kind'] == 'pizz' and n['dynamic'] in ('f', 'mf')]
+    pizz = [n for n in notes if n['kind'] == 'pizz' and n['dynamic'] in ('f', 'mf', 'ff')]
     metrics_path = args.out/'metrics.json'
     metrics = json.loads(metrics_path.read_text()) if metrics_path.exists() and args.stage == 'rest' else {}
     work = args.out/'preset.toml'
@@ -361,12 +362,12 @@ def main():
             near = [math.log(r/m) for n in pizz if not n['heldout'] for f, r in real[n['key']]['decays']
                     for g, m in model[n['key']]['decays'] if abs(f-g) < 1 and abs(math.log(f/k)) < .7]
             correction.append(math.exp(np.median(near)) if len(near) > 5 else math.exp(np.median(ratios)))
-        t60 = np.clip(t60*np.array(correction), .03, 12)
+        t60 = np.minimum.accumulate(np.clip(t60*np.array(correction), .03, 12))
         write_preset(start, work, {'strings': {'decay_t60': [float(x) for x in t60]}})
         config = fiddle.load_config(work)
         after = {n['key']: measure(y, n['pitch'], 'pizz') for n, y in zip(pizz, render_all(pizz, config, processes=args.processes))}
         first = {k: measure(y, n['pitch'], 'pizz') for n, (k, y) in zip(pizz, before.items())}
-        metrics['loss'] = dict(decay_hz=list(knots), decay_t60=[float(x) for x in t60],
+        metrics['loss'] = dict(decay_hz=[float(k) for k in knots], decay_t60=[float(x) for x in t60],
                                heldout_before=decay_error([n for n in pizz if n['heldout']], real, first),
                                heldout_after=decay_error([n for n in pizz if n['heldout']], real, after),
                                train_after=decay_error([n for n in pizz if not n['heldout']], real, after))
@@ -376,7 +377,7 @@ def main():
     # The rest starts from the loss-fitted preset with its calibrated player.
     config = fiddle.load_config(work)
     arco = [n for n in notes if n['kind'] == 'arco']
-    loud = [n for n in arco if n['dynamic'] in ('f', 'mf')]
+    loud = [n for n in arco if n['dynamic'] in ('f', 'ff')]
     before = {n['key']: y for n, y in zip(loud, render_all(loud, fiddle.load_config(start), processes=args.processes))}
     flat = {n['key']: y for n, y in zip(loud, render_all(loud, config, flat=True, processes=args.processes))}
     flat_levels = {k: measure(y, n['pitch'], 'arco') for n, (k, y) in zip(loud, flat.items())}

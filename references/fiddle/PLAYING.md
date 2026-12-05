@@ -10,7 +10,7 @@ Every MIDI note needs a note-off.
 fiddle = { model = "fiddle", gain_db = 6, pan = 0.15 }
 
 [fiddle_model]
-tuning = "AEAE"          # exactly standard, AEAE, ADAE, GDGD
+tuning = "AEAE"          # standard, AEAE, ADAE, GDGD, or four MIDI pitches high to low
 # preset = "modern"   # brighter, untilted; the default is the old-time fiddle
 
 [fiddle_strings]
@@ -66,13 +66,16 @@ CCs persist until changed; separate files don't inherit controller state.
 | 25 | Vibrato delay: `2 × value/127` seconds | 16 ≈0.25 s |
 | 26 | Vibrato rate: `4 + 4 × value/127` Hz | 48 ≈5.5 Hz |
 | 27 | Grit, sweet to gritty: `value/127` | 32 ≈0.25 (house tone) |
+| 11 | Dynamics, the bow arm: `value/127`; louder is a faster bow nearer the bridge; moves held notes | absent: the preset's bow; 95 ≈0.75 neutral |
+| 12 | Drive of a pickup preset (the viola's `drone`): `value/127`; moves held notes | the preset's |
+| 28 | Pizzicato: 0–63 bowed, 64–127 plucked | 0 |
 
 Absent physical CCs, commanded speed is 0.12 m/s and β=0.12; actual speed swells from about 84% to 112% before bow-change/phrase-end dips.
 Force is chosen per pitch and mechanical history, not fixed by velocity or string number.
 Normal stopped notes longer than 0.7 s default to 12-cent vibrato after 250 ms, ramping in over 120 ms at 5.5 Hz; open strings ignore it.
 Set CC1=0 for a deliberately straight long tone.
 CC2 supplies absolute manual newtons, including for notes carrying mid-note force events; raw mode uses preset force until overridden.
-CC1/5/16/20/21/22/23/25/26/27/68 are latched at note-on, not edited mid-note.
+CC1/5/16/20/21/22/23/25/26/27/28/68 are latched at note-on, not edited mid-note.
 CC64 and MIDI pitch bend are ignored.
 
 ## Gestures
@@ -111,9 +114,9 @@ audio = render(rows, 3., config=load_config(tuning="AEAE"))[0]
 ```
 
 Required note keys: `time`, `off` in seconds, absolute `pitch`, `velocity`.
-Optional: `string` 1–4, `owner` zero-based stem index, `slur`, `force` .002–1 N, `speed` .01–.5 m/s, `position` .04–.3, `vibrato` 0–35 cents, `vibrato_delay` 0–2 s (default .25), `vibrato_rate` 4–8 Hz (default 5.5), `phrase_end` boolean (absent = infer), `bow_style` normal/surface/crunch/raw, `player` boolean, `slide` −3..+3 semitones relative to destination, `slide_seconds` .01–1, `grit` 0–1 (default .25), and `chop`.
+Optional: `string` 1–4, `owner` zero-based stem index, `slur`, `force` .002–1 N, `speed` .01–.5 m/s, `position` .04–.3, `vibrato` 0–35 cents, `vibrato_delay` 0–2 s (default .25), `vibrato_rate` 4–8 Hz (default 5.5), `phrase_end` boolean (absent = infer), `bow_style` normal/surface/crunch/raw, `player` boolean, `slide` −3..+3 semitones relative to destination, `slide_seconds` .01–1, `grit` 0–1 (default .25), `chop`, `pizz`, `dynamics` 0–1, `stroke_seconds` (0 for one stroke, else .3–20) and `drive` 0–1.
 Positive `slide` starts above the note and slides down; MIDI CC16 exposes upward slides only.
-For held controls, `controls=[(seconds_since_onset, "force"|"speed"|"position", value), ...]` uses physical units.
+For held controls, `controls=[(seconds_since_onset, "force"|"speed"|"position"|"dynamics"|"drive", value), ...]` uses physical units for the first three.
 Supply `seconds` long enough to include the final note-off plus two seconds of tail.
 Stopped notes retain 55 ms of free ringing after bow lift before finger damping; open strings retain natural decay.
 For raw-mechanics research, `render(..., player=False, noise=False)` disables performance shaping and the rosin grain in the friction.
