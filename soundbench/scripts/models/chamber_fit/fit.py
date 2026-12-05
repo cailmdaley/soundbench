@@ -51,9 +51,9 @@ def configure(base, names, x):
     return c
 
 
-def model_features(c, instrument, pitch, dynamic, seconds=1.0):
+def model_features(c, instrument, pitch, dynamic, seconds=.6):
     audio = cw.render([dict(time=.05, off=.05+seconds, pitch=pitch, velocity=VELOCITY[dynamic])],
-                      seconds+.4, c, instrument)
+                      seconds+.3, c, instrument)
     return note_features(audio, 48000, 440*2**((pitch-69)/12))
 
 

@@ -9,7 +9,7 @@ sound (40 dB under the peak) to within 3 dB of the steady level.
 import numpy as np
 
 HOP = 480
-NFFT = 1 << 17
+NFFT = 1 << 16
 
 
 def envelope_db(x):
