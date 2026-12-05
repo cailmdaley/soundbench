@@ -104,6 +104,7 @@ def main():
                                                  ratio_definition='normal_force / (2 * string_impedance * bow_speed)', notes=notes), indent=1)+'\n')
     compact = dict(position=.12, speed=.12, notes=[dict(pitch=n['pitch'], ratio=round(n['ratio'], 3), cents=round(n['cents'], 2),
                                                        corridor=[round(x, 3) for x in n['corridor']] if n['corridor'] else None) for n in notes])
+    args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(compact, indent=2)+'\n')
 
 

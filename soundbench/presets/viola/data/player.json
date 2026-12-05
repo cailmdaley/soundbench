@@ -1,0 +1,420 @@
+{
+  "position": 0.12,
+  "speed": 0.12,
+  "notes": [
+    {
+      "pitch": 48,
+      "ratio": 9.288,
+      "cents": -1.19,
+      "corridor": [
+        8.601,
+        10.03
+      ]
+    },
+    {
+      "pitch": 49,
+      "ratio": 10.03,
+      "cents": 0.02,
+      "corridor": [
+        10.03,
+        10.03
+      ]
+    },
+    {
+      "pitch": 50,
+      "ratio": 10.03,
+      "cents": -0.25,
+      "corridor": [
+        10.03,
+        10.03
+      ]
+    },
+    {
+      "pitch": 51,
+      "ratio": 8.601,
+      "cents": -1.02,
+      "corridor": [
+        8.601,
+        8.601
+      ]
+    },
+    {
+      "pitch": 52,
+      "ratio": 8.601,
+      "cents": 0.48,
+      "corridor": [
+        8.601,
+        8.601
+      ]
+    },
+    {
+      "pitch": 53,
+      "ratio": 10.03,
+      "cents": -0.5,
+      "corridor": [
+        10.03,
+        10.03
+      ]
+    },
+    {
+      "pitch": 54,
+      "ratio": 8.601,
+      "cents": 0.98,
+      "corridor": [
+        7.375,
+        10.03
+      ]
+    },
+    {
+      "pitch": 55,
+      "ratio": 7.965,
+      "cents": 0.57,
+      "corridor": [
+        6.325,
+        10.03
+      ]
+    },
+    {
+      "pitch": 56,
+      "ratio": 7.965,
+      "cents": 0.65,
+      "corridor": [
+        6.325,
+        10.03
+      ]
+    },
+    {
+      "pitch": 57,
+      "ratio": 8.601,
+      "cents": 0.29,
+      "corridor": [
+        7.375,
+        10.03
+      ]
+    },
+    {
+      "pitch": 58,
+      "ratio": 7.965,
+      "cents": 0.46,
+      "corridor": [
+        6.325,
+        10.03
+      ]
+    },
+    {
+      "pitch": 59,
+      "ratio": 8.601,
+      "cents": 0.39,
+      "corridor": [
+        7.375,
+        10.03
+      ]
+    },
+    {
+      "pitch": 60,
+      "ratio": 9.288,
+      "cents": -0.02,
+      "corridor": [
+        8.601,
+        10.03
+      ]
+    },
+    {
+      "pitch": 61,
+      "ratio": 8.601,
+      "cents": 0.38,
+      "corridor": [
+        7.375,
+        10.03
+      ]
+    },
+    {
+      "pitch": 62,
+      "ratio": 8.601,
+      "cents": -0.21,
+      "corridor": [
+        7.375,
+        10.03
+      ]
+    },
+    {
+      "pitch": 63,
+      "ratio": 8.601,
+      "cents": -0.17,
+      "corridor": [
+        7.375,
+        10.03
+      ]
+    },
+    {
+      "pitch": 64,
+      "ratio": 8.601,
+      "cents": 0.2,
+      "corridor": [
+        7.375,
+        10.03
+      ]
+    },
+    {
+      "pitch": 65,
+      "ratio": 8.601,
+      "cents": -0.43,
+      "corridor": [
+        7.375,
+        10.03
+      ]
+    },
+    {
+      "pitch": 66,
+      "ratio": 8.601,
+      "cents": -0.42,
+      "corridor": [
+        7.375,
+        10.03
+      ]
+    },
+    {
+      "pitch": 67,
+      "ratio": 8.601,
+      "cents": -0.66,
+      "corridor": [
+        7.375,
+        10.03
+      ]
+    },
+    {
+      "pitch": 68,
+      "ratio": 8.601,
+      "cents": 0.22,
+      "corridor": [
+        7.375,
+        10.03
+      ]
+    },
+    {
+      "pitch": 69,
+      "ratio": 8.601,
+      "cents": -0.16,
+      "corridor": [
+        7.375,
+        10.03
+      ]
+    },
+    {
+      "pitch": 70,
+      "ratio": 8.601,
+      "cents": -0.53,
+      "corridor": [
+        7.375,
+        10.03
+      ]
+    },
+    {
+      "pitch": 71,
+      "ratio": 9.288,
+      "cents": -1.34,
+      "corridor": [
+        7.375,
+        11.696
+      ]
+    },
+    {
+      "pitch": 72,
+      "ratio": 8.601,
+      "cents": -1.12,
+      "corridor": [
+        7.375,
+        10.03
+      ]
+    },
+    {
+      "pitch": 73,
+      "ratio": 8.601,
+      "cents": -0.27,
+      "corridor": [
+        7.375,
+        10.03
+      ]
+    },
+    {
+      "pitch": 74,
+      "ratio": 8.601,
+      "cents": -1.83,
+      "corridor": [
+        7.375,
+        10.03
+      ]
+    },
+    {
+      "pitch": 75,
+      "ratio": 7.965,
+      "cents": -0.84,
+      "corridor": [
+        6.325,
+        10.03
+      ]
+    },
+    {
+      "pitch": 76,
+      "ratio": 8.601,
+      "cents": -3.05,
+      "corridor": [
+        7.375,
+        10.03
+      ]
+    },
+    {
+      "pitch": 77,
+      "ratio": 7.965,
+      "cents": -1.76,
+      "corridor": [
+        6.325,
+        10.03
+      ]
+    },
+    {
+      "pitch": 78,
+      "ratio": 8.601,
+      "cents": -3.35,
+      "corridor": [
+        7.375,
+        10.03
+      ]
+    },
+    {
+      "pitch": 79,
+      "ratio": 8.601,
+      "cents": -3.02,
+      "corridor": [
+        7.375,
+        10.03
+      ]
+    },
+    {
+      "pitch": 80,
+      "ratio": 8.601,
+      "cents": -4.71,
+      "corridor": [
+        7.375,
+        10.03
+      ]
+    },
+    {
+      "pitch": 81,
+      "ratio": 7.965,
+      "cents": 0.31,
+      "corridor": [
+        6.325,
+        10.03
+      ]
+    },
+    {
+      "pitch": 82,
+      "ratio": 7.965,
+      "cents": -0.59,
+      "corridor": [
+        6.325,
+        10.03
+      ]
+    },
+    {
+      "pitch": 83,
+      "ratio": 7.375,
+      "cents": -0.71,
+      "corridor": [
+        6.325,
+        8.601
+      ]
+    },
+    {
+      "pitch": 84,
+      "ratio": 8.601,
+      "cents": -5.02,
+      "corridor": [
+        7.375,
+        10.03
+      ]
+    },
+    {
+      "pitch": 85,
+      "ratio": 8.601,
+      "cents": -6.26,
+      "corridor": [
+        7.375,
+        10.03
+      ]
+    },
+    {
+      "pitch": 86,
+      "ratio": 8.601,
+      "cents": -5.78,
+      "corridor": [
+        7.375,
+        10.03
+      ]
+    },
+    {
+      "pitch": 87,
+      "ratio": 7.965,
+      "cents": 0.35,
+      "corridor": [
+        6.325,
+        10.03
+      ]
+    },
+    {
+      "pitch": 88,
+      "ratio": 7.965,
+      "cents": -4.53,
+      "corridor": [
+        6.325,
+        10.03
+      ]
+    },
+    {
+      "pitch": 89,
+      "ratio": 6.83,
+      "cents": -2.32,
+      "corridor": [
+        5.423,
+        8.601
+      ]
+    },
+    {
+      "pitch": 90,
+      "ratio": 6.83,
+      "cents": -3.58,
+      "corridor": [
+        5.423,
+        8.601
+      ]
+    },
+    {
+      "pitch": 91,
+      "ratio": 6.83,
+      "cents": -1.38,
+      "corridor": [
+        5.423,
+        8.601
+      ]
+    },
+    {
+      "pitch": 92,
+      "ratio": 7.965,
+      "cents": -6.31,
+      "corridor": [
+        6.325,
+        10.03
+      ]
+    },
+    {
+      "pitch": 93,
+      "ratio": 6.83,
+      "cents": -3.2,
+      "corridor": [
+        4.651,
+        10.03
+      ]
+    }
+  ]
+}
