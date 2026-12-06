@@ -48,6 +48,7 @@ Then compare the dry instruments at matched integrated loudness and ask a human 
 A fitted parameter pinned to a bound can be a model mismatch rather than a measured physical fact.
 
 The lower-level `soundbench.scripts.models.banjo_fit` modules expose the differentiable twin, spectral/envelope losses, audio alignment and recording-chain model.
+Shared JAX GPU fitting primitives live in `soundbench.scripts.models.jax_fit` (reusable DSP blocks, `jax.lax.scan` nonlinear oscillator twins for chamber winds and bowed strings, multi-scale A-weighted STFT and slow-modulation losses, batched `vmap` Sobol/DE/CMA-ES and Optax gradient drivers, and loudness-matched reporting), with instrument adapters in `chamber_fit/gpu_fit.py`, `bowed_gpu.py`, and `trajectory_fit.py` (see `soundbench/scripts/models/jax_fit/README.md`).
 Piano calibration utilities are under `soundbench.scripts.models.piano_fit` and related modules; they expect an explicit local sample-package installation and don't bundle it.
 
 ## Rights

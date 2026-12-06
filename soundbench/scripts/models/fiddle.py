@@ -24,7 +24,8 @@ CONFIG = preset_path('fiddle')
 # The player's habits, where a preset doesn't set them: the house fiddler's.
 PLAYER = dict(calibration='fiddle', vibrato_cents=12., vibrato_after=.7, vibrato_delay=.25, vibrato_ramp=.12,
               vibrato_rate=5.5, stroke_seconds=0., change_dip=.03, drift=0., drift_hz=[.05, .6],
-              dynamics_speed=2.2, dynamics_position=.94, pluck_seconds=.004, pluck_position=.2, pluck_force=.3,
+              dynamics_speed=2.2, dynamics_position=.94, dynamics_force=0., pluck_seconds=.004,
+              pluck_release_ratio=1./6., pluck_lowpass_hz=0., pluck_position=.2, pluck_force=.3,
               preview=True, dig=0.)
 PICKUP = dict(position=.06, resonance_hz=4500., resonance_q=1.5, drive=.4, drive_db=[-12., 18.], dark_hz=1500.)
 
@@ -37,13 +38,29 @@ def _finite(table):
             raise ValueError('parameters must be finite')
 
 
+BOWED_GESTURE_BOUNDS = {
+    "bite_overshoot": (0.0, 1.5),
+    "onset_beta_shift": (0.0, 0.8),
+    "swell_depth": (-0.6, 0.8),
+    "swell_peak": (0.05, 0.95),
+    "turn_force_lift": (0.0, 0.9),
+    "slur_ease": (0.0, 0.8),
+    "dynamics_force": (-1.0, 1.5),
+    "vibrato_delay_s": (0.0, 2.0),
+    "vibrato_ramp_s": (0.01, 2.0),
+    "vibrato_cents": (0.0, 35.0),
+    "vibrato_rate": (4.0, 8.0),
+    "release_lift_power": (0.5, 8.0),
+}
+
+
 def load_config(path=CONFIG, tuning='standard'):
     """A bowed-string preset, its strings tuned to `tuning`: 'standard' (the
     preset's open strings), a name from its `tunings`, or four MIDI pitches
     high to low."""
     c = read_preset(path)
-    if not {'engine', 'strings', 'bow', 'body'} <= set(c) <= {'engine', 'strings', 'bow', 'body', 'player', 'pickup', 'amplifier'}:
-        raise ValueError('expected engine, strings, bow, body, and optionally player, pickup, amplifier')
+    if not {'engine', 'strings', 'bow', 'body'} <= set(c) <= {'engine', 'strings', 'bow', 'body', 'player', 'pickup', 'amplifier', 'gesture'}:
+        raise ValueError('expected engine, strings, bow, body, and optionally player, pickup, amplifier, gesture')
     _finite({k: v for k, v in c.items() if k != 'amplifier'})
     c['player'] = dict(PLAYER, **c.get('player', {}))
     if 'pickup' in c:
@@ -68,6 +85,10 @@ def load_config(path=CONFIG, tuning='standard'):
         raise ValueError('invalid bow')
     if 'bite_seconds' in b and not .001 <= b['bite_seconds'] <= .1:
         raise ValueError('invalid bow bite_seconds')
+    if 'ribbon_hz' in b and not 0. <= b['ribbon_hz'] <= 20000.:
+        raise ValueError('invalid bow ribbon_hz')
+    if 'ribbon_dynamics' in b and not 0. <= b['ribbon_dynamics'] <= 5.:
+        raise ValueError('invalid bow ribbon_dynamics')
     if not 0 <= b['roughness'] <= .2 or not 200 <= b['roughness_hz'] <= 12000:
         raise ValueError('invalid bow roughness')
     if not 0 <= b['pressure_wobble'] <= .3 or not 0 <= b['speed_wobble'] <= .2 or not 1 <= b['wobble_hz'][0] < b['wobble_hz'][1] <= 400:
@@ -79,10 +100,16 @@ def load_config(path=CONFIG, tuning='standard'):
         raise ValueError('invalid body ripple or tilt')
     if not 50 <= body.get('ripple_hz', [250, 7000])[0] < body.get('ripple_hz', [250, 7000])[1] <= 16000:
         raise ValueError('invalid body ripple band')
+    if 'corpus_modes' in body:
+        for mode in body['corpus_modes']:
+            if len(mode) != 3 or not (40 <= mode[0] <= 16000 and .005 <= mode[1] <= .5 and abs(mode[2]) <= 10):
+                raise ValueError('invalid body corpus_modes entry [hz, t60, amp]')
     if not (0 <= p['vibrato_cents'] <= 35 and 0 <= p['vibrato_delay'] <= 2 and .01 <= p['vibrato_ramp'] <= 2 and 4 <= p['vibrato_rate'] <= 8
             and p['vibrato_after'] >= 0 and (p['stroke_seconds'] == 0 or .3 <= p['stroke_seconds'] <= 20) and .005 <= p['change_dip'] <= .2
             and 0 <= p['drift'] <= .5 and 0 < p['drift_hz'][0] < p['drift_hz'][1] <= 5 and p['dynamics_speed'] >= 0 and p['dynamics_position'] >= 0
-            and .0005 <= p['pluck_seconds'] <= .03 and .04 <= p['pluck_position'] <= .5 and p['pluck_force'] > 0
+            and -1. <= p['dynamics_force'] <= 1.5
+            and .0005 <= p['pluck_seconds'] <= .03 and .05 <= p['pluck_release_ratio'] <= 1.5 and 0 <= p['pluck_lowpass_hz'] <= 20000
+            and .04 <= p['pluck_position'] <= .5 and p['pluck_force'] > 0
             and type(p['preview']) is bool and 0 <= p['dig'] <= 3):
         raise ValueError('invalid player')
     if p['dig'] and 'pickup' not in c:
@@ -90,6 +117,17 @@ def load_config(path=CONFIG, tuning='standard'):
     p['table'] = fiddle_player.calibration(p['calibration'])
     if 'pickup' in c and not (0 < c['pickup']['position'] < .5 and 500 <= c['pickup']['resonance_hz'] <= 16000 and 0 <= c['pickup']['drive'] <= 1):
         raise ValueError('invalid pickup')
+    if 'gesture' in c:
+        g = c['gesture']
+        if not isinstance(g, dict):
+            raise ValueError('gesture must be a table')
+        extra = set(g) - set(BOWED_GESTURE_BOUNDS)
+        if extra:
+            raise ValueError(f'unknown bowed gesture keys: {sorted(extra)}')
+        for k, v in g.items():
+            lo, hi = BOWED_GESTURE_BOUNDS[k]
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not lo <= v <= hi:
+                raise ValueError(f'gesture.{k} must be a finite number in [{lo}, {hi}]')
     return c
 
 
@@ -253,6 +291,21 @@ def _kernel(pitches, force, speed, beta, damping, rough, excite, bank, phase, lo
     return out, stick, (left, right, hist, apx, apy, previous, adhered, start+n)
 
 
+@njit(cache=True)
+def _ribbon_smooth(raw, pole_arr, state):
+    """Amplitude-bounded post-bridge 1-pole bow-ribbon corner-rounding smoother at 48 kHz."""
+    out = np.empty_like(raw)
+    st = state.copy()
+    for s in range(raw.shape[0]):
+        y = st[s]
+        for i in range(raw.shape[1]):
+            p = pole_arr[s, i]
+            y = (1.0 - p) * raw[s, i] + p * y
+            out[s, i] = y
+        st[s] = y
+    return out, st
+
+
 @lru_cache(maxsize=8)
 def _body(serialized):
     """Minimum-phase radiation envelope and seeded fine-structure modes."""
@@ -272,6 +325,12 @@ def _body(serialized):
     q = rng.uniform(12, 30, count)
     gain = b['ripple_gain']*rng.lognormal(0, .5, count)
     modes = []
+    if 'corpus_modes' in b:
+        for f_hz, t60, g in b['corpus_modes']:
+            r = math.exp(-math.log(1000.)/(48000.*t60))
+            angle = 2*math.pi*f_hz/48000.
+            numerator = (1-r)*abs(1-r*np.exp(-2j*angle))
+            modes.append((g*numerator, (1., -2*r*math.cos(angle), r*r)))
     for f, quality, g in zip(frequency, q, gain):
         r = math.exp(-math.pi*f/(quality*48000))
         angle = 2*math.pi*f/48000
@@ -345,11 +404,29 @@ def _strokes(t, changes, width):
     return sign, dip
 
 
-def _pluck(t, seconds):
-    """A fingertip's force on the string: drawn aside over `seconds`, let go in a sixth of that."""
-    rise = np.sin(np.pi/2*np.clip(t/seconds, 0, 1))**2
-    fall = np.cos(np.pi/2*np.clip((t-seconds)/(seconds/6), 0, 1))**2
-    return np.where(t < seconds, rise, fall)*(t >= 0)
+def _pluck_slice(i, j, on, seconds, release_ratio=1./6., lowpass_hz=0.):
+    """Evaluate a fingertip pluck over samples [i, j), invariant to block boundaries."""
+    if lowpass_hz <= 0.:
+        t = (np.arange(i, j)-on)/48000
+        rise = np.sin(np.pi/2*np.clip(t/seconds, 0, 1))**2
+        fall = np.cos(np.pi/2*np.clip((t-seconds)/(seconds*release_ratio), 0, 1))**2
+        return np.where(t < seconds, rise, fall)*(t >= 0)
+    # Precompute the full finite pluck + filter ring from sample `on` so block splits never reset filter state.
+    tail_s = max(0.02, 4.0 / max(lowpass_hz, 50.0))
+    total_len = max(1, round((seconds * (1.0 + release_ratio) + tail_s) * 48000))
+    end_idx = on + total_len
+    a, b = max(i, on), min(j, end_idx)
+    out = np.zeros(j - i)
+    if a >= b:
+        return out
+    t_full = np.arange(total_len) / 48000
+    rise = np.sin(np.pi/2*np.clip(t_full/seconds, 0, 1))**2
+    fall = np.cos(np.pi/2*np.clip((t_full-seconds)/(seconds*release_ratio), 0, 1))**2
+    pulse = np.where(t_full < seconds, rise, fall)
+    sos = butter(2, lowpass_hz, btype='lowpass', fs=48000, output='sos')
+    filtered = sosfilt(sos, pulse)
+    out[a - i:b - i] = filtered[a - on:b - on]
+    return out
 
 
 def _curves(note, i, j):
@@ -360,7 +437,8 @@ def _curves(note, i, j):
     pitch += note['vibrato']/100*np.sin(2*np.pi*note['vibrato_rate']*np.maximum(0, t-note['vibrato_delay'])+note['phase'])*vibrato_env
     if note['pizz']:
         zero = np.zeros(j-i)
-        return pitch, zero, zero, np.full(j-i, note['position']), note['pluck_force']*_pluck(t, note['pluck_seconds'])
+        return pitch, zero, zero, np.full(j-i, note['position']), note['pluck_force']*_pluck_slice(
+            i, j, note['on'], note['pluck_seconds'], note.get('pluck_release_ratio', 1./6.), note.get('pluck_lowpass_hz', 0.)), np.full(j-i, -1.)
     force = np.full(j-i, note['force'])
     speed = np.full(j-i, note['direction']*note['speed'])
     beta = np.full(j-i, note['position'])
@@ -381,28 +459,49 @@ def _curves(note, i, j):
         # Louder is a faster bow nearer the bridge, as a player plays it.
         speed = np.clip(speed*np.exp(note['dynamics_speed']*(dynamics-.75)), -.5, .5)
         beta = np.clip(beta*np.exp(-note['dynamics_position']*(dynamics-.75)), .04, .3)
+    gesture = note.get('gesture')
+    if gesture and gesture.get('onset_beta_shift', 0.) > 0.:
+        beta = np.clip(beta*(1.+gesture['onset_beta_shift']*np.exp(-np.maximum(t, 0.)/.12)), .04, .3)
     if note['played']:
         speed *= bow_shape(t, note['duration'], note['phrase_end'])
+        if gesture and gesture.get('swell_depth', 0.) != 0.:
+            u = np.clip(t/max(note['duration'], 1e-3), 0., 1.)
+            pk = float(np.clip(gesture.get('swell_peak', .5), .05, .95))
+            u_w = np.where(u <= pk, .5*u/pk, .5+.5*(u-pk)/(1.-pk))
+            dur_g = float(np.clip((note['duration']-.15)/.35, 0., 1.))
+            speed *= 1.+dur_g*gesture['swell_depth']*(np.sin(np.pi*u_w)-.5)
+        turn_f_mul = 1.
         if note['strokes']:
             sign, dip = _strokes(t, note['strokes'], note['change_dip'])
             speed *= sign*dip
+            if gesture and gesture.get('turn_force_lift', 0.) > 0.:
+                turn_f_mul = 1.-gesture['turn_force_lift']*(1.-dip)
         if not note['manual_force'] and not note['chop']:
-            force = normal_force(note['ratio'], abs(speed), beta, note['impedance'])
+            ratio_eff = note['ratio']
+            if dynamics is not None and note.get('dynamics_force', 0.) != 0.:
+                ratio_eff = ratio_eff*np.exp(note['dynamics_force']*(dynamics-.75))
+            force = normal_force(ratio_eff, abs(speed), beta, note['impedance'])*turn_f_mul
             if note['style'] == 'surface':
                 force *= .12
             elif note['style'] == 'crunch':
                 force = np.minimum(1., force*3)
     attack_env = np.ones(j-i) if note['slur'] else np.minimum(1., t/note['attack'])
     bite_env = attack_env if note['bite'] is None else (np.ones(j-i) if note['slur'] else np.minimum(1., t/note['bite']))
+    if gesture:
+        if not note['slur'] and gesture.get('bite_overshoot', 0.) > 0.:
+            bite_env = bite_env*(1.+gesture['bite_overshoot']*np.exp(-np.maximum(t, 0.)/.025))
+        if note['slur'] and gesture.get('slur_ease', 0.) > 0.:
+            bite_env = bite_env*(1.-gesture['slur_ease']*np.exp(-((np.maximum(t, 0.)/.022)**2)))
     release_env = np.ones(j-i) if note['continued'] else np.minimum(1., (note['duration']-t)/note['change'])
     env = attack_env*release_env
     # The bow leaves the string while still moving: weight comes off ahead
     # of speed, so a slowing bow doesn't grip and stop the string.
-    lift = bite_env*release_env**3
+    rel_pow = float(gesture.get('release_lift_power', 3.)) if gesture else 3.
+    lift = bite_env*release_env**rel_pow
     if note['chop']:
         env *= np.exp(-t/.018)
         lift = env
-    return pitch, force*lift, speed*env, beta, np.zeros(j-i)
+    return pitch, force*lift, speed*env, beta, np.zeros(j-i), (np.full(j-i, .75) if dynamics is None else dynamics)
 
 
 def plan(rows, seconds, config, owners, player=True):
@@ -511,9 +610,15 @@ def plan(rows, seconds, config, owners, player=True):
         if style not in ('normal', 'surface', 'crunch', 'raw'):
             raise ValueError('bow_style must be normal, surface, crunch or raw')
         played = bool(row.get('player', player)) and style != 'raw'
-        vibrato = float(row.get('vibrato', P['vibrato_cents'] if played and not pizz and off-on > round(P['vibrato_after']*48000) else 0))
-        vibrato_delay = float(row.get('vibrato_delay', P['vibrato_delay']))
-        vibrato_rate = float(row.get('vibrato_rate', P['vibrato_rate']))
+        gest = c.get('gesture') or {}
+        g_vib_cents = float(gest.get('vibrato_cents', P['vibrato_cents']))
+        g_vib_delay = float(gest.get('vibrato_delay_s', P['vibrato_delay']))
+        g_vib_ramp = float(gest.get('vibrato_ramp_s', P['vibrato_ramp']))
+        g_vib_rate = float(gest.get('vibrato_rate', P['vibrato_rate']))
+        g_dyn_force = float(gest.get('dynamics_force', P['dynamics_force']))
+        vibrato = float(row.get('vibrato', g_vib_cents if played and not pizz and (off-on > round(P['vibrato_after']*48000) or 'vibrato_cents' in gest) else 0))
+        vibrato_delay = float(row.get('vibrato_delay', g_vib_delay))
+        vibrato_rate = float(row.get('vibrato_rate', g_vib_rate))
         if not 0 <= vibrato_delay <= 2 or not 4 <= vibrato_rate <= 8:
             raise ValueError('vibrato delay 0..2 seconds and rate 4..8 Hz')
         slide = float(row.get('slide', 0))
@@ -575,11 +680,13 @@ def plan(rows, seconds, config, owners, player=True):
                     direction=start_direction, controls=events, played=played, style=style,
                     manual_force=manual_force, chop=chop, phrase_end=phrase_end, slur=slur,
                     continued=continued, attack=attack, bite=bite, change=change, impedance=c['strings']['impedance'][s],
-                    ratio=fiddle_player.force_ratio(table, row['pitch']), vibrato_ramp=P['vibrato_ramp'], pizz=pizz,
-                    pluck_seconds=P['pluck_seconds'], pluck_force=P['pluck_force'], dynamics=dynamics,
+                    ratio=fiddle_player.force_ratio(table, row['pitch']), vibrato_ramp=g_vib_ramp, pizz=pizz,
+                    pluck_seconds=P['pluck_seconds'], pluck_release_ratio=P['pluck_release_ratio'],
+                    pluck_lowpass_hz=P['pluck_lowpass_hz'], pluck_force=P['pluck_force'], dynamics=dynamics,
                     dynamics_speed=P['dynamics_speed'], dynamics_position=P['dynamics_position'],
+                    dynamics_force=g_dyn_force, gesture=c.get('gesture'),
                     strokes=strokes, change_dip=P['change_dip'], drive=row.get('drive'))
-        pitch_end, force_end, speed_end, _, _ = _curves(note, off-1, off)
+        pitch_end, force_end, speed_end, _, _, _ = _curves(note, off-1, off)
         # Finger release restores the open pitch after a stopped-note tail.
         # Damping is roundtrip-scaled, not a per-sample envelope on the output.
         release = max(.24, c['strings']['release_seconds']) if played else c['strings']['release_seconds']
@@ -605,6 +712,7 @@ def _fill(notes, a, b, c):
     damping = np.ones((4, m))
     attribution = np.zeros((4, m), dtype=np.int32)
     intensity, grain, sway = np.ones((4, m)), np.ones((4, m)), np.ones((4, m))
+    dyn_lane = np.full((4, m), .75)
 
     def put(x, s, i, j, value):
         i, j = max(i, a), min(j, b)
@@ -618,7 +726,7 @@ def _fill(notes, a, b, c):
         i, j = max(on, a), min(off, b)
         put(beta, s, on, b, note['position'])
         if i < j:
-            p[s, i-a:j-a], force[s, i-a:j-a], speed[s, i-a:j-a], beta[s, i-a:j-a], excite[s, i-a:j-a] = _curves(note, i, j)
+            p[s, i-a:j-a], force[s, i-a:j-a], speed[s, i-a:j-a], beta[s, i-a:j-a], excite[s, i-a:j-a], dyn_lane[s, i-a:j-a] = _curves(note, i, j)
         put(p, s, off, b, note['pitch_end'])
         # A slur onto the next note holds the bow through the gap.
         put(force, s, off, note['gap_end'], note['force_end'])
@@ -630,7 +738,9 @@ def _fill(notes, a, b, c):
         put(intensity, s, on, b, note['intensity'])
         put(grain, s, on, b, note['grain'])
         put(sway, s, on, b, note['sway'])
-    return p, force, speed, beta, damping, attribution, intensity, grain, sway, excite
+        if note['pizz']:
+            put(dyn_lane, s, on, b, -1.)
+    return p, force, speed, beta, damping, attribution, intensity, grain, sway, excite, dyn_lane
 
 
 def _drive(notes, a, b, default):
@@ -670,7 +780,7 @@ class _Controls:
                 self.drift = [[_Noise([seed, 1409, k, s], tuple(config['player']['drift_hz']), 'bandpass') for s in range(4)] for k in (0, 1, 2)]
 
     def __call__(self, a, b):
-        p, force, speed, beta, damping, attribution, intensity, grain, sway, excite = _fill(self.notes, a, b, self.c)
+        p, force, speed, beta, damping, attribution, intensity, grain, sway, excite, dyn_lane = _fill(self.notes, a, b, self.c)
         smooth = math.exp(-1/240)
         intensity, self.state['intensity'] = lfilter([1-smooth], [1, -smooth], intensity, axis=-1, zi=self.state['intensity'])
         # Slew continuous controls to keep CC boundaries from injecting impulses.
@@ -699,7 +809,7 @@ class _Controls:
                     force[s] *= np.exp(drift*self.drift[1][s](b-a))
                     speed[s] *= np.exp(drift*self.drift[2][s](b-a))
         return dict(pitch=p, force=force, speed=speed, beta=beta, damping=damping, roughness=rough,
-                    attribution=attribution, intensity=intensity, excite=excite)
+                    attribution=attribution, intensity=intensity, excite=excite, dynamics=dyn_lane)
 
 
 def controls(rows, seconds, config, owners, player=True):
@@ -759,7 +869,7 @@ class _Pickup:
         w = 2*math.pi*k['resonance_hz']/48000
         alpha = math.sin(w)/(2*k['resonance_q'])
         self.b = np.array([(1-math.cos(w))/2, 1-math.cos(w), (1-math.cos(w))/2])/(1+alpha)
-        self.a = np.array([1, -2*math.cos(w), 1-alpha])/(1+alpha)
+        self.a = np.array([1+alpha, -2*math.cos(w), 1-alpha])/(1+alpha)
         self.state = np.zeros((4, 2))
 
     def __call__(self, signal):
@@ -880,8 +990,11 @@ def render(rows, seconds, owners=1, config=None, diagnostics=False, player=True,
     parameters = (bank, phase, low, np.array(c['strings']['impedance']), c['strings']['dispersion'], c['strings']['coupling'],
                   c['bow']['mu_static'], c['bow']['mu_dynamic'], c['bow']['stribeck_velocity'], c['bow'].get('friction', 'gaussian') == 'hyperbolic', float(RATE))
     inputs = _Queue((7, 4))
-    weights, places, bridge = _Queue((4,)), _Queue((4,), np.int32), _Queue((4,))
+    weights, places, bridge, dyn_q = _Queue((4,)), _Queue((4,), np.int32), _Queue((4,)), _Queue((4,))
     decimate, radiate = _Decimator(4), (_Pickup(c) if 'pickup' in c else _Body(c, (4, 1)))
+    ribbon_hz = float(c['bow'].get('ribbon_hz', 0.0))
+    ribbon_dyn = float(c['bow'].get('ribbon_dynamics', 0.0))
+    ribbon_state = np.zeros(4)
     mono = np.zeros((owners, n))
     traced = {k: [] for k in ('bridge', 'stick', 'force', 'speed', 'pitch', 'roughness')}
     produced = done = 0
@@ -890,11 +1003,17 @@ def render(rows, seconds, owners=1, config=None, diagnostics=False, player=True,
     decisions = []
 
     def emit(final=False):
-        nonlocal done, peak
+        nonlocal done, peak, ribbon_state
         if len(bridge) < block and not (final and len(bridge)):
             return
         raw = bridge.take(len(bridge))
         k = raw.shape[1]
+        dyn_k = dyn_q.take(k)
+        if ribbon_hz > 0.0:
+            # Amplitude-bounded post-bridge bow-ribbon corner rounding; bypassed on pizzicato (dyn < 0).
+            fc = np.clip(ribbon_hz * np.exp(ribbon_dyn * (np.maximum(dyn_k, 0.0) - .75)), 350.0, 20000.0)
+            poles = np.where(dyn_k >= 0.0, np.exp(-2.0 * math.pi * fc / 48000.0), 0.0)
+            raw, ribbon_state = _ribbon_smooth(raw, poles, ribbon_state)
         if trace:
             traced['bridge'].append(raw)
         tones = radiate(raw*weights.take(k))
@@ -915,6 +1034,7 @@ def render(rows, seconds, owners=1, config=None, diagnostics=False, player=True,
             inputs.put(held)
             weights.put(k['intensity'])
             places.put(k['attribution'])
+            dyn_q.put(k['dynamics'])
             if trace:
                 for name in ('speed', 'pitch', 'roughness'):
                     traced[name].append(k[name])

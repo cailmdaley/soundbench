@@ -26,8 +26,8 @@ The playing sheet under `references/` documents each instrument's controls and p
 | `bass` | 43 | `default`: gut upright; `steel`: steel upright | No listening approval recorded. |
 | `electric-bass` | 43 | `default`: flatwounds; `round`: roundwounds; `warm`: dark, soft-fingered | No listening approval recorded. |
 | `fiddle` | 69 | `default`: old-time fiddle; `modern`: brighter, untilted body | On Era with `tuning = "ADAE"`. Some exposed tones are shrill; the bowing is approximate. |
-| `viola` | 62 | `default`: fitted to Philharmonia viola notes; `drone`: steel strings, pickup and valve amp for held open-string drones, grit on CC12 | The fiddle's model a fifth lower. No listening approval recorded. |
-| `cello` | 50 | `default`: fitted to Philharmonia arco and Iowa pizzicato notes | The fiddle's model on cello strings. No listening approval recorded. |
+| `viola` | 62 | `default`: fitted to Philharmonia viola arco and pizzicato notes (24-mode wooden corpus, fleshy pluck, post-bridge bow-ribbon smoothing); `drone`: steel strings, 2.05 kHz magnetic pickup and hollow-warm 12-inch valve combo for held open-string drones, grit on CC12 | The fiddle's model a fifth lower. No listening approval recorded. |
+| `cello` | 50 | `default`: fitted to Philharmonia arco and Iowa pizzicato notes (viscoelastic string damping, dynamic bow-ribbon rounding, 24-mode wooden corpus, full-compass GPU corridors) | The fiddle's model on cello strings. No listening approval recorded. |
 | `mandolin` | 67 | `default` | On Era. Paired courses beat against each other; tone is provisional. |
 | `dobro` | 62 | `default` | Approved. Square-neck construction and steel-bar noise are unverified. |
 | `organ` | 60 | `default`, `clean`, `gospel`, `hollow`, `jazz`: drawbar registrations; `flute`: flute drawbars with no leakage, key click or Leslie | Fitted to family proxies, not a verified tonewheel organ. |
@@ -35,7 +35,7 @@ The playing sheet under `references/` documents each instrument's controls and p
 | `electric-piano` | 55 | `default`: tine piano; `bark`: pickup closer to the tine, a harder attack; `tremolo`: with amplitude tremolo | Fitted to family proxies, not a verified Rhodes. |
 | `flabiol` | 84 | `default`; `d`, `g`: just scales on D and G | On Era. Tuning is constructed; the jet is calibrated on a tin whistle, not a flabiol. |
 | `xeremia` | 60 | `default`; `d`, `g`: D4 and G4 chanters | On Era. Calibrated on Galician gaita recordings with constructed tuning; rests don't silence the chanter. |
-| `trumpet` | 70 | `default`: open B-flat trumpet fitted to Iowa anechoic notes; `flugelhorn`: wider and darker, hand-set; `harmon`: harmon-muted, mute fitted to VSCO 2 CE sustains | Unreviewed. Lip valve on an equivalent-cone bore; the mute is a radiation filter. |
+| `trumpet` | 70 | `default`: open B-flat trumpet fitted to Iowa anechoic notes at zero spectral tilt (lip rest opening, viscothermal bore damping, single bell radiation high-pass); `flugelhorn`: wider and darker, hand-set; `harmon`: harmon-muted, mute fitted to VSCO 2 CE sustains | Unreviewed. Lip valve on an equivalent-cone bore; the mute is a radiation filter. |
 | `clarinet` | 60 | `default`: B-flat clarinet fitted to Iowa anechoic notes | Unreviewed. Beating reed, cylinder and register hole; no altissimo above C6. |
 | `flute` | 72 | `default`: concert flute fitted to Iowa anechoic notes | Unreviewed. Jet-driven open pipe that overblows its first-octave fingerings. |
 | `skinpipe` | 60 | `default` | Invented: a reed pipe whose bell is a drum skin, with sympathetic string courses. Approved, on Era. |

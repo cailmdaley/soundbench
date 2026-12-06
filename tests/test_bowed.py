@@ -231,3 +231,31 @@ def test_fortissimo_and_c_string_stay_harmonic(instrument, pitch):
     assert np.isfinite(y).all() and abs(y).max() < .98
     q = fiddle.fiddle_player.tone_quality(y[round(.5*SR):round(1.5*SR)], pitch)
     assert q['harmonic_fraction'] > .85 and abs(q['tuning_cents']) < 15, (instrument, pitch, q)
+
+
+def test_filtered_pluck_is_block_boundary_invariant():
+    c = config('viola')
+    c['player']['pluck_lowpass_hz'] = 1000.0
+    rows = [dict(time=0.004, off=0.4, pitch=62, velocity=90, pizz=True)]
+    a = fiddle.render(rows, 0.5, config=c, channels=1, block_seconds=2.0)[0]
+    b = fiddle.render(rows, 0.5, config=c, channels=1, block_seconds=0.005)[0]
+    np.testing.assert_allclose(a, b, atol=1e-12)
+
+
+def test_bowed_gesture_validation_and_playback(tmp_path):
+    import tomli_w
+    base = fiddle.read_preset(preset_path('viola'))
+    bad = copy.deepcopy(base)
+    bad['gesture'] = {'unknown_key': 1.0}
+    p = tmp_path / 'bad.toml'
+    p.write_text(tomli_w.dumps(bad))
+    with pytest.raises(ValueError, match='unknown bowed gesture keys'):
+        fiddle.load_config(p)
+
+    c_plain = config('viola')
+    c_gest = copy.deepcopy(c_plain)
+    c_gest['gesture'] = {'bite_overshoot': 0.35, 'dynamics_force': 0.4, 'vibrato_cents': 25.0, 'vibrato_delay_s': 0.05}
+    rows = [dict(time=0.0, off=1.0, pitch=64, velocity=90, dynamics=0.95)]
+    y_p = fiddle.render(rows, 1.2, config=c_plain, channels=1)[0]
+    y_g = fiddle.render(rows, 1.2, config=c_gest, channels=1)[0]
+    assert np.isfinite(y_g).all() and not np.array_equal(y_p, y_g)

@@ -175,7 +175,7 @@ files = [
     "viola/default.toml",
     "viola/drone.toml",
 ]
-basis = "The fiddle's bow/string model with hyperbolic Stribeck friction and bow-bite onset; body, vibrato rate/depth, attack and rosin noise fitted to Philharmonia viola arco notes (soft-to-loud spectral tilt measured, not fitted), string loss (with viscoelastic HF rolloff above measured partials) and pluck to Philharmonia viola pizzicato, odd pitches held out; player corridor calibrated on the engine. The drone preset's strings, pickup, bow and amp drive were set against comb-filtered mix-proxy measurements of John Cale's viola on The Velvet Underground & Nico (1967), used for analysis only."
+basis = "The fiddle's bow/string model with hyperbolic Stribeck friction, bow-bite onset, bounded post-bridge bow-ribbon corner rounding, organic bow drift, fleshy finger-pad pluck, and a 24-mode damped wooden-corpus radiator + minimum-phase envelope; fitted on GPU (multi-scale A-weighted STFT and per-partial slow-modulation loss) to Philharmonia viola arco and pizzicato notes, odd pitches held out; player corridor calibrated on the engine. The drone preset uses steel strings, a 2.05 kHz magnetic pickup and the hollow-warm 12-inch valve combo with post-bridge bow-ribbon smoothing."
 limits = "One orchestral viola and its recording room stand for the instrument; the drone preset is a setting chosen against full-mix comb proxies (not isolated stems), not a model of Cale's instrument."
 
 [[sets.sources]]
@@ -191,7 +191,7 @@ files = [
     "cello/data/player.json",
     "cello/default.toml",
 ]
-basis = "The fiddle's bow/string model with hyperbolic Stribeck friction and bow-bite onset; body, vibrato rate/depth, attack and rosin noise fitted to Philharmonia cello arco notes (soft-to-loud spectral tilt measured, not fitted), string loss (with viscoelastic HF rolloff above measured partials) and pluck to University of Iowa MIS cello pizzicato, odd pitches held out; player corridor calibrated on the engine."
+basis = "The fiddle's bow/string model with hyperbolic Stribeck friction, viscoelastic string HF damping, bow-bite onset, bounded post-bridge dynamic bow-ribbon corner rounding, organic bow drift, fleshy finger-pad pluck, and a 24-mode damped wooden-corpus radiator + minimum-phase envelope; fitted on GPU (multi-scale A-weighted STFT and per-partial slow-modulation loss) to Philharmonia cello arco and University of Iowa MIS cello pizzicato notes, odd pitches held out; full-compass player Helmholtz corridors calibrated on GPU across bow wobble and drift."
 limits = "Two orchestral cellos in two rooms stand for the instrument."
 
 [[sets.sources]]
@@ -536,8 +536,8 @@ files = [
     "trumpet/flugelhorn.toml",
     "trumpet/harmon.toml",
 ]
-basis = "Physical lip, reed and jet models; default presets fitted by differential evolution to the steady harmonic levels, breathiness, attack and dynamic steps of anechoic isolated notes (every third semitone at pp, mf and ff; the rest held out), with a per-note tuning table measured on the fitted model. The harmon preset's mute filters are fitted by least squares to harmon-muted sustains (half the pitches held out); the flugelhorn is hand-set from the fitted trumpet."
-limits = "One player and one instrument per model; a shared spectral tilt absorbs the microphone. The flugelhorn is not fitted to recordings of a flugelhorn."
+basis = "Physical lip, reed and jet models; default presets fitted by batched GPU Sobol/DE/CMA-ES (trumpet, zero spectral tilt, single bell radiation high-pass, lip rest opening and viscothermal bore damping) and differential evolution (clarinet, flute) to the steady harmonic levels, breathiness, attack and dynamic steps of anechoic isolated notes (every third semitone at pp, mf and ff; the rest held out), with a per-note tuning table measured on the fitted model. The harmon preset's mute filters are fitted by least squares to harmon-muted sustains (half the pitches held out); the flugelhorn is hand-set from the fitted trumpet."
+limits = "One player and one instrument per model. Trumpet default is fitted with zero spectral tilt; clarinet and flute retain a shared microphone tilt. The flugelhorn is not fitted to recordings of a flugelhorn."
 
 [[sets.sources]]
 creator = "University of Iowa Electronic Music Studios (Lawrence Fritts); trumpet Aren Van Houzen, clarinet Christine Bellomy, flute Sonja Feig"

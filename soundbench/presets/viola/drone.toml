@@ -1,35 +1,48 @@
-# Drone viola: steel guitar strings read by a magnetic pickup near the bridge
-# into a small valve amp and speaker, bowed hard and long on open strings.
+# Drone viola: warm steel-string pickup and 12-inch valve combo, tamed 2-5 kHz top end.
 inherits = "default"
 
 [engine]
-output_gain = 0.05
+output_gain = 0.042
 
 [strings]
-decay_t60 = [3.0, 2.2, 1.2, 0.5, 0.2]
+decay_t60 = [
+    3.0,
+    2.2,
+    1.2,
+    0.5,
+    0.2,
+]
 release_seconds = 0.3
 
 [bow]
-position = 0.09
-roughness = 0.06
+position = 0.105
+roughness = 0.032
 pressure_wobble = 0.03
 speed_wobble = 0.03
+ribbon_hz = 2800.0
+ribbon_dynamics = 0.5
 
 [player]
 stroke_seconds = 4.0
 change_dip = 0.015
 drift = 0.28
-drift_hz = [0.06, 1.4]
-dig = 1.6
+drift_hz = [
+    0.06,
+    1.4,
+]
+dig = 0.75
 preview = false
 
 [pickup]
-position = 0.045
-resonance_hz = 3400
-resonance_q = 1.3
+position = 0.085
+resonance_hz = 2050.0
+resonance_q = 0.9
 drive = 0.35
-drive_db = [-8.0, 22.0]
-dark_hz = 2200
+drive_db = [
+    -6.0,
+    14.5,
+]
+dark_hz = 1400.0
 
 [amplifier]
-preset = "combo-jangle"
+preset = "hollow-warm"

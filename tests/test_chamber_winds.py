@@ -236,3 +236,28 @@ def test_nonpositive_duration_rejected():
     c = config("trumpet")
     with pytest.raises(ValueError):
         cw.plan([], 0.0, c, "trumpet")
+
+
+def test_wind_optional_physics_and_gesture_validation(tmp_path):
+    import copy, tomli_w
+    base = cw.load_config("trumpet")
+    for patch, msg in [
+        ({"bore_lp_pole": 1.1}, "bore_lp_pole"),
+        ({"bell_highpass": "false"}, "bell_highpass"),
+        ({"lip_rest": -0.1}, "lip_rest"),
+        ({"gesture": {"unknown_key": 0.5}}, "unknown wind gesture keys"),
+        ({"gesture": {"attack_curve": -1.0}}, "gesture.attack_curve"),
+    ]:
+        bad = copy.deepcopy(base)
+        bad.update(patch)
+        p = tmp_path / "bad.toml"
+        p.write_text(tomli_w.dumps(bad))
+        with pytest.raises(ValueError, match=msg):
+            cw.load_config("trumpet", p)
+
+    c_gest = copy.deepcopy(base)
+    c_gest["gesture"] = {"tongue_overshoot": 0.25, "swell_depth": 0.2, "vibrato_cents": 20.0}
+    rows = [note(68, 72, length=0.9)]
+    y_p = play("trumpet", rows, base, 1.2)
+    y_g = play("trumpet", rows, c_gest, 1.2)
+    assert np.isfinite(y_g).all() and not np.array_equal(y_p, y_g)

@@ -35,17 +35,61 @@ KEYS = {
     "clarinet": COMMON | {"zeta", "loss_hz", "loss_gain", "register_hz", "register_loss", "radiation"},
     "flute": COMMON | {"jet_ratio", "jet_gain", "jet_offset", "jet_lowpass", "loss_hz", "loss_gain", "jet_noise"},
 }
+OPTIONAL_KEYS = {
+    "trumpet": {"lip_rest", "bore_lp_pole", "bell_highpass", "gesture"},
+    "clarinet": {"gesture"},
+    "flute": {"gesture"},
+}
+
+
+WIND_GESTURE_BOUNDS = {
+    "tongue_overshoot": (0.0, 1.0),
+    "tongue_tau_s": (0.002, 0.2),
+    "attack_curve": (0.2, 5.0),
+    "swell_depth": (-0.6, 0.8),
+    "swell_peak": (0.05, 0.95),
+    "slur_dip": (0.0, 0.8),
+    "vibrato_delay_s": (0.0, 2.0),
+    "vibrato_ramp_s": (0.01, 2.0),
+    "vibrato_cents": (0.0, 50.0),
+    "vibrato_hz": (2.0, 10.0),
+    "vibrato_breath": (0.0, 0.4),
+    "release_sag_cents": (0.0, 50.0),
+}
 
 
 def load_config(instrument, path=None):
     c = read_preset(path or preset_path(instrument))
-    if set(c) != KEYS[instrument]:
-        raise ValueError(f"{instrument} preset keys must be {sorted(KEYS[instrument])}; "
-                         f"missing {sorted(KEYS[instrument]-set(c))}, extra {sorted(set(c)-KEYS[instrument])}")
+    required = KEYS[instrument]
+    allowed = required | OPTIONAL_KEYS[instrument]
+    if not (required <= set(c) <= allowed):
+        raise ValueError(f"{instrument} preset keys must include {sorted(required)} (optional: {sorted(OPTIONAL_KEYS[instrument])}); "
+                         f"missing {sorted(required - set(c))}, extra {sorted(set(c) - allowed)}")
     if c["sample_rate"] != 48000:
         raise ValueError(f"{instrument} renders at 48 kHz")
     if len(c["tuning_cents"]) != len(range(c["compass"][0], c["compass"][1]+1)):
         raise ValueError("tuning_cents needs one entry per note of the compass")
+    if "bell_highpass" in c and type(c["bell_highpass"]) is not bool:
+        raise ValueError("bell_highpass must be a boolean")
+    if "lip_rest" in c:
+        v = c["lip_rest"]
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not 0.0 <= v <= 1.0:
+            raise ValueError("lip_rest must be a finite number in [0, 1]")
+    if "bore_lp_pole" in c:
+        v = c["bore_lp_pole"]
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not 0.0 <= v < 0.99:
+            raise ValueError("bore_lp_pole must be a finite number in [0, 0.99)")
+    if "gesture" in c:
+        g = c["gesture"]
+        if not isinstance(g, dict):
+            raise ValueError("gesture must be a table")
+        extra = set(g) - set(WIND_GESTURE_BOUNDS)
+        if extra:
+            raise ValueError(f"unknown wind gesture keys: {sorted(extra)}")
+        for k, v in g.items():
+            lo, hi = WIND_GESTURE_BOUNDS[k]
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not lo <= v <= hi:
+                raise ValueError(f"gesture.{k} must be a finite number in [{lo}, {hi}]")
     return c
 
 
@@ -113,6 +157,21 @@ def plan(rows, seconds, c, instrument, controls=(), track_id=0, bends=()):
     breath = np.zeros(n)
     tongue = np.zeros(n)
     slur = _cc_lane(controls, 68, n, sr, 0)
+    gesture = c.get("gesture") or {}
+    has_gesture = bool(gesture)
+    g_overshoot = float(gesture.get("tongue_overshoot", 0.0))
+    g_tau = max(float(gesture.get("tongue_tau_s", 0.02)), 1e-3)
+    g_atk_curve = float(gesture.get("attack_curve", 1.0))
+    g_swell = float(gesture.get("swell_depth", 0.0))
+    g_peak = float(np.clip(gesture.get("swell_peak", 0.5), 0.05, 0.95))
+    g_slur_dip = float(gesture.get("slur_dip", 0.0))
+    g_vib_delay = float(gesture.get("vibrato_delay_s", 0.25))
+    g_vib_ramp = max(float(gesture.get("vibrato_ramp_s", 0.25)), 0.02)
+    g_vib_cents = float(gesture.get("vibrato_cents", 0.0))
+    g_vib_hz = float(gesture.get("vibrato_hz", c["vibrato_hz"]))
+    g_vib_breath = float(gesture.get("vibrato_breath", 0.0))
+    g_rel_sag = float(gesture.get("release_sag_cents", 0.0))
+    gesture_cents = np.zeros(n)
     for k, r in enumerate(rows):
         a, b = round(r["time"]*sr), round(r["off"]*sr)
         nxt = round(rows[k+1]["time"]*sr) if k+1 < len(rows) else n
@@ -132,9 +191,31 @@ def plan(rows, seconds, c, instrument, controls=(), track_id=0, bends=()):
             # Breath glides to the new note's level; the oscillator keeps running.
             start = breath[a-1] if a else 0.0
             env = level + (start-level)*np.exp(-age/c["slur_s"])
+            if has_gesture and g_slur_dip > 0.0:
+                env = env * (1.0 - g_slur_dip * np.exp(-((age / 0.02) ** 2)))
         else:
-            env = level * (1-np.exp(-age/c["attack_s"]))
+            atk = 1-np.exp(-age/c["attack_s"])
+            if has_gesture:
+                atk = np.power(np.maximum(atk, 0.0), g_atk_curve) * (1.0 + g_overshoot * np.exp(-age / g_tau))
+            env = level * atk
             tongue[a:end] = np.exp(-age/.01)
+        if has_gesture:
+            dur = max(r["off"] - r["time"], 1e-3)
+            u = np.clip(age / dur, 0.0, 1.0)
+            u_warp = np.where(u <= g_peak, 0.5 * u / g_peak, 0.5 + 0.5 * (u - g_peak) / (1.0 - g_peak))
+            dur_gate = float(np.clip((dur - 0.15) / 0.35, 0.0, 1.0))
+            if g_swell != 0.0 and dur_gate > 0.0:
+                env = env * (1.0 + dur_gate * g_swell * (np.sin(np.pi * u_warp) - 0.5))
+            in_rel = (np.arange(a, end) >= b).astype(float) if not slur_out else np.zeros(end - a)
+            if g_vib_cents > 0.0 or g_vib_breath > 0.0:
+                v_env = np.clip((age - g_vib_delay) / g_vib_ramp, 0.0, 1.0) * (1.0 - in_rel)
+                v_wave = v_env * np.sin(2.0 * np.pi * g_vib_hz * np.maximum(0.0, age - g_vib_delay))
+                gesture_cents[a:end] += g_vib_cents * v_wave
+                if g_vib_breath != 0.0:
+                    env = env * (1.0 + g_vib_breath * v_wave)
+            if g_rel_sag > 0.0 and not slur_out:
+                fall_g = np.maximum(0.0, (np.arange(a, end) - b) / sr)
+                gesture_cents[a:end] -= g_rel_sag * in_rel * np.clip(fall_g / max(c["release_s"], 1e-3), 0.0, 1.0)
         if not slur_out:
             fall = np.maximum(0, (np.arange(a, end)-b)/sr)
             env *= np.where(fall > 0, np.exp(-fall/(c["release_s"]/4)), 1)
@@ -147,7 +228,7 @@ def plan(rows, seconds, c, instrument, controls=(), track_id=0, bends=()):
         for e in sorted(bends, key=lambda e: e["time"]):
             bend_cents[max(0, min(n, round(e["time"]*sr))):] = float(e["cents"])
         bend_cents = glide(bend_cents, .003, sr)
-    vib_cents = c["vibrato_cents"] * vib * np.sin(2*np.pi*c["vibrato_hz"]*t) + bend_cents
+    vib_cents = c["vibrato_cents"] * vib * np.sin(2*np.pi*c["vibrato_hz"]*t) + bend_cents + gesture_cents
     cents = vib_cents + c["tremor_cents"] * bag_tremor(n, sr, c["seed"], track_id) if c["tremor_cents"] else vib_cents
     # Pressure smoothing: breath cannot step, though the tongue's release nearly does.
     alpha = 1-math.exp(-1/(.001*sr))
@@ -203,12 +284,14 @@ def phase_delay(b, a, hz, sr):
 # --- Kernels --------------------------------------------------------------
 
 @njit(cache=True)
-def _brass(delay, lip_hz, mouth, seed, sr, lip_q, zeta, bb, ba, wall, steep):
+def _brass(delay, lip_hz, mouth, seed, sr, lip_q, zeta, bb, ba, wall, steep, lip_rest=0.0, bore_lp_pole=0.0):
     """Lip valve and equivalent-cone bore. Returns the bell's radiated (transmitted) wave.
 
     The bell reflects low frequencies and radiates what it does not reflect,
     so the radiated sound vanishes towards DC as a real bell's does; the bore's
-    walls keep `wall` of the reflected wave per round trip, and that loss is heat.
+    walls keep `wall` of the reflected wave per round trip (with optional
+    one-pole viscothermal damping `bore_lp_pole`), and that loss is heat.
+    `lip_rest` sets the equilibrium resting aperture of the lip valve.
     `seed` is an extra force on the lips, as a fraction of mouth pressure.
     """
     size = 8192
@@ -216,7 +299,8 @@ def _brass(delay, lip_hz, mouth, seed, sr, lip_q, zeta, bb, ba, wall, steep):
     out = np.zeros(len(delay))
     x = v = P = 0.0
     xa1 = xa2 = ya1 = ya2 = 0.0
-    prev = dcx = dcy = 0.0
+    prev = dcx = dcy = wlp = 0.0
+    one_minus_lp = 1.0 - bore_lp_pole
     for i in range(len(delay)):
         pos = i % size
         # Loud waves steepen on their way down the bore: high pressure travels
@@ -227,15 +311,17 @@ def _brass(delay, lip_hz, mouth, seed, sr, lip_q, zeta, bb, ba, wall, steep):
         xa2, xa1, ya2, ya1 = xa1, a, ya1, r
         out[i] = a - r
         r *= wall
+        wlp = one_minus_lp*r + bore_lp_pole*wlp
         # The open bore carries no static pressure back to the lips (unity-gain DC block).
-        dcy = .99925*(r - dcx) + .9985*dcy
-        dcx = r
+        dcy = .99925*(wlp - dcx) + .9985*dcy
+        dcx = wlp
         incoming = dcy
         # Lips: a damped mass pushed open by mouth pressure, closed by the mouthpiece's.
         w = 2*np.pi*lip_hz[i]/sr
         v += w*w*(mouth[i]*(1+seed[i])-P-x) - w/lip_q*v
         x += v
-        cflow = zeta * 0.5 * (x + np.sqrt(x*x + 0.0009))
+        h_open = x + lip_rest
+        cflow = zeta * 0.5 * (h_open + np.sqrt(h_open*h_open + 0.0009))
         q = mouth[i] - 2*incoming
         s = .5*(-cflow+np.sqrt(cflow*cflow+4*abs(q)))
         flow = cflow*s if q >= 0 else -cflow*s
@@ -353,16 +439,21 @@ def render(rows, seconds, c, instrument, controls=(), track_id=0, bends=()):
         wheel_bend = 2 ** (p["bend_cents"]/1200)
         bore_hz = glide(p["bore_hz"], c["valve_s"], sr) * (vib_only ** 0.6) * wheel_bend
         note_hz = glide(p["note_hz"], c["slur_s"]/3, sr)
+        lip_rest = float(c.get("lip_rest", 0.0))
+        bore_lp = float(c.get("bore_lp_pole", 0.0))
+        pd_wall = phase_delay([1.0 - bore_lp], [1.0, -bore_lp], note_hz, sr) if bore_lp > 1e-6 else 0.0
         # Tune the loop so that the chosen resonance sits on the note.
-        delay = sr/bore_hz - phase_delay(bb, ba, note_hz, sr) - phase_delay([1, -1], [1, -.9985], note_hz, sr)
+        delay = sr/bore_hz - phase_delay(bb, ba, note_hz, sr) - phase_delay([1, -1], [1, -.9985], note_hz, sr) - pd_wall
         mouth = p["breath"]*(1+c["noise"]*mouth_noise)
         # The player pitches the note before tonguing it: the release sets the
         # lips moving at that pitch, and the bore takes over within a few periods.
         seed = c["tongue"]*p["tongue"]*np.sin(2*np.pi*np.cumsum(note_hz)/sr)
         audio = _brass(delay, note_hz*c["lip_ratio"]*bend, mouth, seed, sr, c["lip_q"], c["zeta"], bb, ba,
-                       c["bell_gain"], c["steepening"])
-        # The flaring horn's radiation high-pass meets its bell cutoff; flat above ka ~ 1.
-        audio = sosfilt(butter(1, c["bell_hz"], btype="highpass", fs=sr, output="sos"), audio)
+                       c["bell_gain"], c["steepening"], lip_rest, bore_lp)
+        # The bell transmission `a - r` is already a 2nd-order high-pass; presets with
+        # `bell_highpass = false` only block DC at 25 Hz instead of stacking a second bell HP.
+        hp_hz = c["bell_hz"] if c.get("bell_highpass", True) else 25.0
+        audio = sosfilt(butter(1, hp_hz, btype="highpass", fs=sr, output="sos"), audio)
     elif instrument == "clarinet":
         g = math.exp(-2*np.pi*c["loss_hz"]/sr)
         lb, la = np.array([c["loss_gain"]*(1-g), 0.0]), np.array([1.0, -g])
