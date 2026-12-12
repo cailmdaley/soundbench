@@ -222,29 +222,31 @@ def _leslie122_cabinet(stereo, controls, l_cfg, cab_cfg, sr=SR):
     drum_gain = float(cab_cfg.get('drum_gain', 1.08))
 
     mic_angles = (-0.72, 0.72)
+    horn_shade = float(cab_cfg.get('horn_shade', 0.30))
+    drum_shade = float(cab_cfg.get('drum_shade', 0.14))
     for ch, mic in enumerate(mic_angles):
-        # Horn path with angle-dependent polar lowpass sweep & rear louver bounce
+        # Horn path: subtle acoustic polar shading + Doppler + rear louver bounce (diffuser smooths out wah-wah!)
         ang_h = h_phase - mic
         cos_h = np.cos(ang_h)
         beam_h = np.clip(0.5 * (1.0 + cos_h), 0.0, 1.0)
-        h_shaped = high_dark + (high - high_dark) * (0.26 + 0.74 * (beam_h ** 1.35))
+        h_shaped = high_dark + (high - high_dark) * ((1.0 - horn_shade) + horn_shade * beam_h)
         delay_h = (dist - h_rad * cos_h) / 343.0 * sr
         h_moved = np.interp(samples - delay_h, samples, h_shaped, left=0.0, right=0.0)
-        h_amp = 0.76 + h_am * cos_h
-        # Rear-louver indirect bounce from opposite angle (prevents hollow phase dropouts)
+        h_amp = 0.88 + h_am * cos_h
+        # Rear-louver indirect bounce from opposite angle (smooths stereo field & prevents AM pumping)
         delay_rear = (dist + 0.35 + h_rad * cos_h) / 343.0 * sr
         h_rear = np.interp(samples - delay_rear, samples, high_dark, left=0.0, right=0.0)
-        horn_ch = horn_gain * (0.78 * h_moved * h_amp + 0.24 * h_rear)
+        horn_ch = horn_gain * (0.72 * h_moved * h_amp + 0.32 * h_rear)
 
-        # Bass drum path with gentle directional shadowing
+        # Bass drum path: solid low-end floor with gentle rotational air
         ang_d = d_phase - mic
         cos_d = np.cos(ang_d)
         beam_d = np.clip(0.5 * (1.0 + cos_d), 0.0, 1.0)
-        d_shaped = low_dark + (low - low_dark) * (0.55 + 0.45 * beam_d)
+        d_shaped = low_dark + (low - low_dark) * ((1.0 - drum_shade) + drum_shade * beam_d)
         delay_d = (dist - d_rad * cos_d) / 343.0 * sr
         d_moved = np.interp(samples - delay_d, samples, d_shaped, left=0.0, right=0.0)
-        d_amp = 0.84 + d_am * cos_d
-        drum_ch = drum_gain * (0.80 * d_moved * d_amp + 0.20 * low)
+        d_amp = 0.92 + d_am * cos_d
+        drum_ch = drum_gain * (0.70 * d_moved * d_amp + 0.32 * low)
 
         sign = 1.0 if ch == 0 else -1.0
         out[:, ch] = horn_ch + drum_ch + 0.16 * sign * stereo_diff
