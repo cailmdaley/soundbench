@@ -54,8 +54,9 @@ Harmonics above F♯8 fold down by octaves; the 16-foot contact on the bottom C2
 | `jazz` | `800000000` | Sub-octave drawbar plus soft, fast third-harmonic percussion. |
 | `clean` | `888800000` | Gospel registration with lighter preamp drive. |
 | `flute` | `006080300` | Fitted to a line-out flute recording, rotary off; not a B-3 flute claim. |
-| `combo` | `608640000` | 1960s Farfisa/Vox-style divide-down transistor-reed combo organ; warm reedy upper harmonics, 5.85 Hz vibrato (CC1 scales depth), soft busbar click, rotary off. |
-| `harmonium` | `408300000` | Parlor free-reed pump organ; dual-rank acoustic beating, breathing bellows swell (CC11 & CC1), woody reed-chest formants, cushioned reed speech, rotary off. |
+| `band` | `868754200` | The Band / Garth Hudson console organ (Lowrey Festival + Hammond B-3): 8-rank layered Tibia/sub-fifth/flute/reed/celeste voices, C3 stereo dispersive chorus, 6550 tube amp with B+ sag, and directional Leslie 122 birch cabinet (CC68 Chorale→Tremolo, CC11 drives tube swell). |
+| `combo` | `748750000` | 1960s Farfisa/Vox combo organ through a vintage tube combo amp, 12″/15″ open-back baffle, tight spring tank, stereo chorus, and wooden cabinet air (CC1 scales vibrato/chorus). |
+| `harmonium` | `638500000` | Mahogany parlor free-reed pump organ: deep 16′ Bourdon, triple-reed 8′ Diapason/Voix Céleste acoustic beating, breathing bellows swell (CC11 & CC1), wind-chest sag, and resonant wooden reed-chest reflections. |
 
 Percussion has one decaying envelope shared by all keys on that channel.
 A chord struck from silence triggers once; a legato note joins the existing decay without restarting it.

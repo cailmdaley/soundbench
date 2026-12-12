@@ -324,13 +324,21 @@ recording_terms = "CC BY 4.0"
 relation = "Measurement/calibration; no waveform is bundled"
 
 [[sets]]
-name = "Combo & parlor reed organs"
+name = "Console, combo & parlor reed organs"
 files = [
+    "organ/band.toml",
     "organ/combo.toml",
     "organ/harmonium.toml",
 ]
-basis = "Divide-down transistor-reed voice with passive LC formants, pitch/AM vibrato and soft busbar click (combo), and dual-rank free-reed voice with bellows pressure-pitch-brightness coupling, gated air breath and wooden reed-chest formants (harmonium); spectral tilt, rank balance and formants calibrated on GPU via JAX against Wikimedia Commons recordings."
-limits = "Calibrated to octave-band spectral envelopes and modulation profiles of public recordings rather than isolated per-key hardware measurements."
+basis = "Multi-rank layered voice architecture with stereo dispersive allpass chorus, 4x-oversampled asymmetric tube amp with B+ rectifier sag and output-transformer low-end bloom, and passive acoustic cabinets (800 Hz LR4 directional Leslie 122 birch rotary cabinet for band; 12\"/15\" open-back tube combo amp with tight spring tank for combo; mahogany parlor reed-chest cavity with breathing bellows sag for harmonium). Octave-band weight, stereo S/M width, correlation, directional horn modulation, and harmonic density calibrated against Wikimedia Commons recordings."
+limits = "Calibrated to octave-band weight, stereo width, and modulation profiles of public recordings rather than isolated per-key hardware measurements; no recorded impulse responses enter synthesis."
+
+[[sets.sources]]
+creator = "Wikimedia Commons contributors"
+title = "Hammond Organ - Model A Medley.ogg (Leslie 122 + PR40) and LeslieCabinetSlowFastSlow.ogg"
+url = "https://commons.wikimedia.org/wiki/File:Hammond_Organ_-_Model_A_Medley.ogg"
+recording_terms = "CC BY 3.0 / Public Domain"
+relation = "Spectral weight, stereo S/M width, warmth ratio, and Leslie rotary calibration for organ/band; no waveform is bundled"
 
 [[sets.sources]]
 creator = "Wikimedia Commons contributors"
