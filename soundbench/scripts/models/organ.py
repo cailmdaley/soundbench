@@ -16,6 +16,20 @@ GEARS = np.array([(85,104),(71,82),(67,73),(35,36),(69,67),(12,11),
 OFFSETS = (-12, 7, 0, 12, 19, 24, 28, 31, 36)
 
 
+def _peaking_sos(fc, q, gain_db, sr=SR):
+    A = 10.0 ** (float(gain_db) / 40.0)
+    w0 = 2.0 * math.pi * float(fc) / sr
+    cw = math.cos(w0)
+    alpha = math.sin(w0) / (2.0 * float(q))
+    b0 = 1.0 + alpha * A
+    b1 = -2.0 * cw
+    b2 = 1.0 - alpha * A
+    a0 = 1.0 + alpha / A
+    a1 = -2.0 * cw
+    a2 = 1.0 - alpha / A
+    return np.array([[b0 / a0, b1 / a0, b2 / a0, 1.0, a1 / a0, a2 / a0]], dtype=np.float64)
+
+
 def load_config(path=CONFIG):
     cfg = _load('organ', path)
     registration(cfg['drawbars']['registration'])
@@ -27,6 +41,29 @@ def load_config(path=CONFIG):
     for k in ('horn_ramp_s','drum_ramp_s'):
         if not .05 <= cfg['leslie'][k] <= 20:
             raise ValueError('invalid rotary ramp')
+    if 'voice' in cfg:
+        v = cfg['voice']
+        if v.get('kind') not in ('tonewheel', 'combo', 'harmonium'):
+            raise ValueError('voice.kind must be tonewheel, combo, or harmonium')
+        for k in ('attack_s', 'release_s'):
+            if k in v and not 0.001 <= float(v[k]) <= 0.5:
+                raise ValueError(f'invalid voice.{k}')
+        if 'lowpass_hz' in v and not 300.0 <= float(v['lowpass_hz']) <= 18000.0:
+            raise ValueError('invalid voice.lowpass_hz')
+        if 'highpass_hz' in v and not 15.0 <= float(v['highpass_hz']) <= 500.0:
+            raise ValueError('invalid voice.highpass_hz')
+        for k in ('formant_hz', 'formant_q', 'formant_db'):
+            if k in v and not isinstance(v[k], list):
+                raise ValueError(f'voice.{k} must be a list')
+        if 'formant_hz' in v:
+            if not (len(v['formant_hz']) == len(v.get('formant_q', [])) == len(v.get('formant_db', []))):
+                raise ValueError('voice formant lists must have equal length')
+        if 'ranks' in v:
+            if not isinstance(v['ranks'], list) or not v['ranks']:
+                raise ValueError('voice.ranks must be a nonempty list')
+            for r in v['ranks']:
+                if not -24 <= float(r['semitones']) <= 36 or not 0.0 <= float(r['gain']) <= 4.0:
+                    raise ValueError('invalid voice rank')
     return cfg
 
 
@@ -123,8 +160,255 @@ def leslie(y, controls, cfg):
     return out
 
 
+def _reed_harmonics(f0, rolloff, even_scale, cutoff_hz, ripple_db, rng, max_h=24):
+    """Band-limited harmonic numbers and unit-RMS amplitudes for a combo/free reed."""
+    top = min(SR * 0.44, max(cutoff_hz * 6.0, 6000.0))
+    n_h = max(1, min(max_h, int(top / max(f0, 20.0))))
+    h = np.arange(1, n_h + 1, dtype=np.float64)
+    a = (h ** (-rolloff)) / np.sqrt(1.0 + (h * f0 / cutoff_hz) ** 4)
+    a = a * np.where((h % 2) == 0, even_scale, 1.0)
+    if ripple_db > 0.0:
+        a = a * (10.0 ** (rng.normal(0.0, ripple_db * 0.5, len(h)) / 20.0))
+    keep = a > 1e-3 * float(np.max(a))
+    h, a = h[keep], a[keep]
+    norm = math.sqrt(float(np.sum(a * a)) * 0.5) + 1e-12
+    return h, a / norm
+
+
+def _render_reed_voice(notes, seconds, cfg, controls):
+    """Render 1960s transistor combo organ (`combo`) or parlor reed organ (`harmonium`)."""
+    validate(notes, seconds, controls, 36, 96)
+    n = round(seconds * SR)
+    if not notes:
+        return np.zeros((n, 2), dtype=np.float64)
+    v = cfg['voice']
+    kind = v['kind']
+    seed = cfg['engine']['seed']
+    rng = np.random.default_rng(seed)
+
+    # Pitch-class phases (top-octave divide-down coherence for combo; per-reed seeded for harmonium)
+    pc_phases = rng.uniform(0.0, 2.0 * np.pi, 12)
+    t_full = np.arange(n, dtype=np.float64) / SR
+
+    # Active-key count trajectory for polyphonic bellows wind-chest sag and gated breath
+    key_count = np.zeros(n, dtype=np.float64)
+    for note in notes:
+        s0 = max(0, min(n, round(note['time'] * SR)))
+        s1 = max(s0, min(n, round(note['off'] * SR)))
+        key_count[s0:s1] += 1.0
+
+    # Expression / bellows swell curve (CC11)
+    expr = smooth(curve(controls, 11, n, 127.0) / 127.0, 0.025)
+
+    # Modulation (CC1): scales vibrato depth on combo or bellows breath on harmonium
+    has_cc1 = any(c == 1 for _, c, _ in controls)
+    cc1_scale = smooth(curve(controls, 1, n, 64.0) / 64.0, 0.02) if has_cc1 else np.ones(n, dtype=np.float64)
+
+    # Pitch modulation trajectory (cents) and amplitude modulation trajectory
+    vib_hz = float(v.get('vibrato_hz', 0.0))
+    vib_cents = float(v.get('vibrato_cents', 0.0))
+    vib_am = float(v.get('vibrato_am', 0.0))
+    bellows_hz = float(v.get('bellows_hz', 0.0))
+    bellows_depth = float(v.get('bellows_depth', 0.0))
+    chest_sag = float(v.get('chest_sag', 0.0))
+    pitch_sag_cents = float(v.get('pitch_sag_cents', 0.0))
+
+    vib_phase0 = float(rng.uniform(0.0, 2.0 * np.pi))
+    vib_lfo = np.sin(2.0 * np.pi * vib_hz * t_full + vib_phase0) if vib_hz > 0.0 else np.zeros(n)
+
+    # Organic bellows pressure wave (smooth fundamental pump + subtle second-harmonic asymmetry)
+    if bellows_hz > 0.0 and bellows_depth > 0.0:
+        b_ph = 2.0 * np.pi * bellows_hz * t_full + float(rng.uniform(0.0, 2.0 * np.pi))
+        bellows_wave = 0.78 * np.sin(b_ph) + 0.22 * np.sin(2.0 * b_ph + 0.6)
+    else:
+        bellows_wave = np.zeros(n)
+
+    sag_env = smooth(np.minimum(key_count, 8.0), 0.085) * chest_sag if chest_sag > 0.0 else np.zeros(n)
+    pressure = np.clip(expr * (1.0 + bellows_depth * cc1_scale * bellows_wave) - sag_env, 0.0, 1.35)
+
+    # Cumulative phase-time integral: d(tau)/dt = 2^(cents(t)/1200)
+    cents_mod = vib_cents * cc1_scale * vib_lfo
+    if pitch_sag_cents > 0.0:
+        # Free reeds flatten subtly when bellows pressure drops or surges under load
+        cents_mod = cents_mod - pitch_sag_cents * (1.0 - np.clip(pressure, 0.2, 1.2))
+    freq_mult = np.power(2.0, cents_mod / 1200.0)
+    tau_full = np.cumsum(freq_mult) / SR
+
+    am_mod = 1.0 + vib_am * cc1_scale * vib_lfo
+
+    # Drawbar scaling (respects CC12-20 if sent; defaults to 1.0 when untouched)
+    bars = registration(cfg['drawbars']['registration'])
+    has_drawbar_cc = any(12 <= c <= 20 for _, c, _ in controls)
+    if has_drawbar_cc:
+        bar_curves = [smooth(curve(controls, 12 + j, n, b * 127.0 / 8.0), 0.005) / 127.0 for j, b in enumerate(bars)]
+    else:
+        bar_curves = None
+
+    ranks = v['ranks']
+    attack_s = float(v.get('attack_s', 0.004 if kind == 'combo' else 0.032))
+    release_s = float(v.get('release_s', 0.022 if kind == 'combo' else 0.068))
+    tuning_scatter = float(v.get('tuning_scatter_cents', 0.0))
+    ripple_db = float(v.get('ripple_db', 0.0))
+    stereo_width = float(v.get('stereo_width', 0.24))
+    harm_attack_lag = float(v.get('harmonic_attack_lag', 0.0 if kind == 'combo' else 0.35))
+    click_gain = float(cfg['contacts']['click_gain'])
+    click_decay = float(cfg['contacts']['click_decay_s'])
+    click_lo = float(v.get('click_lo_hz', 750.0))
+    click_hi = float(v.get('click_hi_hz', 2600.0))
+    breath_gain = float(v.get('breath_gain', 0.0))
+
+    out = np.zeros((n, 2), dtype=np.float64)
+
+    for note in sorted(notes, key=lambda x: (x['time'], x['pitch'], x['off'], x['velocity'])):
+        pitch = int(note['pitch'])
+        start = round(note['time'] * SR)
+        off = round(note['off'] * SR)
+        end = min(n, off + round(release_s * 10.0 * SR))
+        if end <= start:
+            continue
+        length = end - start
+        rel_t = np.arange(length, dtype=np.float64) / SR
+        tau_seg = tau_full[start:end]
+
+        f_key = 440.0 * (2.0 ** ((pitch - 69.0) / 12.0))
+        # Pitch-dependent speech inertia for free reeds; crisp uniform attack for transistor combo
+        key_atk = attack_s * ((261.63 / max(f_key, 45.0)) ** 0.35) if kind == 'harmonium' else attack_s
+        rel_env = np.where(rel_t > (off - start) / SR,
+                           np.exp(-np.maximum(rel_t - (off - start) / SR, 0.0) / release_s),
+                           1.0)
+
+        # Chromatic chest pan
+        pan = stereo_width * np.clip((pitch - 60.0) / 24.0, -1.0, 1.0)
+        angle = (pan + 1.0) * (math.pi / 4.0)
+        g_l, g_r = math.cos(angle), math.sin(angle)
+
+        note_sig = np.zeros(length, dtype=np.float64)
+        for ri, rk in enumerate(ranks):
+            semi = float(rk['semitones'])
+            rk_gain = float(rk['gain'])
+            if rk_gain <= 0.0:
+                continue
+            rk_pitch = pitch + semi
+            # Classic organ foldback above C7 (MIDI 96) / below C1 (MIDI 24)
+            while rk_pitch > 96:
+                rk_pitch -= 12
+            while rk_pitch < 24:
+                rk_pitch += 12
+            rs = np.random.default_rng([seed, 9101, ri, int(round(rk_pitch))])
+            detune = float(rk.get('detune_cents', 0.0))
+            if tuning_scatter > 0.0:
+                detune += float(rs.normal(0.0, tuning_scatter))
+            f0 = 440.0 * (2.0 ** ((rk_pitch - 69.0 + detune / 100.0) / 12.0))
+            if f0 > SR * 0.42:
+                continue
+
+            h_nums, h_amps = _reed_harmonics(
+                f0,
+                float(rk.get('rolloff', 1.15)),
+                float(rk.get('even_scale', 0.85)),
+                float(rk.get('cutoff_hz', 2600.0)),
+                ripple_db,
+                rs,
+                max_h=int(rk.get('max_harmonics', 22)),
+            )
+
+            # Phase origin: divide-down pitch-class lock for combo; per-reed fixed phase for harmonium
+            if kind == 'combo':
+                base_phase = pc_phases[int(round(rk_pitch)) % 12]
+                h_phases = base_phase * h_nums
+            else:
+                h_phases = rs.uniform(0.0, 2.0 * np.pi, len(h_nums))
+
+            rank_y = np.zeros(length, dtype=np.float64)
+            base_ang = 2.0 * np.pi * f0 * tau_seg
+            for h_k, a_k, ph_k in zip(h_nums, h_amps, h_phases):
+                if h_k * f0 > SR * 0.44:
+                    continue
+                s_k = a_k * np.sin(h_k * base_ang + ph_k)
+                if harm_attack_lag > 0.0:
+                    h_atk = key_atk * (1.0 + harm_attack_lag * math.sqrt(h_k - 1.0))
+                    s_k *= (1.0 - np.exp(-rel_t / max(h_atk, 1e-4)))
+                rank_y += s_k
+
+            if harm_attack_lag == 0.0:
+                rank_y *= (1.0 - np.exp(-rel_t / max(key_atk, 1e-4)))
+
+            if bar_curves is not None and 'drawbar' in rk:
+                rank_y *= bar_curves[int(rk['drawbar'])][start:end] * (8.0 / max(bars[int(rk['drawbar'])], 1))
+            note_sig += rk_gain * rank_y
+
+        note_sig *= rel_env * 0.11
+
+        # Soft mechanical key-click (combo busbar contact) or pallet air onset (harmonium)
+        if click_gain > 0.0:
+            rn = np.random.default_rng([seed, 4421, pitch, start])
+            bp_sos = butter(2, [click_lo, min(click_hi, SR * 0.44)], 'bandpass', fs=SR, output='sos')
+            for when, amt in ((start, 1.0), (off, 0.35)):
+                cnt = min(round(max(click_decay * 8.0, 0.015) * SR), n - when)
+                if cnt <= 0:
+                    continue
+                tt = np.arange(cnt, dtype=np.float64) / SR
+                burst = sosfilt(bp_sos, rn.standard_normal(cnt))
+                burst /= max(float(np.std(burst)), 1e-12)
+                c_env = (1.0 - np.exp(-tt / 0.0008)) * np.exp(-tt / click_decay)
+                cl = click_gain * amt * burst * c_env
+                out[when : when + cnt, 0] += g_l * cl
+                out[when : when + cnt, 1] += g_r * cl
+
+        out[start:end, 0] += g_l * note_sig
+        out[start:end, 1] += g_r * note_sig
+
+    # Gated bellows/pallet breath noise (strictly decays to 0 when no keys are held)
+    if breath_gain > 0.0:
+        gate = smooth((key_count > 0.0).astype(np.float64), 0.045)
+        rn_b = np.random.default_rng([seed, 7719])
+        bp_b = butter(2, [240.0, 1400.0], 'bandpass', fs=SR, output='sos')
+        for ch in range(2):
+            wind = sosfilt(bp_b, rn_b.standard_normal(n))
+            wind /= max(float(np.std(wind)), 1e-12)
+            out[:, ch] += breath_gain * gate * wind
+
+    # Apply bellows/swell louver brightness modulation & amplitude
+    out *= (am_mod * pressure)[:, None]
+
+    # Dynamic swell louver filter (brighter at high pressure/CC11, darker & warmer when quiet)
+    swell_lp = float(v.get('swell_dark_hz', 0.0))
+    if swell_lp > 0.0:
+        dark = sosfilt(butter(1, swell_lp, 'lowpass', fs=SR, output='sos'), out, axis=0)
+        bright_mix = np.clip(0.30 + 0.70 * (np.clip(pressure, 0.0, 1.15) ** 1.3), 0.0, 1.0)[:, None]
+        out = dark + (out - dark) * bright_mix
+
+    # Passive LC / wooden reed-chest formant bank + warm highpass/lowpass cabinet voicing
+    hp_hz = float(v.get('highpass_hz', 45.0))
+    out = sosfilt(butter(2, hp_hz, 'highpass', fs=SR, output='sos'), out, axis=0)
+    for f_hz, f_q, f_db in zip(v.get('formant_hz', []), v.get('formant_q', []), v.get('formant_db', [])):
+        if abs(float(f_db)) > 1e-6:
+            out = sosfilt(_peaking_sos(float(f_hz), float(f_q), float(f_db), SR), out, axis=0)
+    lp_hz = float(v.get('lowpass_hz', 3600.0))
+    lp_order = int(v.get('lowpass_order', 3))
+    out = sosfilt(butter(lp_order, min(lp_hz, SR * 0.44), 'lowpass', fs=SR, output='sos'), out, axis=0)
+
+    # Warm transistor/wooden preamp soft saturation (also prevents dense 8-note chord clipping)
+    drive = float(cfg['preamp']['drive'])
+    if drive > 0.0:
+        asym = float(v.get('preamp_asymmetry', 0.0))
+        if abs(asym) > 1e-9:
+            u = out * drive
+            out = (np.tanh(u + asym) - math.tanh(asym)) / (1.0 - math.tanh(asym) ** 2) / drive
+        else:
+            out = np.tanh(out * drive) / drive
+
+    if cfg['leslie']['enabled']:
+        mono = out.mean(axis=1)
+        out = leslie(mono, controls, cfg)
+    return finish(out, cfg['engine']['output_gain'])
+
+
 def render(notes, seconds, config=None, controls=()):
-    cfg = config or load_config(); validate(notes,seconds,controls,36,96)
+    cfg = config or load_config()
+    if cfg.get('voice', {}).get('kind', 'tonewheel') != 'tonewheel':
+        return _render_reed_voice(notes, seconds, cfg, controls)
+    validate(notes,seconds,controls,36,96)
     n = round(seconds*SR); out = np.zeros(n)
     seed = cfg['engine']['seed']; rng = np.random.default_rng(seed)
     phases = np.random.default_rng(seed).uniform(0,2*np.pi,91)

@@ -1,0 +1,94 @@
+inherits = "default"
+
+[engine]
+output_gain = 1.562
+tail_seconds = 1.4
+
+[drawbars]
+registration = "408300000"
+
+[contacts]
+click_gain = 0.0022
+click_decay_s = 0.009
+release_s = 0.072
+
+[preamp]
+drive = 0.65
+
+[leslie]
+enabled = false
+
+[voice]
+kind = "harmonium"
+attack_s = 0.036
+release_s = 0.072
+vibrato_hz = 0.0
+vibrato_cents = 0.0
+vibrato_am = 0.0
+bellows_hz = 0.44
+bellows_depth = 0.11
+chest_sag = 0.018
+pitch_sag_cents = 3.2
+swell_dark_hz = 950.0
+tuning_scatter_cents = 2.1
+ripple_db = 1.4
+stereo_width = 0.28
+harmonic_attack_lag = 0.42
+click_lo_hz = 240.0
+click_hi_hz = 950.0
+breath_gain = 0.0026
+highpass_hz = 118.5
+lowpass_hz = 2966.7
+lowpass_order = 3
+preamp_asymmetry = 0.06
+formant_hz = [
+    222.1,
+    1194.9,
+    2367.5,
+]
+formant_q = [
+    0.98,
+    0.806,
+    0.821,
+]
+formant_db = [
+    -3.65,
+    -3.8,
+    -6.88,
+]
+
+[[voice.ranks]]
+semitones = -12.0
+detune_cents = -1.4
+gain = 0.1926
+rolloff = 1.0128
+even_scale = 0.9253
+cutoff_hz = 1492.7
+drawbar = 0
+
+[[voice.ranks]]
+semitones = 0.0
+detune_cents = 0.0
+gain = 0.7096
+rolloff = 0.8701
+even_scale = 1.2184
+cutoff_hz = 2916.4
+drawbar = 2
+
+[[voice.ranks]]
+semitones = 0.0
+detune_cents = 3.6
+gain = 0.457
+rolloff = 0.9172
+even_scale = 1.2344
+cutoff_hz = 1312.5
+drawbar = 2
+
+[[voice.ranks]]
+semitones = 12.0
+detune_cents = 1.8
+gain = 0.5457
+rolloff = 1.004
+even_scale = 1.1454
+cutoff_hz = 3586.1
+drawbar = 3

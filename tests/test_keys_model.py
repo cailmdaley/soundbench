@@ -202,6 +202,77 @@ class KeysTests(unittest.TestCase):
                 self.assertEqual(metrics['stems']['0']['model'],model)
                 self.assertLess(metrics['peak'],1)
 
+    def test_untouched_organ_presets_byte_identical(self):
+        import hashlib
+        from soundbench.scripts.paths import preset_path
+        expected = {
+            'default': 'd4b168922deac82e2dc60ac76a8027adddc2b5e13330f307bf74e6ceee4fc4ac',
+            'clean': '3d104177c9efc6fcbb0eb3e6a06d4ae570d24dcaf764c4fbe715f26aa0d1f89d',
+            'flute': '71ed951b23b0098a003a3dd352f9cdc174f5d9237494a8413657acf979cd6bd8',
+            'gospel': '62ad52142d546251138c188e87f007a32a8f1a08007b1506943624e566ce0745',
+            'hollow': '81b1d43f71da5a0212cbf91f559219f960d3001f06712e49b64c3430854af505',
+            'jazz': '4c4866a779334cef20cebce6ec9a0e3c732b9f71404366c04db74c59362e800e',
+        }
+        rows = [
+            {'pitch': 48, 'velocity': 80, 'time': 0.0, 'off': 0.8},
+            {'pitch': 55, 'velocity': 80, 'time': 0.0, 'off': 0.8},
+            {'pitch': 64, 'velocity': 80, 'time': 0.1, 'off': 0.9},
+            {'pitch': 67, 'velocity': 80, 'time': 0.4, 'off': 1.1},
+        ]
+        for name, want in expected.items():
+            with self.subTest(preset=name):
+                cfg = organ.load_config(preset_path('organ', name))
+                y = organ.render(rows, 1.8, config=cfg, controls=[(0.5, 68, 127), (0.2, 11, 100)])
+                got = hashlib.sha256(np.ascontiguousarray(y).tobytes()).hexdigest()
+                self.assertEqual(got, want)
+
+    def test_combo_and_harmonium_physics_and_controls(self):
+        from scipy.signal import welch
+        from soundbench.scripts.paths import preset_path
+        from soundbench.scripts.models.jax_fit.losses import partial_beating_metrics
+        for name in ('combo', 'harmonium'):
+            with self.subTest(preset=name):
+                cfg = organ.load_config(preset_path('organ', name))
+                # Deterministic, finite, bounded, stereo, clean release
+                chord = [note(p, 90, 0.0, 0.6) for p in (48, 55, 60, 64, 67)]
+                a = organ.render(chord, 1.6, cfg)
+                b = organ.render(chord, 1.6, cfg)
+                self.assertTrue(np.array_equal(a, b))
+                self.assertTrue(np.isfinite(a).all())
+                self.assertLess(np.max(np.abs(a)), 0.92)
+                self.assertGreater(np.std(a[:, 0] - a[:, 1]), 1e-3)
+                self.assertLess(np.std(a[-4800:]), 1e-4)
+                # CC11 swell lowers level cleanly
+                quiet = organ.render(chord, 1.6, cfg, controls=[(0.0, 11, 35)])
+                self.assertLess(np.std(quiet[:28800]), np.std(a[:28800]) * 0.5)
+                # Tuning accuracy (disable vibrato/scatter for pure pitch check)
+                c_tune = copy.deepcopy(cfg)
+                c_tune['voice']['vibrato_cents'] = 0.0
+                c_tune['voice']['tuning_scatter_cents'] = 0.0
+                c_tune['voice']['pitch_sag_cents'] = 0.0
+                for p in (48, 60, 72):
+                    target = 440.0 * 2.0 ** ((p - 69) / 12)
+                    y_p = organ.render([note(p, 80, 0.0, 0.9)], 1.0, c_tune)
+                    cents = 1200.0 * np.log2(pitch_peak(y_p, target) / target)
+                    self.assertLess(abs(cents), 5.0, (name, p, cents))
+        # Combo CC1 vibrato modulation changes waveform
+        c_combo = organ.load_config(preset_path('organ', 'combo'))
+        y_vib_off = organ.render([note(60, 80, 0.0, 0.9)], 1.1, c_combo, controls=[(0.0, 1, 0)])
+        y_vib_on = organ.render([note(60, 80, 0.0, 0.9)], 1.1, c_combo, controls=[(0.0, 1, 100)])
+        self.assertGreater(np.std(y_vib_on - y_vib_off), 1e-2)
+        # Harmonium exhibits organic slow reed beating and warmer 2-4 kHz balance than combo
+        c_harm = organ.load_config(preset_path('organ', 'harmonium'))
+        held_h = organ.render([note(60, 80, 0.0, 2.2)], 2.5, c_harm).mean(axis=1)
+        beat = partial_beating_metrics(held_h[int(0.2 * SR) : int(2.0 * SR)], 261.63, SR)
+        self.assertGreater(beat['mean_mod_db'], 1.2)
+        self.assertLess(beat['inter_partial_abs_corr'], 0.6)
+        def hi_band_db(sig):
+            fq, pxx = welch(sig.mean(axis=1), fs=SR, nperseg=8192)
+            m = (fq >= 2000) & (fq < 4000)
+            return 10 * np.log10(np.trapezoid(pxx[m], fq[m]) / (np.trapezoid(pxx, fq) + 1e-30) + 1e-18)
+        prog = [note(p, 84, 0.0, 1.0) for p in (48, 55, 60, 64, 67)]
+        self.assertLess(hi_band_db(organ.render(prog, 1.5, c_harm)), hi_band_db(organ.render(prog, 1.5, c_combo)))
+
 if __name__=='__main__':
     (ROOT/'build').mkdir(exist_ok=True)
     unittest.main()

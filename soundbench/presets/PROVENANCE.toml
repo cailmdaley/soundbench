@@ -152,6 +152,28 @@ sources = []
 limits = ""
 
 [[sets]]
+name = "Electric bass, flatwound hollow-body"
+files = [
+    "electric-bass/flatwound.toml",
+]
+basis = "Waveguide electric bass with fractional pluck, velocity-dependent thumb excitation corner, low-body thumb thump, 5-mode parallel hollow-body resonance, neck-biased Gaussian magnetic pickup with passive RLC/tone network, and asymmetric tube preamp + ported cabinet resonance; fitted on GPU via JAX multi-scale STFT + envelope loss to flatwound neck-pickup and hollow-body fingerstyle recordings (odd MIDI pitches held out)."
+limits = "Fitted to two direct-recorded basses (d'Addario Chrome flatwounds on an Ibanez BTB-400QM and a hollow-body fingerstyle 5-string) rather than a vintage Hofner 500/1 or P-Bass cabinet capture."
+
+[[sets.sources]]
+creator = "D. Smolken / Karoryfer Lecolds"
+title = "Swagbass (d'Addario Chrome flatwounds, neck pickup)"
+url = "https://github.com/sfzinstruments/karoryfer.swagbass"
+recording_terms = "CC0 1.0"
+relation = "GPU multi-scale STFT and envelope calibration; no waveform is bundled"
+
+[[sets.sources]]
+creator = "D. Smolken / Karoryfer Lecolds"
+title = "Black and Blue Basses (DarkBlack hollow-body fingerstyle)"
+url = "https://github.com/sfzinstruments/karoryfer.black-and-blue-basses"
+recording_terms = "CC0 1.0"
+relation = "GPU multi-scale STFT and envelope calibration; no waveform is bundled"
+
+[[sets]]
 name = "Fiddle"
 files = [
     "fiddle/data/player.json",
@@ -300,6 +322,29 @@ title = "Hammond Tonewheel Organ, Freesound 158628"
 url = "https://freesound.org/people/MrAuralization/sounds/158628/"
 recording_terms = "CC BY 4.0"
 relation = "Measurement/calibration; no waveform is bundled"
+
+[[sets]]
+name = "Combo & parlor reed organs"
+files = [
+    "organ/combo.toml",
+    "organ/harmonium.toml",
+]
+basis = "Divide-down transistor-reed voice with passive LC formants, pitch/AM vibrato and soft busbar click (combo), and dual-rank free-reed voice with bellows pressure-pitch-brightness coupling, gated air breath and wooden reed-chest formants (harmonium); spectral tilt, rank balance and formants calibrated on GPU via JAX against Wikimedia Commons recordings."
+limits = "Calibrated to octave-band spectral envelopes and modulation profiles of public recordings rather than isolated per-key hardware measurements."
+
+[[sets.sources]]
+creator = "Wikimedia Commons contributors"
+title = "Vox Continental.ogg and NS2 Farfisa.ogg"
+url = "https://commons.wikimedia.org/wiki/File:Vox_Continental.ogg"
+recording_terms = "CC BY-SA 4.0 / CC BY-SA 3.0"
+relation = "Spectral tilt and vibrato calibration for organ/combo; no waveform is bundled"
+
+[[sets.sources]]
+creator = "Wikimedia Commons contributors"
+title = "César Franck-Harmonium-5e pièce en do.ogg, Harmonium (C Major).wav, and C1 cis1 harmonium.ogg"
+url = "https://commons.wikimedia.org/wiki/File:C%C3%A9sar_Franck-Harmonium-5e_pi%C3%A8ce_en_do.ogg"
+recording_terms = "Public Domain / CC BY-SA 4.0 / CC BY-SA 3.0"
+relation = "Spectral tilt and wooden reed-chest formant calibration for organ/harmonium; no waveform is bundled"
 
 [[sets]]
 name = "Electric piano"

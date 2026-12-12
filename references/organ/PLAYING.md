@@ -54,6 +54,8 @@ Harmonics above F♯8 fold down by octaves; the 16-foot contact on the bottom C2
 | `jazz` | `800000000` | Sub-octave drawbar plus soft, fast third-harmonic percussion. |
 | `clean` | `888800000` | Gospel registration with lighter preamp drive. |
 | `flute` | `006080300` | Fitted to a line-out flute recording, rotary off; not a B-3 flute claim. |
+| `combo` | `608640000` | 1960s Farfisa/Vox-style divide-down transistor-reed combo organ; warm reedy upper harmonics, 5.85 Hz vibrato (CC1 scales depth), soft busbar click, rotary off. |
+| `harmonium` | `408300000` | Parlor free-reed pump organ; dual-rank acoustic beating, breathing bellows swell (CC11 & CC1), woody reed-chest formants, cushioned reed speech, rotary off. |
 
 Percussion has one decaying envelope shared by all keys on that channel.
 A chord struck from silence triggers once; a legato note joins the existing decay without restarting it.
