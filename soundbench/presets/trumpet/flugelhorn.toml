@@ -1,48 +1,50 @@
-# A flugelhorn: wider conical bore, deeper cup and less steepening than the open trumpet. Hand-set.
+# A flugelhorn: fitted to how one player's flugelhorn differs from their trumpet, rounder and weak above 3 kHz.
 inherits = "trumpet/default"
-bell_hz = 1700.0
-steepening = 3.0
-formant_hz = 480.0
+bell_gain = 0.8283
+bell_hz = 1079.216
+bell_q = 0.8738
+formant_db = 12.3089
+formant_hz = 570.754
+lowpass_hz = 7627.0313
 resonance = [
-    1250.0,
-    5.0,
-    0.54,
+    2033.3989,
+    13.1474,
+    0.9098,
 ]
-lowpass_hz = 4000.0
-attack_s = 0.006
+steepening = 6.2993
 tuning_cents = [
-    -20.5,
-    -20.0,
-    -20.5,
-    -20.5,
-    -20.0,
-    -20.0,
-    -20.0,
+    -25.0,
+    -25.5,
+    -25.0,
+    -25.5,
+    -25.0,
+    -25.0,
+    -25.0,
+    -17.5,
+    -17.0,
+    -18.0,
+    -17.5,
+    -17.5,
+    -18.0,
+    -17.5,
     -14.0,
-    -14.0,
-    -14.0,
-    -14.0,
-    -14.0,
-    -14.0,
-    -14.0,
-    -10.5,
-    -10.5,
-    -10.5,
+    -13.5,
+    -13.5,
+    -13.5,
+    -13.5,
     -11.0,
     -10.5,
+    -10.5,
+    -10.5,
     -8.5,
     -8.5,
     -8.5,
-    -8.5,
-    -7.5,
+    -6.5,
+    -6.5,
+    -6.5,
+    -7.0,
+    -7.0,
     -7.0,
     -7.5,
-    -5.0,
-    -5.5,
-    -5.5,
-    -5.5,
-    -5.5,
-    -4.5,
-    -4.5,
 ]
-output_gain = 0.0963
+output_gain = 0.0727

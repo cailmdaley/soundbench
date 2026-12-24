@@ -659,8 +659,8 @@ files = [
     "trumpet/default.toml",
     "trumpet/flugelhorn.toml",
 ]
-basis = "One physical lip-valve and bore model with each instrument's own pedal notes and valves or slide. Trumpet, French horn and tenor trombone are fitted (Sobol sweep and CMA-ES on the renderer's kernel) to the steady harmonic levels, relative loudness and speech of one player's sustained notes, with whole pitches held out: level-weighted rms error per harmonic on held-out notes is 5.3 dB (trumpet), 6.2 dB (French horn) and 5.1 dB (trombone). Tongue and breath noise are set against the recordings' attacks and noise between harmonics. The flugelhorn is hand-set from the fitted trumpet."
-limits = "One player and one instrument each, in one room; the microphones' response is part of the fit. The trumpet has soft and loud notes only. French horn levels below 135 Hz were left out of the fit. Trombone notes above F4 are extrapolated. The flugelhorn is not fitted to recordings of a flugelhorn."
+basis = "One physical lip-valve and bore model with each instrument's own pedal notes and valves or slide. Trumpet, French horn and tenor trombone are fitted (Sobol sweep and CMA-ES on the renderer's kernel) to the steady harmonic levels, relative loudness and speech of one player's sustained notes, with whole pitches held out: level-weighted rms error per harmonic on held-out notes is 5.3 dB (trumpet), 6.2 dB (French horn) and 5.1 dB (trombone). Tongue and breath noise are set against the recordings' attacks and noise between harmonics. The flugelhorn is fitted to the difference, harmonic by harmonic, between one player's flugelhorn and trumpet in the same phrase, room and microphone, added to the trumpet preset: 1.9 to 3.0 dB from that target on fitted notes and 2.8 dB on the held-out B-flat 4, where the trumpet preset itself is 5.9 dB away."
+limits = "One player and one instrument each, in one room; the microphones' response is part of the fit. The trumpet has soft and loud notes only. French horn levels below 135 Hz were left out of the fit. Trombone notes above F4 are extrapolated. The flugelhorn's recording covers G4 to E-flat 5, played full, from a compressed preview file; its softer notes, its outer registers and its lips and air follow the trumpet."
 
 [[sets.sources]]
 creator = "Versilian Studios (Samuel Gossner); trumpet Sam Hebert"
@@ -668,6 +668,13 @@ title = "VSCO 2 Community Edition: trumpet, F horn and tenor trombone sustains"
 url = "https://github.com/sgossner/VSCO-2-CE"
 recording_terms = "CC0 1.0"
 relation = "Measurement/calibration; no waveform is bundled"
+
+[[sets.sources]]
+creator = "pietermelisse"
+title = "Flugelhorn-trumpet.mp3, Freesound 656169"
+url = "https://freesound.org/people/pietermelisse/sounds/656169/"
+recording_terms = "CC BY 4.0"
+relation = "Harmonic levels of the same notes on both instruments; no waveform is bundled"
 
 [[sets]]
 name = "Chamber winds"
