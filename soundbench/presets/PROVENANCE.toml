@@ -364,13 +364,27 @@ files = [
     "organ/hollow.toml",
     "organ/jazz.toml",
 ]
-basis = "Drawbar/Leslie physical model, registration priors and family-proxy calibration"
-limits = "M100/H-series proxies do not verify B-3 authenticity. Gear ratios are factual values checked against setBfree, not a source-code port."
+basis = "The slow Leslie, the wheels and the contacts follow recordings of real Hammonds. Room reflection, microphone distance and rotor directivity match how six partials of one key fade as a slow Leslie turns (2.7 dB rms over five quantiles of the fades and their speed, against 6.4 dB for a rotor with no room). Closed-drawbar leakage, unrelated-wheel leakage and the once-per-turn wobble of the wheels are read from a held M100 note; key click and release from another organ's single key; preamp drive from the fifth to twelfth harmonic of the Leslie recording. Registrations and the pedal level of `hollow` are musical choices."
+limits = "Each quantity comes from one key of one instrument. The Leslie recording lasts 1.6 s, about one and a third turns, in one room. Rotor speeds and ramps are typical values, and the fast speed is not checked against a recording. M100/H-series proxies do not verify B-3 authenticity. Gear ratios are factual values checked against setBfree, not a source-code port."
 
 [[sets.sources]]
 creator = "Olichite"
 title = "FX_HAMMOND_M100_FLUTE_C.wav, Freesound 244711"
 url = "https://freesound.org/people/Olichite/sounds/244711/"
+recording_terms = "CC0 1.0"
+relation = "Measurement/calibration; no waveform is bundled"
+
+[[sets.sources]]
+creator = "hammondman"
+title = "e4.wav (real organ, slow rotary), Freesound 333768"
+url = "https://freesound.org/people/hammondman/sounds/333768/"
+recording_terms = "CC0 1.0"
+relation = "Measurement/calibration; no waveform is bundled"
+
+[[sets.sources]]
+creator = "r0cket_fuel"
+title = "Drawbar_C_Chord.wav, Freesound 522566"
+url = "https://freesound.org/people/r0cket_fuel/sounds/522566/"
 recording_terms = "CC0 1.0"
 relation = "Measurement/calibration; no waveform is bundled"
 

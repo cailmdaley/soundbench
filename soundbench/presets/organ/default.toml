@@ -1,19 +1,24 @@
 [engine]
 sample_rate = 48000
-output_gain = 0.34466063950765014
+output_gain = 0.2988
 tail_seconds = 2.0
 seed = 1729
 
 [drawbars]
 registration = "888000000"
+# How far a drawbar pushed all the way in is still heard, on a Hammond M100.
+closed_leakage = 0.0053
 
 [tonewheels]
-leakage = 0.003
+# Unrelated wheels heard under a held key, and how unevenly the wheels turn, on a Hammond M100.
+leakage = 0.0025
+wobble = 0.04
+shaft_wobble = 0.022
 
 [contacts]
-click_gain = 0.008
+click_gain = 0.0025
 click_decay_s = 0.002
-release_s = 0.012
+release_s = 0.003
 
 [percussion]
 enabled = false
@@ -30,8 +35,10 @@ rate_hz = 6.8
 allpass_coefficient = -0.65
 
 [preamp]
-drive = 2.5
+# Matched to the harmonics of one key through a real amplifier; a softer pedal is a lower drive.
+drive = 5.0
 
+# The Leslie in its room: the depth and speed of the fades follow a recorded slow Leslie.
 [leslie]
 enabled = true
 speed = 0
@@ -44,6 +51,10 @@ horn_ramp_s = 0.8
 drum_ramp_s = 2.4
 horn_radius_m = 0.19
 drum_radius_m = 0.22
-horn_am_depth = 0.42
-drum_am_depth = 0.25
-distance_m = 1.0
+horn_am_depth = 0.64
+drum_am_depth = 0.58
+distance_m = 2.78
+room_reflection = 0.57
+room_m = [4.9, 4.4, 2.5]
+room_position_m = [1.05, 1.06, 0.9]
+room_microphones_rad = [0.42, 0.87]

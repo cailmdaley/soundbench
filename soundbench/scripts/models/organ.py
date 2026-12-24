@@ -1,5 +1,12 @@
 """Gear-tuned continuous tonewheels, bounced contacts, scanner line and Leslie.
 
+A wheel's tone rises and falls slightly once per turn, because no wheel is cut
+or mounted perfectly true, and the motor shaft adds a slower-wheel wobble at 20
+turns a second. A closed key also carries the wheels of drawbars pushed all the
+way in and a few unrelated ones. The Leslie's horn and drum turn in a small
+room: each wall sees a different side of the rotor, so every partial fades on
+its own as the rotor turns.
+
 Waveforms are generated, never sampled. The 91-wheel bank spans C1–F#8;
 high harmonics fold back by octaves. Wheel phases are shared across keys.
 """
@@ -10,11 +17,14 @@ from scipy.signal import butter, sosfilt, lfilter
 from .keys_common import SR, ROOT, load_config as _load, validate, curve, smooth, finish
 from . import amplifier
 from soundbench.scripts.paths import preset_path
+import itertools
 
 CONFIG = preset_path('organ')
 GEARS = np.array([(85,104),(71,82),(67,73),(35,36),(69,67),(12,11),
                   (37,32),(49,40),(48,37),(11,8),(67,46),(54,35)], float)
 OFFSETS = (-12, 7, 0, 12, 19, 24, 28, 31, 36)
+LEAKS = (7, 14, 16, 21, 26, 33)   # unrelated wheels heard under a held M100 key, in semitones from it
+SHAFT_HZ = 20.0
 
 
 def _peaking_sos(fc, q, gain_db, sr=SR):
@@ -436,8 +446,57 @@ def rotor(target, slow, fast, ramp, sr):
     return rates, phase
 
 
+def room_paths(room, source, microphone, reflection, order=2):
+    """Distance, departure azimuth, horizontal share and gain of each path to a microphone."""
+    rows = []
+    source = np.asarray(source, float)
+    for shift in itertools.product(range(-order, order+1), repeat=3):
+        for flip in itertools.product((0, 1), repeat=3):
+            bounces = sum(abs(a-b)+abs(a) for a, b in zip(shift, flip))
+            if bounces > order: continue
+            image = [(1-2*b)*x+2*a*size for a, b, x, size in zip(shift, flip, microphone, room)]
+            ray = np.array(image)-source; distance = np.linalg.norm(ray)
+            rows.append((distance, math.atan2(ray[1], ray[0]), math.hypot(ray[0], ray[1])/distance, reflection**bounces))
+    rows = np.array(sorted(rows))
+    rows[:, 3] *= rows[0, 0]/rows[:, 0]
+    return rows
+
+
+@njit(cache=True)
+def _rotor_in_room(band, phase, paths, radius, directivity, sr):
+    out = np.zeros(len(band)); c = np.cos(paths[:, 1]); s = np.sin(paths[:, 1])
+    nearest = paths[0, 0]-radius
+    for i in range(len(band)):
+        pc = math.cos(phase[i]); ps = math.sin(phase[i]); total = 0.0
+        for k in range(len(paths)):
+            facing = pc*c[k]+ps*s[k]
+            at = i-(paths[k, 0]-nearest-radius*paths[k, 2]*facing)/343*sr
+            j = int(math.floor(at)); u = at-j
+            if j < 0 or j+1 >= len(band): continue
+            total += paths[k, 3]*(1+directivity*facing)*((1-u)*band[j]+u*band[j+1])
+        out[i] = total
+    return out
+
+
+def leslie_in_room(y, controls, cfg):
+    """Horn and drum turning in a shoebox room, heard by two microphones."""
+    l = cfg['leslie']; n = len(y)
+    target = curve(controls, 68, n, l['speed'])
+    low = sosfilt(butter(2, l['crossover_hz'], fs=SR, output='sos'), y)
+    source = np.array(l['room_position_m'], float); out = np.zeros((n, 2))
+    for band, name, direction in ((y-low, 'horn', 1), (low, 'drum', -1)):
+        _, phase = rotor(target, l[name+'_slow_hz'], l[name+'_fast_hz'], l[name+'_ramp_s'], SR)
+        for ch, angle in enumerate(l['room_microphones_rad']):
+            microphone = source+[l['distance_m']*math.cos(angle), l['distance_m']*math.sin(angle), .2]
+            paths = room_paths(l['room_m'], source, microphone, l['room_reflection'])
+            out[:, ch] += _rotor_in_room(band, direction*phase, paths, l[name+'_radius_m'], l[name+'_am_depth'], SR)
+    return out
+
+
 def leslie(y, controls, cfg):
     l = cfg['leslie']; n = len(y)
+    if l.get('room_reflection', 0) > 0:
+        return leslie_in_room(y, controls, cfg)
     target = curve(controls, 68, n, l['speed'])
     low = sosfilt(butter(2,l['crossover_hz'],fs=SR,output='sos'),y)
     high = y-low
@@ -781,6 +840,18 @@ def render(notes, seconds, config=None, controls=()):
     bar_curves = [smooth(curve(controls,12+j,n,b*127/8),.004)*8/127 for j,b in enumerate(bars)]
     enabled = curve(controls,80,n,127 if cfg['percussion']['enabled'] else 0) >= 64
     click = cfg['contacts']['click_gain']; release = cfg['contacts']['release_s']
+    wheels = cfg['tonewheels']; closed = cfg['drawbars'].get('closed_leakage', 0.0)*bool(bars.any())
+    trueness = np.random.default_rng([seed, 91])
+    wobble = wheels.get('wobble', 0.0)*2**trueness.uniform(-1, 1, 91); wobble_at = trueness.uniform(0, 2*np.pi, 91)
+    shaft = wheels.get('shaft_wobble', 0.0)
+
+    def wheel(p, t):
+        tone = np.sin(2*np.pi*wheel_frequency(p)*t+phases[p-24])
+        if wobble[p-24] or shaft:
+            turn = SHAFT_HZ*GEARS[p%12,0]/GEARS[p%12,1]
+            tone *= 1+wobble[p-24]*np.sin(2*np.pi*turn*t+wobble_at[p-24])+shaft*np.sin(2*np.pi*SHAFT_HZ*t)
+        return tone
+
     for note in sorted(notes,key=lambda x:(x['time'],x['pitch'],x['off'],x['velocity'])):
         start = round(note['time']*SR); off = round(note['off']*SR)
         end = min(n,off+round(release*12*SR)); t = np.arange(start,end)/SR
@@ -799,13 +870,12 @@ def render(notes, seconds, config=None, controls=()):
                 gate[edge:next_edge] = state
                 state = 1-state; edge = next_edge
             e = env*smooth(gate,.00012)
-            amp = np.where(bar_curves[j][start:end]>0,2**((bar_curves[j][start:end]-8)*.5),0)
+            amp = np.where(bar_curves[j][start:end]>0,2**((bar_curves[j][start:end]-8)*.5),closed)
             # B-3 percussion steals the ninth contact (1-foot drawbar).
             if j == 8: amp = amp*(~enabled[start:end])
-            tone = np.sin(2*np.pi*hz*t+phases[p-24])
-            leak_p = wheel_pitch(p+1)
-            tone += cfg['tonewheels']['leakage']*np.sin(2*np.pi*wheel_frequency(leak_p)*t+phases[leak_p-24])
-            out[start:end] += .075*e*amp*tone
+            out[start:end] += .075*e*amp*wheel(p, t)
+        for offset in LEAKS if wheels['leakage'] else ():
+            out[start:end] += .075*env*wheels['leakage']*wheel(wheel_pitch(note['pitch']+offset), t)
         # Stochastic electrical contact bounce, not velocity-scaled white attack.
         for when, amount in ((start,1),(off,.45)):
             count = min(round(.012*SR),n-when)
