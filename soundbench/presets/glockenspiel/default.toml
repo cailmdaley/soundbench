@@ -22,9 +22,10 @@ fundamental_decay = 0.23077866544138367
 fundamental_exponent = 2.9479886637137467
 
 [mallet]
-contact_ms = 0.3
-hardness = 0.2
-velocity_exponent = 1.3
+contact_ms = 0.052
+hardness = 1.0
+rolloff = 4.0
+velocity_exponent = 1.0
 click_db = 5.296861830721917
 click_ms = 5.209567581395336
 click_hz = 1570.5422146696753

@@ -10,8 +10,8 @@ torsion) whose ratio falls as the bar shortens. Each branch's level relative to
 the fundamental is a line in dB against the octave of f1 (never more than
 3 dB above the fundamental), measured at the
 recordings' dynamic (velocity 112); a softer stroke keeps the mallet on the bar
-longer (Hertzian contact, width proportional to velocity^-hardness), which
-rolls off the partials through the contact's spectrum. The fundamental
+longer (width proportional to velocity^-hardness), which rolls off the
+partials through the contact's spectrum, a low-pass of order `rolloff`. The fundamental
 decays at sigma0 + a (f1/1 kHz)^p dB per second; each branch at its own
 rate times (f1/1 kHz)^q. The mallet or the celesta's action adds a short noise click.
 
@@ -39,7 +39,7 @@ SCHEMA = {
     "bar": {"tuning_cents", "shear", "ratios", "ratio_exponents", "levels_db", "level_slopes_db",
             "decays_db", "decay_slopes", "lowest", "highest", "fundamental_sigma0", "fundamental_decay",
             "fundamental_exponent"},
-    "mallet": {"contact_ms", "hardness", "velocity_exponent", "click_db", "click_ms", "click_hz"},
+    "mallet": {"contact_ms", "hardness", "rolloff", "velocity_exponent", "click_db", "click_ms", "click_hz"},
     "damper": {"release_s"},
 }
 BRANCH_KEYS = ("ratios", "ratio_exponents", "levels_db", "level_slopes_db", "decays_db", "decay_slopes", "lowest", "highest")
@@ -62,16 +62,16 @@ def load_config(instrument, path=None):
     for k in ("shear", "fundamental_sigma0", "fundamental_decay"):
         if not math.isfinite(b[k]) or b[k] < 0:
             raise ValueError(f"bar.{k} must be finite and nonnegative")
-    if not .02 <= m["contact_ms"] <= 5 or not 0 <= m["hardness"] <= 1 or m["click_ms"] <= 0 or not 100 <= m["click_hz"] <= 20000:
+    if not .02 <= m["contact_ms"] <= 5 or not 0 <= m["hardness"] <= 1 or not 1 <= m["rolloff"] <= 8 or m["click_ms"] <= 0 or not 100 <= m["click_hz"] <= 20000:
         raise ValueError("invalid mallet")
     if c["damper"]["release_s"] < 0:
         raise ValueError("invalid damper")
     return c
 
 
-def contact_spectrum(f, width_ms):
-    """Smooth magnitude of a contact pulse of the given width (a second-order roll-off)."""
-    return 1/np.sqrt(1+(np.asarray(f)*width_ms/1000*1.6)**4)
+def contact_spectrum(f, width_ms, order):
+    """Smooth magnitude of a contact pulse of the given width: flat, then a roll-off of the given order."""
+    return 1/np.sqrt(1+(np.asarray(f)*width_ms/1000*1.6)**(2*order))
 
 
 def contact_width(velocity, m):
@@ -92,7 +92,7 @@ def partials(pitch, c, velocity=REFERENCE_VELOCITY):
     db = np.r_[0., np.minimum(level+slope*math.log2(x), 3.)]
     # The recordings fix each partial's level at the reference stroke; another
     # velocity changes the contact's spectrum relative to it.
-    db += 20*np.log10(contact_spectrum(f, contact_width(velocity, m))/contact_spectrum(f, m["contact_ms"]))
+    db += 20*np.log10(contact_spectrum(f, contact_width(velocity, m), m["rolloff"])/contact_spectrum(f, m["contact_ms"], m["rolloff"]))
     fundamental = b["fundamental_sigma0"]+b["fundamental_decay"]*x**b["fundamental_exponent"]
     # No partial outlasts the fundamental.
     sigma = np.r_[fundamental, np.maximum(decay*x**decay_slope, fundamental)]

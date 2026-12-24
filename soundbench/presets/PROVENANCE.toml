@@ -39,14 +39,26 @@ recording_terms = "CC BY 3.0"
 relation = "Fitted modal, unison, body and release statistics; no samples used at render time"
 
 [[sets]]
-name = "Guitar"
+name = "Guitar, steel strings"
+files = ["guitar/default.toml"]
+basis = "String decay and stiffness, pick and body fitted by string_fit/acoustic.py to the partials of single notes in solo playing"
+limits = "One guitar, one condenser microphone and six players; the microphone and room are part of the body fit. Partials err 6.6 dB on held-out pitches and 7.3 dB on a held-out player, once each note's own level and pick position are allowed for. Finger damping, pick contact and slide noise are design priors; pick and fingernail clicks are not modeled."
+
+[[sets.sources]]
+creator = "Qingyang Xi, Rachel M. Bittner, Johan Pauwels, Xuzhou Ye, Juan Pablo Bello"
+title = "GuitarSet: A Dataset for Guitar Transcription (solo takes, reference microphone)"
+url = "https://zenodo.org/records/3371780"
+recording_terms = "CC BY 4.0"
+relation = "Measured partial levels, decays and stiffness; no waveform is bundled"
+
+[[sets]]
+name = "Guitar, nylon strings and strokes"
 files = [
     "guitar/data/stroke.toml",
-    "guitar/default.toml",
     "guitar/nylon.toml",
 ]
 basis = "String/body fits and stroke/release design priors"
-limits = "Steel construction is not verified for every proxy; release timing is a design prior. Brightness/strumming still needs listening work."
+limits = "Release timing is a design prior. Brightness/strumming still needs listening work."
 
 [[sets.sources]]
 creator = "Roberto / FreePats"
@@ -607,14 +619,21 @@ name = "Glockenspiel"
 files = [
     "glockenspiel/default.toml",
 ]
-basis = "Modal steel-bar model; partial ratios, levels and decays, and the mallet click, fitted across the compass to plastic-mallet notes"
-limits = "Fitted at one dynamic (ff) with plastic mallets; the mallet contact and velocity response are design priors. The click's onset noise in the top octave stays 10–20 dB above the recordings'."
+basis = "Modal steel-bar model; partial ratios, levels and decays, and the mallet click, fitted across the compass to plastic-mallet notes. The mallet's contact time and level against velocity are fitted to soft, medium and loud strokes of a second glockenspiel at six pitches"
+limits = "The partials come from one instrument whose partial near three times the fundamental is weak, as in a bar struck near its middle; the second instrument has it as strong as the fundamental. Partials of the softer strokes scatter by about 11 dB around the fitted contact law. The click's onset noise in the top octave stays 10–20 dB above the recordings'."
 
 [[sets.sources]]
 creator = "Lawrence Fritts; University of Iowa MIS"
 title = "Bells (glockenspiel), plastic mallet, ff (MIS Pitches, 2014)"
 url = "https://theremin.music.uiowa.edu/sound%20files/MIS%20Pitches%20-%202014/Percussion/Bells/bells.plastic.ff.stereo.zip"
 recording_terms = "MIS page grants use in projects without restrictions; not asserted CC0"
+relation = "Measurement/calibration; no waveform is bundled"
+
+[[sets.sources]]
+creator = "Versilian Studios"
+title = "Versilian Community Sample Library (VCSL), Glockenspiel"
+url = "https://github.com/sgossner/VCSL/tree/master/Idiophones/Struck%20Idiophones/Glockenspiel"
+recording_terms = "CC0 1.0"
 relation = "Measurement/calibration; no waveform is bundled"
 
 [[sets]]
