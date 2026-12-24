@@ -1,9 +1,10 @@
 # Twelve-string electric jangle: unison high courses and octave-up lower courses with staggered pick crossing.
+# Tuning and balance within each course are measured on a recorded twelve-string (string_fit/courses.py).
 
 inherits = "default"
 
 [strings]
-course_mix = 0.44
+course_mix = 0.391
 course_octave = [
     0,
     0,
@@ -13,12 +14,12 @@ course_octave = [
     12,
 ]
 course_detune_cents = [
-    5.5,
-    4.8,
-    3.8,
-    3.2,
-    2.8,
-    2.2,
+    8.5,
+    3.5,
+    11.4,
+    4.9,
+    3.4,
+    6.4,
 ]
 course_delay_ms = 2.2
 course_position_spread = 0.014
@@ -37,4 +38,4 @@ tone = 0.74
 speaker = "open-back"
 
 [engine]
-output_gain = 2.0
+output_gain = 1.876
