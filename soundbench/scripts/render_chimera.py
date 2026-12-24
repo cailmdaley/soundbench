@@ -12,6 +12,7 @@ rendering.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 from pathlib import Path
@@ -233,13 +234,22 @@ def main():
     data = json.loads(args.manifest.read_text())
     stems = {}
     started = time.monotonic()
-    for job, native, details in prepare(data, baseline=args.baseline):
+    parts = prepare(data, baseline=args.baseline)
+
+    def sing(part):
+        job, native, _ = part
         output = Path(job["output"])
         output.parent.mkdir(parents=True, exist_ok=True)
         plan = output.with_suffix(".chimera.json")
         plan.write_text(json.dumps(native, indent=2) + "\n")
         if not args.prepare_only:
             subprocess.run([str(binary), str(plan), str(output)], check=True)
+        return output, plan
+
+    with ThreadPoolExecutor(data.get("workers", 1)) as pool:
+        sung = list(pool.map(sing, parts))
+    for (job, _, details), (output, plan) in zip(parts, sung):
+        if not args.prepare_only:
             sr, audio = wavfile.read(output)
             if sr != 48000 or not np.all(np.isfinite(audio)):
                 raise ValueError("invalid CHIMERA output")

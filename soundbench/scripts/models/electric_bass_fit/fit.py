@@ -257,7 +257,10 @@ def main():
 
     final_preset = to_preset_dict(res.params, output_gain=target_gain)
     args.out_preset.write_text(tomli_w.dumps(final_preset))
-    cfg_final = electric_bass.load_config(args.out_preset)
+    # The preset names no parent, so it only loads from the preset tree; this copy loads from anywhere.
+    final_toml = args.out_dir / "flatwound.toml"
+    final_toml.write_text(tomli_w.dumps(dict(final_preset, inherits="electric-bass/default")))
+    cfg_final = electric_bass.load_config(final_toml)
 
     # Compare runtime Numba engine on held-out notes: default vs warm vs flatwound, plus twin parity!
     rt_def = render_runtime_notes(def_cfg, hold_meta, samples)

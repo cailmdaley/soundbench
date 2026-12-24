@@ -4,6 +4,7 @@ Each model has its own stem renderer, run once per build on all of that
 model's tracks, with a JSON manifest beside the stems.
 """
 from __future__ import annotations
+from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 import re
@@ -81,7 +82,12 @@ def vocal_marks(marks, bindings, names, model):
     return selected
 
 
-def render_model_stems(performed_midi, score_midi, settings, bindings, output_dir, piece):
+def render_model_stems(performed_midi, score_midi, settings, bindings, output_dir, piece, workers=1):
+    """Render every model's tracks, each model's renderer in its own process.
+
+    Up to `workers` renderers run at once, and each manifest offers the renderer
+    `workers` processes of its own (the piano renders spans of time across them).
+    """
     import mido
     tracks = mido.MidiFile(performed_midi).tracks
     jobs = {}
@@ -91,8 +97,8 @@ def render_model_stems(performed_midi, score_midi, settings, bindings, output_di
         slug = re.sub(r"[^a-z0-9_-]+", "-", tracks[index].name.casefold()).strip("-") or "track"
         jobs.setdefault(binding.model, []).append(
             {"index": index, "output": str(output_dir / f"{piece}.stem.{ordinal:02d}-{slug}.raw.wav")})
-    stems = {}
-    for model, model_jobs in jobs.items():
+
+    def run(model):
         renderer, suffix = RENDERERS[model]
         manifest = output_dir / f"{piece}.{suffix}.json"
         model_settings = settings
@@ -102,9 +108,15 @@ def render_model_stems(performed_midi, score_midi, settings, bindings, output_di
                 "marks": vocal_marks(settings["singing"]["marks"], bindings, names, model)}}
         manifest.write_text(json.dumps({"performed_midi": str(performed_midi),
                                         "score_midi": str(score_midi), "settings": model_settings,
-                                        "jobs": model_jobs}, indent=2) + "\n")
+                                        "jobs": jobs[model], "workers": workers}, indent=2) + "\n")
         process = subprocess.run([*renderer_command(renderer), str(manifest)],
                                  text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        return manifest, process
+
+    with ThreadPoolExecutor(workers) as pool:
+        runs = dict(zip(jobs, pool.map(run, jobs)))
+    stems = {}
+    for model, (manifest, process) in runs.items():
         if process.returncode:
             raise ValueError(f"{model} model render failed:\n{process.stdout}{process.stderr}")
         print(process.stdout, end="")

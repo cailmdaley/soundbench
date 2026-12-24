@@ -5,6 +5,7 @@
 # ///
 """Audio-domain tuning, damping, gestures, controller and routing invariants."""
 import copy
+import platform
 from pathlib import Path
 import sys
 import tempfile
@@ -164,6 +165,7 @@ class BassTests(unittest.TestCase):
         t.extend([mido.Message('control_change',control=68,value=127),mido.Message('note_on',note=40,velocity=90)])
         with self.assertRaises(ValueError):schedule(m,[0],self.c)
 
+    @unittest.skipUnless(platform.machine() == 'arm64', 'the digests are of arm64 renders; other CPUs round differently')
     def test_untouched_presets_byte_identical(self):
         import hashlib
         from soundbench.scripts.paths import preset_path
