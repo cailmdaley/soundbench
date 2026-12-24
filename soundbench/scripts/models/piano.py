@@ -5,8 +5,10 @@ states reciprocally. Exact eigenmodes carry prompt sound and aftersound.
 Filtered stochastic residual radiation and a fitted low body mode reproduce
 non-partial energy and key-bottom knock; no sampled waveforms are loaded.
 """
-from functools import lru_cache
+from concurrent.futures import ProcessPoolExecutor
+from functools import lru_cache, partial
 import json
+import multiprocessing
 import math
 from pathlib import Path
 
@@ -202,9 +204,10 @@ def controller_curve(events, seconds, control, default=0):
 
 
 @njit(cache=True)
-def _add_modes(out, start, force, freq, slow_amp, fast_amp, slow_rate, fast_rate,
+def _add_modes(out, lo, total, start, force, freq, slow_amp, fast_amp, slow_rate, fast_rate,
                stereo, damp, sr, detune, count_strings, commuted):
-    length = min(len(damp)*48, len(out)-start)
+    """Add a note's modes to `out`, the samples [lo, lo+len(out)) of a `total`-sample render."""
+    length = min(len(damp)*48, total-start)
     attack_envelope = np.cumsum(force)
     for k in range(len(freq)):
         if freq[k] >= sr*.45 or slow_amp[k]+fast_amp[k] < 1e-7:
@@ -232,6 +235,9 @@ def _add_modes(out, start, force, freq, slow_amp, fast_amp, slow_rate, fast_rate
             a_s = slow_amp[k]*weight*compensation*sign
             a_f = fast_amp[k]*compensation*sign if s == center else 0.0
             for i in range(length):
+                j = start+i-lo
+                if j >= len(out):
+                    break
                 drive = (1.0 if i == 0 else 0.0) if commuted else (force[i] if i < len(force) else 0.0)
                 xs, ys = rs*(cs*xs-sn*ys)+a_s*drive, rs*(sn*xs+cs*ys)
                 xf, yf = rf*(cs*xf-sn*yf)+a_f*drive, rf*(sn*xf+cs*yf)
@@ -239,8 +245,9 @@ def _add_modes(out, start, force, freq, slow_amp, fast_amp, slow_rate, fast_rate
                 amount = damp[block]
                 onset = attack_envelope[i] if commuted and i < len(force) else 1.0
                 value = (ys+yf)*amount*onset
-                out[start+i, 0] += value*stereo[k, 0]
-                out[start+i, 1] += value*stereo[k, 1]
+                if j >= 0:
+                    out[j, 0] += value*stereo[k, 0]
+                    out[j, 1] += value*stereo[k, 1]
                 if i > len(force) and i % 480 == 0 and (abs(xs)+abs(ys)+abs(xf)+abs(yf))*amount < 1e-7:
                     break
 
@@ -277,20 +284,23 @@ def coupled_coefficients(pitch,velocity,freq,config):
 
 
 @njit(cache=True)
-def _add_coupled(out,start,force,poles,residues,stereo,damp,sr):
-    """Exact eigensolution of the passive reciprocal bridge string system."""
-    length=min(len(damp)*48,len(out)-start)
+def _add_coupled(out,lo,total,start,force,poles,residues,stereo,damp,sr):
+    """Exact eigensolution of the passive reciprocal bridge string system, windowed as _add_modes."""
+    length=min(len(damp)*48,total-start)
     onset=np.cumsum(force)
     for k in range(len(poles)):
         for j in range(3):
             if abs(residues[k,j])<1e-7: continue
             z=residues[k,j]
             for i in range(length):
+                at=start+i-lo
+                if at>=len(out): break
                 z*=poles[k,j]
                 a=damp[i//48]*(onset[i] if i<len(onset) else 1)
                 value=z.imag*a
-                out[start+i,0]+=value*stereo[k,0]
-                out[start+i,1]+=value*stereo[k,1]
+                if at>=0:
+                    out[at,0]+=value*stereo[k,0]
+                    out[at,1]+=value*stereo[k,1]
                 if i%480==0 and i>len(force) and abs(z)*a<1e-7: break
 
 
@@ -370,31 +380,63 @@ def _sympathetic(audio, pedal, gain, sr):
             audio[i, 1] += value
 
 
-def render(notes, seconds, config=None, controls=()):
+def render(notes, seconds, config=None, controls=(), workers=1):
     """Render note dictionaries (time, off, pitch, velocity) and plain MIDI CCs.
 
     Note releases are physical key releases, not MIDI-pedal-extended endpoints.
     All channels passed here form one instrument. Controller conflicts should
     be resolved by the caller, rather than hidden in a note scheduler.
+
+    With several workers, forked processes each render a span of time and the
+    spans are joined: every sample sums the same terms in the same order, so the
+    result is bit-identical to a single process's.
     """
     if config is None:
         config = load_config()
     if not math.isfinite(seconds) or seconds <= 0:
         raise ValueError('positive finite render duration required')
-    sr = config['engine']['sample_rate']
-    out = np.zeros((round(seconds*sr), 2))
-    pedal = controller_curve(controls, seconds, 64)
-    soft = controller_curve(controls, seconds, 67)
-    for row in sorted(notes, key=lambda n: (n['time'], n['pitch'])):
+    rows = sorted(notes, key=lambda n: (n['time'], n['pitch']))
+    for row in rows:
         t, off = float(row['time']), float(row['off'])
         if not all(math.isfinite(v) for v in (t, off)) or t < 0 or off < t or off > seconds:
             raise ValueError('invalid piano note times')
+    sr = config['engine']['sample_rate']
+    total = round(seconds*sr)
+    pedal = controller_curve(controls, seconds, 64)
+    soft = controller_curve(controls, seconds, 67)
+    span = partial(_render_span, rows, seconds, config, pedal, soft, total)
+    if workers == 1:
+        out = span(0, total)
+    else:
+        # Spans hold equal numbers of note onsets, two per worker for balance.
+        onsets = [round(float(r['time'])*sr) for r in rows]
+        bounds = sorted({0, total, *(onsets[len(onsets)*k//(2*workers)] for k in range(1, 2*workers))})
+        with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context('fork')) as pool:
+            out = np.concatenate(list(pool.map(span, bounds[:-1], bounds[1:])))
+    if config['resonance']['gain']:
+        _sympathetic(out, pedal, config['resonance']['gain'], sr)
+    # Global static gain; no note normalization or hidden limiter.
+    out *= config['engine']['output_gain']
+    return out
+
+
+def _add_at(out, lo, at, values):
+    """Add `values`, which begin at sample `at`, to the window of samples [lo, lo+len(out))."""
+    a, b = max(at, lo), min(at+len(values), lo+len(out))
+    if a < b:
+        out[a-lo:b-lo] += values[a-at:b-at]
+
+
+def _render_span(rows, seconds, config, pedal, soft, total, lo, hi):
+    """Samples [lo, hi) of a `total`-sample render, before resonance and output gain."""
+    sr = config['engine']['sample_rate']
+    out = np.zeros((hi-lo, 2))
+    for row in rows:
+        t, off = float(row['time']), float(row['off'])
         pitch, velocity = int(row['pitch']), int(row['velocity'])
-        freq, a_s, a_f, r_s, r_f, stereo, _, attack = coefficients(pitch, velocity, config, with_attack=True)
-        force = hammer_force(velocity, config)
         start = round(t*sr)
-        if start >= len(out):
-            continue
+        if start >= hi:
+            break
         length = min(seconds-t, config['engine']['max_note_seconds'])
         n = max(1, round(length*1000))
         times = t+np.arange(n)/1000
@@ -411,28 +453,32 @@ def render(notes, seconds, config=None, controls=()):
         fade = min(n, 100)
         damp[-fade:] *= np.linspace(1, 0, fade)
         touch = soft[min(round(t*1000), len(soft)-1)]
-        shape = (1-touch+touch*config['soft_pedal']['gain'])*np.exp(-touch*(1-config['soft_pedal']['brightness'])*freq/2500)
-        a_s *= shape; a_f *= shape; attack *= shape
-        count_strings = 1 if pitch < 31 else 2 if pitch < 43 else 3
-        if 'coupled' in config:
-            poles,residues=coupled_coefficients(pitch,velocity,freq,config)
-            _add_coupled(out,start,force,poles,residues*shape[:,None],stereo,damp,sr)
-        else:
-            _add_modes(out, start, force, freq, a_s, a_f, r_s, r_f, stereo, damp, sr,
-                       config.get('adjustments', {}).get('pitch_detune_cents', {}).get(str(pitch), config['strings']['detune_cents']*config.get('adjustments', {}).get('detune_scale', 1)), count_strings, config['engine']['commuted_excitation'])
-        _add_modes(out, start, force, freq, np.zeros_like(attack), attack, r_s, np.full_like(r_s, 40), stereo, damp, sr, 0.0, 1, config['engine']['commuted_excitation'])
-        if 'body' in config and config['body_settings']['gain']:
-            body=body_audio(pitch,velocity,min(length,8),config,start,freq)
-            size=min(len(body),len(out)-start)
-            bt=t+np.arange(size)/sr
-            pp=pedal[np.minimum((bt*1000).astype(int),len(pedal)-1)]
-            body_damp=np.exp(-np.cumsum(np.where(bt>=off,(1-pp)**2*6.9078/1.3,0))/sr)
-            out[start:start+size]+=body[:size]*body_damp[:,None]*(1-touch+touch*config['soft_pedal']['gain'])
+        if start+len(damp)*48 > lo:
+            freq, a_s, a_f, r_s, r_f, stereo, _, attack = coefficients(pitch, velocity, config, with_attack=True)
+            force = hammer_force(velocity, config)
+            shape = (1-touch+touch*config['soft_pedal']['gain'])*np.exp(-touch*(1-config['soft_pedal']['brightness'])*freq/2500)
+            a_s *= shape; a_f *= shape; attack *= shape
+            count_strings = 1 if pitch < 31 else 2 if pitch < 43 else 3
+            if 'coupled' in config:
+                poles,residues=coupled_coefficients(pitch,velocity,freq,config)
+                _add_coupled(out,lo,total,start,force,poles,residues*shape[:,None],stereo,damp,sr)
+            else:
+                _add_modes(out, lo, total, start, force, freq, a_s, a_f, r_s, r_f, stereo, damp, sr,
+                           config.get('adjustments', {}).get('pitch_detune_cents', {}).get(str(pitch), config['strings']['detune_cents']*config.get('adjustments', {}).get('detune_scale', 1)), count_strings, config['engine']['commuted_excitation'])
+            _add_modes(out, lo, total, start, force, freq, np.zeros_like(attack), attack, r_s, np.full_like(r_s, 40), stereo, damp, sr, 0.0, 1, config['engine']['commuted_excitation'])
+            if 'body' in config and config['body_settings']['gain'] and start+round(min(length,8)*sr) > lo:
+                body=body_audio(pitch,velocity,min(length,8),config,start,freq)
+                size=min(len(body),total-start)
+                bt=t+np.arange(size)/sr
+                pp=pedal[np.minimum((bt*1000).astype(int),len(pedal)-1)]
+                body_damp=np.exp(-np.cumsum(np.where(bt>=off,(1-pp)**2*6.9078/1.3,0))/sr)
+                _add_at(out, lo, start, body[:size]*body_damp[:,None]*(1-touch+touch*config['soft_pedal']['gain']))
         if off < seconds:
             profile = config['release_data'][pitch-21]
             duration = min(seconds-off, profile['peak_time']+profile['tau']*10)
             ns = round(duration*sr)
-            if ns > 0:
+            idx = round(off*sr)
+            if ns > 0 and idx+ns > lo:
                 rng = np.random.default_rng(config['engine']['seed']+start*131+pitch*127+velocity)
                 noise = rng.standard_normal(ns)
                 noise = sosfilt(butter(2, profile['cutoff_hz'], fs=sr, output='sos'), noise)
@@ -441,11 +487,6 @@ def render(notes, seconds, config=None, controls=()):
                 peak_time = max(profile['peak_time'], .003)
                 envelope = np.minimum(rt/peak_time, 1)*np.exp(-np.maximum(rt-peak_time, 0)/profile['tau'])
                 gain = profile['rms']*10**(-37/20)*(velocity/127)**1.64*10**(-2*(off-t)/20)
-                idx = round(off*sr)
-                end = min(len(out), idx+ns)
-                out[idx:end] += (noise[:end-idx]*envelope[:end-idx]*gain)[:, None]
-    if config['resonance']['gain']:
-        _sympathetic(out, pedal, config['resonance']['gain'], sr)
-    # Global static gain; no note normalization or hidden limiter.
-    out *= config['engine']['output_gain']
+                end = min(total, idx+ns)
+                _add_at(out, lo, idx, (noise[:end-idx]*envelope[:end-idx]*gain)[:, None])
     return out

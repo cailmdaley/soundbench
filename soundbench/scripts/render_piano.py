@@ -74,7 +74,7 @@ def main():
         # release channel 2's notes, even when they occupy the same MIDI track.
         for channel in sorted(set(r['channel'] for r in rows)):
             audio += render([r for r in rows if r['channel'] == channel], seconds, cfg,
-                            [e[:3] for e in controls if e[3] == channel])
+                            [e[:3] for e in controls if e[3] == channel], data.get('workers', 1))
         elapsed += time.perf_counter()-start
         peak = max(peak, float(abs(audio).max(initial=0)))
         if not np.all(np.isfinite(audio)) or np.max(np.abs(audio), initial=0) >= 1:
