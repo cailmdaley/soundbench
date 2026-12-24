@@ -147,9 +147,14 @@ files = [
     "electric-bass/round.toml",
     "electric-bass/warm.toml",
 ]
-basis = "Physical/design priors; the warm preset is a numerical fit to a reference recording"
-sources = []
-limits = ""
+basis = "String stiffness, damping, finger and pickups fitted to the partials of direct Jazz Bass recordings, with four pitches held out; the pickup choice, tone, touch and amp of each preset are settings"
+limits = "The held-out partials match to 6.5 dB rms, against about 4 dB of scatter between the recordings themselves. String noise above 5 kHz is weaker than on the recordings."
+
+[[sets.sources]]
+title = "Growlybass"
+url = "https://github.com/sfzinstruments/karoryfer.growlybass"
+recording_terms = "CC0 1.0"
+relation = "Partial levels, decay and stiffness fitted; no waveform is bundled"
 
 [[sets]]
 name = "Electric bass, flatwound hollow-body"

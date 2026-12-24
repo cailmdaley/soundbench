@@ -5,7 +5,6 @@
 # ///
 """Audio-domain tuning, damping, gestures, controller and routing invariants."""
 import copy
-import platform
 from pathlib import Path
 import sys
 import tempfile
@@ -165,25 +164,43 @@ class BassTests(unittest.TestCase):
         t.extend([mido.Message('control_change',control=68,value=127),mido.Message('note_on',note=40,velocity=90)])
         with self.assertRaises(ValueError):schedule(m,[0],self.c)
 
-    @unittest.skipUnless(platform.machine() == 'arm64', 'the digests are of arm64 renders; other CPUs round differently')
-    def test_untouched_presets_byte_identical(self):
-        import hashlib
-        from soundbench.scripts.paths import preset_path
-        expected = {
-            'default': 'dd1f80b5a8dc2402961c6d728c75d39384c25880733139229d01b186485b0401',
-            'round': 'd5a75ca2f6a6d4beef2ac9d5a63e7bd08d6a4ea4675e832c73646e0c08d79e7f',
-            'warm': 'ac0110a8ff848ffdbfa990bbe54b7f81058bcfe6b379c9d64b51d62365156e48',
-        }
-        for name, want in expected.items():
-            with self.subTest(preset=name):
-                c = load_config(preset_path('electric-bass', name))
-                rows = (note(0.0, 0.5, 28, 95, 4, 0)
-                        + note(0.6, 1.1, 35, 85, 3, 1)
-                        + note(1.2, 1.7, 43, 105, 1, 2, hardness=1)
-                        + note(1.8, 2.2, 40, 80, 3, 3, kind=7))
-                y = render(rows, 2.8, config=c)
-                got = hashlib.sha256(np.ascontiguousarray(y).tobytes()).hexdigest()
-                self.assertEqual(got, want)
+    def test_string_fit_formula_matches_the_engine(self):
+        from soundbench.scripts.models.string_fit import bass
+        from soundbench.scripts.models.string_fit.partials import measure
+        c = copy.deepcopy(self.c)
+        x, p = c['excitation'], c['pickup']
+        x.update(jitter=0., noise=0.)
+        c['amp'].update(drive=0, cab_hz=19000, compressor_ratio=1)
+        knobs = dict(softest=.25, position=x['position'], pluck_comb=x['pluck_comb'], finger_ms=x['finger_ms'],
+                     lowpass_hz=x['lowpass_hz'], velocity_corner_exponent=x['velocity_corner_exponent'],
+                     velocity_exponent=x['velocity_exponent'], bridge_pickup=p['position'][0], neck_pickup=p['position'][1],
+                     bridge_weight=p['weight'][0]/p['weight'][1], aperture=p['aperture'][0],
+                     resonant_hz=p['resonant_hz'], resonant_q=p['resonant_q'])
+        for pitch, lane in ((51, 1), (57, 0)):
+            with self.subTest(pitch=pitch):
+                y = render([[0, 0, lane, 0, pitch, 118, 0, 0, 0, 0, 1]], 3, config=c)[0]
+                m = measure(y, 440*2**((pitch-69)/12))
+                good = np.isfinite(m['level'])
+                r = {k: m[k][good] for k in ('freqs', 'level', 'rate')}
+                note_ = dict(r, f0=m['f0'], string=lane, dynamic='ff')
+                gap = note_['level']-bass.levels(knobs, bass.flat([note_], c['strings']))
+                self.assertGreater(len(gap), 12)
+                self.assertLess(np.median(abs(gap-np.median(gap))), 1.5)
+
+    def test_two_pickups_hear_a_standing_wave_together(self):
+        c = copy.deepcopy(self.c)
+        for table, key in (('strings', 'stiffness'), ('excitation', 'pluck_comb')):
+            c[table].pop(key)
+        c['excitation'].update(jitter=0., noise=0.)
+        c['pickup'].update(position=[.1, .3], weight=[1., 1.], aperture=[.004, .004])
+        c['pickup'].pop('resonant_hz')
+        c['amp'].update(drive=0, cab_hz=19000, compressor_ratio=1)
+        # sin(.1*pi*h) + sin(.3*pi*h) vanishes at the fifth harmonic only if both pickups read it at one moment.
+        y = render(note(0, 1, 28, 100, 4, 0), 1, config=c)[0]
+        spectrum = abs(np.fft.rfft(y*np.hanning(len(y)), 8*len(y)))
+        f0 = 440*2**((28-69)/12)
+        level = [spectrum[round((h*f0-8)*8):round((h*f0+8)*8)].max() for h in range(1, 8)]
+        self.assertLess(level[4], .1*(level[3]+level[5]))
 
     def test_flatwound_preset_physics_and_invariants(self):
         from scipy.signal import welch
