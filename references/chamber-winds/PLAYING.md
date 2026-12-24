@@ -56,13 +56,14 @@ Even with CC1 at 0 a player's breath is never perfectly still: `tremor_cents` (a
 | `french-horn/default` | Double horn with the hand in the bell, fitted to sustained notes at up to four dynamics. Low notes at soft dynamics take a tenth of a second to bloom. |
 | `trombone/default` | Tenor trombone fitted to sustained notes at three dynamics; above F4 = 65 the fit is extrapolated. |
 | `trumpet/harmon` | A harmon mute in the bell: its transmission peaks and troughs, fitted to recorded harmon-muted sustains. Nasal, close, quiet. |
-| `clarinet/default` | B-flat clarinet fitted to anechoic isolated notes. |
+| `clarinet/default` | B-flat clarinet fitted to one player's sustained notes at three dynamics, a few feet away in a room: hollow and reedy in the low register. |
+| `clarinet/anechoic` | B-flat clarinet fitted to anechoic isolated notes: darker, with fewer upper harmonics. |
 | `flute/default` | Concert flute fitted to anechoic isolated notes, non-vibrato. |
 
 ## Approximations
 
 - A brass bore is an equivalent cone: its resonances are an exact harmonic series of the pedal, so partials are in tune with each other where a real instrument's are not; valve combinations and slide positions are perfectly in tune (the player's slides). The mouthpiece cup is an output peak (`formant_hz`, `formant_db`), not a lumped element in the loop.
-- The clarinet's tone-hole lattice is one low-pass reflection at the open end plus a radiation shelf; the register hole is placed exactly at the sounding mode's pressure node.
+- The clarinet's tone-hole lattice is one low-pass reflection at the open end, a loss that delays every frequency alike (`even_loss_hz`, which keeps the low register's even harmonics weak), and a radiation shelf; the register hole is placed exactly at the sounding mode's pressure node.
 - The flute's jet is a delay, a low-pass and a tanh profile with an offset, not a fluid simulation; the player's jet length is set per note so pitch and register are right, and blowing harder does not sharpen the pitch as it does on a real flute.
 - `tuning_cents` (one entry per compass note) holds the per-note correction the fit measured at mf so the model plays equal temperament; it is a player's correction, not the instrument's construction.
 - Mutes are filters on the radiated sound; a real mute also changes how notes slot.

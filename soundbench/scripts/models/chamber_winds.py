@@ -39,7 +39,7 @@ KEYS = {
 }
 OPTIONAL_KEYS = {
     **{name: {"lip_rest", "bore_lp_pole", "bell_highpass", "radiation_hz", "resonance", "gesture"} for name in BRASS},
-    "clarinet": {"gesture", "resonance"},
+    "clarinet": {"gesture", "resonance", "even_loss_hz", "embouchure", "radiation_hz"},
     "flute": {"gesture"},
 }
 
@@ -85,8 +85,12 @@ def load_config(instrument, path=None):
         v = c["bore_lp_pole"]
         if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not 0.0 <= v < 0.99:
             raise ValueError("bore_lp_pole must be a finite number in [0, 0.99)")
-    if "radiation_hz" in c and not (_finite(c["radiation_hz"]) and 5.0 <= c["radiation_hz"] <= 1000.0):
-        raise ValueError("radiation_hz must be a finite number in [5, 1000]")
+    if "even_loss_hz" in c and not (_finite(c["even_loss_hz"]) and 300.0 <= c["even_loss_hz"] <= 24000.0):
+        raise ValueError("even_loss_hz must be a finite number in [300, 24000]")
+    if "embouchure" in c and not (_finite(c["embouchure"]) and 0.0 <= c["embouchure"] <= 8.0):
+        raise ValueError("embouchure must be a finite number in [0, 8]")
+    if "radiation_hz" in c and not (_finite(c["radiation_hz"]) and 5.0 <= c["radiation_hz"] <= 5000.0):
+        raise ValueError("radiation_hz must be a finite number in [5, 5000]")
     if "resonance" in c:
         v = c["resonance"]
         if not (isinstance(v, list) and len(v) == 3 and all(map(_finite, v)) and 50 <= v[0] <= 12000
@@ -269,6 +273,16 @@ def glide(lane, seconds, sr):
     return lfilter([alpha], [1, alpha-1], lane, zi=[lane[0]*(1-alpha)])[0]
 
 
+def across_break(one_way, breaks, sr, seconds=.003):
+    """The bore length each register change leaves behind, and its fading share of the sound."""
+    left, leaving = one_way.copy(), np.zeros(len(one_way))
+    fade = .5+.5*np.cos(np.pi*np.arange(round(seconds*sr))/round(seconds*sr))
+    for at in breaks:
+        end = min(at+len(fade), len(one_way))
+        left[at:end], leaving[at:end] = one_way[at-1], fade[:end-at]
+    return left, leaving
+
+
 def biquad_lowpass(hz, q, sr):
     w = 2*np.pi*hz/sr
     alpha = np.sin(w)/(2*q)
@@ -283,6 +297,15 @@ def bell(c, sr):
     peak = np.abs(np.polyval(b[::-1], np.exp(-1j*np.linspace(0, np.pi, 4096))) /
                   np.polyval(a[::-1], np.exp(-1j*np.linspace(0, np.pi, 4096)))).max()
     return b/peak, a
+
+
+def even_loss(corner_hz, sr, reach=14):
+    """Symmetric low-pass kernel, a two-sided exponential of the given corner."""
+    if not corner_hz:
+        return np.ones(1)
+    n = np.arange(-reach, reach+1)
+    k = np.exp(-2*np.pi*corner_hz/sr*np.abs(n))*np.cos(np.pi*n/(2*reach+2))**2
+    return k/k.sum()
 
 
 def phase_delay(b, a, hz, sr):
@@ -358,7 +381,7 @@ def _reed_flow(zeta, dp):
 
 
 @njit(cache=True)
-def _clarinet(upper, lower, hole_hz, hole_loss, mouth, noise, sr, zeta, loss_b, loss_a):
+def _clarinet(upper, lower, left, leaving, hole_hz, hole_loss, mouth, noise, sr, zeta, loss_b, loss_a, even_loss):
     """Beating reed on a cylinder in two segments joined at the register hole.
 
     `upper` and `lower` are one-way delays (samples) of the segments above and
@@ -367,9 +390,17 @@ def _clarinet(upper, lower, hole_hz, hole_loss, mouth, noise, sr, zeta, loss_b, 
     sum of incoming waves through a shelf that passes high frequencies and keeps
     `hole_loss` of the low ones, so the lowest mode is shifted and damped while
     the mode with its pressure node at the hole is untouched. The open end
-    reflects through `loss` with inversion; what it transmits radiates.
+    reflects through `even_loss` and `loss` with inversion; what it transmits
+    radiates. `even_loss` is a symmetric kernel, so it delays all frequencies
+    alike and leaves the bore's resonances in line, as a maker's bore profile
+    does: only then do the even harmonics of the low register stay weak.
+    While fingers move across the break the lower segment ends in two places at
+    once: a share `leaving` of the wave still turns back at the last fingering's
+    delay `left`.
     """
     size = 4096
+    middle = len(even_loss)//2
+    ends = np.zeros(size)
     up_out, up_back = np.zeros(size), np.zeros(size)   # reed->hole, hole->reed
     lo_out, lo_back = np.zeros(size), np.zeros(size)   # hole->end, end->hole
     out = np.zeros(len(mouth))
@@ -377,14 +408,18 @@ def _clarinet(upper, lower, hole_hz, hole_loss, mouth, noise, sr, zeta, loss_b, 
     for i in range(len(mouth)):
         pos = i % size
         # Open end.
-        arriving = _read(lo_out, pos, lower[i])
+        w = leaving[i]
+        ends[pos] = _read(lo_out, pos, lower[i]) if w == 0 else (1-w)*_read(lo_out, pos, lower[i]) + w*_read(lo_out, pos, left[i])
+        arriving = 0.0
+        for k in range(len(even_loss)):
+            arriving += even_loss[k]*ends[(pos-k) % size]
         r = loss_b[0]*arriving + loss_b[1]*lx1 - loss_a[1]*ly1
         lx1, ly1 = arriving, r
         lo_back[pos] = -r
-        out[i] = arriving - r
+        out[i] = ends[(pos-middle) % size] - r
         # Register hole: junction pressure is the high-passed sum of incoming waves.
         a1 = _read(up_out, pos, upper[i])
-        a2 = _read(lo_back, pos, lower[i])
+        a2 = _read(lo_back, pos, lower[i]) if w == 0 else (1-w)*_read(lo_back, pos, lower[i]) + w*_read(lo_back, pos, left[i])
         zp = np.exp(-2*np.pi*hole_hz[i]/sr)
         zz = np.exp(-2*np.pi*hole_hz[i]*hole_loss/sr)
         hy = (1+zp)/(1+zz)*(a1+a2-zz*hx) + zp*hy
@@ -482,18 +517,30 @@ def render(rows, seconds, c, instrument, controls=(), track_id=0, bends=()):
     elif instrument == "clarinet":
         g = math.exp(-2*np.pi*c["loss_hz"]/sr)
         lb, la = np.array([c["loss_gain"]*(1-g), 0.0]), np.array([1.0, -g])
-        note_hz = glide(p["note_hz"]*bend, .004, sr)
-        bore_hz = glide(p["bore_hz"]*bend, .004, sr)
         mode = p["mode"]
+        # Fingers glide within a register. Across the break they all move at once, and the
+        # bore changes from one length to the other without sounding those between.
+        breaks = np.flatnonzero(np.diff(mode))+1
+        note_hz, bore_hz = (np.concatenate([glide(part, .004, sr) for part in np.split(p[lane]*bend, breaks)])
+                            for lane in ("note_hz", "bore_hz"))
         # Closed at the reed, open at the bell: the mode-th odd resonance on the note.
-        one_way = sr/(4*bore_hz) - phase_delay(lb, la, note_hz, sr)/2
-        # The register hole sits at the sounding mode's pressure node nearest the reed.
-        upper = np.where(mode > 1, sr/(4*note_hz), one_way/2)
+        even = even_loss(c.get("even_loss_hz"), sr)
+        one_way = sr/(4*bore_hz) - phase_delay(lb, la, note_hz, sr)/2 - len(even)//2/2
+        # Open, the register hole sits at the sounding mode's pressure node nearest the reed.
+        # Closed, its place makes no difference, so it stays near there for the next slur.
+        upper = glide(np.where(mode > 1, sr/(4*note_hz), np.minimum(.95*one_way, sr/1846)), .002, sr)
+        left, leaving = across_break(one_way, breaks, sr)
         hole = np.where(mode > 1, c["register_hz"], 0.0)
-        audio = _clarinet(upper, one_way-upper, hole, c["register_loss"], p["breath"], c["noise"]*mouth_noise, sr, c["zeta"], lb, la)
+        audio = _clarinet(upper, one_way-upper, left-upper, leaving, hole, c["register_loss"], p["breath"], c["noise"]*mouth_noise, sr, c["zeta"], lb, la, even)
         # Open holes radiate the reed's upper partials beyond the lattice cutoff.
         hp = sosfilt(butter(1, c["loss_hz"], btype="highpass", fs=sr, output="sos"), audio)
         audio = audio + c["radiation"]*hp
+        # Small holes radiate long wavelengths poorly, so the bore keeps most of its fundamental.
+        if "radiation_hz" in c:
+            audio = sosfilt(butter(1, c["radiation_hz"], btype="highpass", fs=sr, output="sos"), audio)
+        # The reed model works in units of the pressure that closes the reed. A player who
+        # blows harder also grips harder, which raises that pressure and the level with it.
+        audio = audio*(np.maximum(p["breath"], 0)/c["pressure"][1])**c.get("embouchure", 0.0)
         # Far-field radiated pressure carries no DC offset from the static reed flow.
         audio = sosfilt(butter(1, 20, btype="highpass", fs=sr, output="sos"), audio)
     else:

@@ -266,13 +266,20 @@ name = "Mandolin"
 files = [
     "mandolin/default.toml",
 ]
-basis = "Paired-course physical model and scale-recording fit"
-limits = ""
+basis = "Courses, pick and body fitted to the partial levels and decays of 121 notes of a picked solo and the loose open courses of a second mandolin. With every pitch of the solo held out in turn, a quarter at a time, partials of the held-out notes are within 6.7 dB rms of the engine's and their decay rates within 1.2 octaves."
+limits = "The place of the pick is found note by note. One player at one loudness, so the response to velocity, the delay between a course's two strings, their detuning and the release are priors. The second mandolin's low courses ring two to four times as long as the model's."
 
 [[sets.sources]]
-creator = "Taku19810729"
-title = "mandolin-CDEFGABC.wav, Freesound 255837"
-url = "https://freesound.org/people/Taku19810729/sounds/255837/"
+creator = "t-man95"
+title = "oriental mandolin, Freesound 553216"
+url = "https://freesound.org/people/t-man95/sounds/553216/"
+recording_terms = "CC0 1.0"
+relation = "Measurement/calibration; no waveform is bundled"
+
+[[sets.sources]]
+creator = "sophia_eastman"
+title = "badly tuned mandolin, Freesound 835127"
+url = "https://freesound.org/people/sophia_eastman/sounds/835127/"
 recording_terms = "CC0 1.0"
 relation = "Measurement/calibration; no waveform is bundled"
 
@@ -691,9 +698,24 @@ recording_terms = "CC BY 4.0"
 relation = "Harmonic levels of the same notes on both instruments; no waveform is bundled"
 
 [[sets]]
-name = "Chamber winds"
+name = "Clarinet"
 files = [
     "clarinet/default.toml",
+]
+basis = "Beating reed, cylinder and register hole, fitted (Sobol sweep and CMA-ES on the renderer's kernel) to the steady harmonic levels and relative loudness of one player's sustained notes at three dynamics, D3 to B-flat 5, with three pitches (F3, F4, F5) held out: level-weighted rms error per harmonic on held-out notes is 7.4 dB, against 11.3 dB for the anechoic preset on the same notes. The fit also scores how much each pitch brightens from soft to loud. Attack, release and slur times come from the anechoic fit."
+limits = "One player and one instrument in one room; the microphones' response is part of the fit. The recorded even harmonics in the low register are weaker still than the model's at soft dynamics."
+
+[[sets.sources]]
+creator = "Versilian Studios (Samuel Gossner)"
+title = "VSCO 2 Community Edition: clarinet sustains"
+url = "https://github.com/sgossner/VSCO-2-CE"
+recording_terms = "CC0 1.0"
+relation = "Measurement/calibration; no waveform is bundled"
+
+[[sets]]
+name = "Chamber winds"
+files = [
+    "clarinet/anechoic.toml",
     "flute/default.toml",
     "trumpet/anechoic.toml",
     "trumpet/harmon.toml",

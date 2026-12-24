@@ -28,7 +28,7 @@ The playing sheet under `references/` documents each instrument's controls and p
 | `fiddle` | 69 | `default`: old-time fiddle; `modern`: brighter, untilted body | On Era with `tuning = "ADAE"`. Some exposed tones are shrill; the bowing is approximate. |
 | `viola` | 62 | `default`: fitted to Philharmonia viola arco and pizzicato notes (24-mode wooden corpus, fleshy pluck, post-bridge bow-ribbon smoothing); `drone`: steel strings, 2.05 kHz magnetic pickup and hollow-warm 12-inch valve combo for held open-string drones, grit on CC12 | The fiddle's model a fifth lower. No listening approval recorded. |
 | `cello` | 50 | `default`: fitted to Philharmonia arco and Iowa pizzicato notes (viscoelastic string damping, dynamic bow-ribbon rounding, 24-mode wooden corpus, full-compass GPU corridors) | The fiddle's model on cello strings. No listening approval recorded. |
-| `mandolin` | 67 | `default` | On Era. Paired courses beat against each other; tone is provisional. |
+| `mandolin` | 67 | `default` | On Era. Paired courses beat against each other; strings, pick and body fitted to a recorded solo. |
 | `dobro` | 62 | `default` | Approved. Square-neck construction and steel-bar noise are unverified. |
 | `organ` | 60 | `default`, `clean`, `gospel`, `hollow`, `jazz`: drawbar registrations; `flute`: flute drawbars with no leakage, key click or Leslie | The slow Leslie, wheel wobble and leakage, contacts and drive are fitted to recordings of single keys of real Hammonds. |
 | `pipe-organ` | 60 | `default`, with stops chosen by `registration`: `flutes`, two stopped ranks measured from a Renaissance organ; `principal`, `plenum`, `pedal`, set by design | Unreviewed. |
@@ -38,7 +38,7 @@ The playing sheet under `references/` documents each instrument's controls and p
 | `trumpet` | 70 | `default`: open B-flat trumpet fitted to one player's sustained notes (VSCO 2 CE); `anechoic`: fitted to Iowa anechoic notes, brighter at every dynamic; `flugelhorn`: rounder and darker, fitted to one player's flugelhorn beside their trumpet; `harmon`: harmon-muted, mute fitted to VSCO 2 CE sustains | Unreviewed. Lip valve on an equivalent-cone bore; the mute is a radiation filter. |
 | `french-horn` | 60 | `default`: double horn, hand in the bell | Unreviewed. Fitted to VSCO 2 CE sustains. |
 | `trombone` | 53 | `default`: tenor trombone | Unreviewed. Fitted to VSCO 2 CE sustains; extrapolated above F4. |
-| `clarinet` | 60 | `default`: B-flat clarinet fitted to Iowa anechoic notes | Unreviewed. Beating reed, cylinder and register hole; no altissimo above C6. |
+| `clarinet` | 60 | `default`: B-flat clarinet in a room; `anechoic`: the same model fitted to anechoic notes | Unreviewed. Beating reed, cylinder and register hole; no altissimo above C6. |
 | `flute` | 72 | `default`: concert flute fitted to Iowa anechoic notes | Unreviewed. Jet-driven open pipe that overblows its first-octave fingerings. |
 | `skinpipe` | 60 | `default` | Invented: a reed pipe whose bell is a drum skin, with sympathetic string courses. Approved, on Era. |
 | `tambori` | 36 | `default` | Approved, on Era. An unfitted physical tabor. |

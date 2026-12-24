@@ -15,7 +15,8 @@ mono would comb the spectrum. A note's loss is the robust squared difference of
 its harmonic levels (dB re total, floored at -60 dB, weighted by level), its
 level against the other notes, its pitch, and an onset more than 4 dB under the
 steady level 60-110 ms after the tongue. Notes across the compass at velocities
-20 and 127 are trained only to speak. Whole pitches are held out.
+20 and 127 are trained only to speak, and slurs on the clarinet to stay within
+6 dB of the steady level. Whole pitches are held out.
 """
 import argparse
 import json
@@ -58,15 +59,19 @@ BRASS_SPACE = {  # name: (low, high, logarithmic)
     "radiation_hz": (20, 400, True), "resonance.0": (200, 6000, True), "resonance.1": (-14, 14, False),
     "resonance.2": (.5, 4, True),
 }
-REED_SPACE = {
-    "zeta": (.1, .9, False), "loss_hz": (400, 8000, True), "loss_gain": (.8, .995, False),
+REED_SPACE = {  # A narrow, strong resonance would suit the pitches on it alone.
+    "zeta": (.1, .9, False), "loss_hz": (400, 14000, True), "loss_gain": (.8, .995, False),
+    "even_loss_hz": (500, 20000, True), "embouchure": (0, 6, False), "radiation_hz": (50, 4000, True),
     "register_hz": (300, 4000, True), "register_loss": (.05, .95, False), "radiation": (.05, 8, True),
     "pressure.0": (.3, .8, True), "pressure.1": (.4, 1.6, True), "pressure_slope": (-.5, .5, False),
-    "formant_hz": (150, 4000, True), "formant_db": (-12, 14, False), "lowpass_hz": (1500, 14000, True),
-    "resonance.0": (200, 8000, True), "resonance.1": (-14, 14, False), "resonance.2": (.5, 4, True),
+    "formant_hz": (150, 4000, True), "formant_db": (-8, 6, False), "lowpass_hz": (1500, 14000, True),
+    "resonance.0": (200, 8000, True), "resonance.1": (-8, 8, False), "resonance.2": (.5, 2, True),
 }
 NOTE_S, STEADY = .34, int(.2*SR)
 NFFT = 1 << 14
+LEAD = int(.15*SR)
+GROWTH = 80         # per squared octave by which a pitch's brightening from soft to loud misses the recorded one
+FADE = round(.003*SR)   # a slur across the break, as in chamber_winds.across_break
 CENTS = 2**(np.arange(-90, 91, 5)/1200)
 
 
@@ -123,7 +128,11 @@ def recorded_notes(instrument, recordings):
 
 def speaking_notes(instrument):
     low, high = SETS[instrument]["compass"]
-    return [dict(pitch=p, velocity=v, harmonics=None, level=np.nan) for p in range(low, high+1, 6) for v in (20, 127)]
+    rows = [dict(pitch=p, velocity=v, harmonics=None, level=np.nan) for p in range(low, high+1, 6) for v in (20, 127)]
+    if instrument == "clarinet":  # Across the break, both ways, and within each register.
+        rows += [dict(pitch=p, slurred_from=q, velocity=v, harmonics=None, level=np.nan)
+                 for q, p in ((67, 69), (68, 75), (62, 74), (69, 67), (76, 65), (60, 62)) for v in (48, 88)]
+    return rows
 
 
 # --- Batched model --------------------------------------------------------
@@ -147,14 +156,22 @@ def _lip_notes(delay, lip, mouth, lip_q, zeta, bb, ba, wall, steep, rest, pole, 
 
 
 @njit(parallel=True)
-def _reed_notes(upper, lower, hole_hz, hole_loss, mouth, zeta, gain, pole, n, noise):
+def _reed_notes(upper, lower, hole_hz, hole_loss, mouth, zeta, gain, pole, even, n, noise):
+    """`upper`, `lower` and `hole_hz` hold two fingerings per note. Where they differ, the note is
+    slurred from the first, which sounds for LEAD samples that are not returned."""
     out = np.zeros((len(upper), n), np.float32)
     for j in prange(len(upper)):
-        breath = np.zeros(n)
-        for i in range(n):
+        lead = LEAD if upper[j, 0] != upper[j, 1] else 0
+        breath = np.zeros(n+lead)
+        for i in range(n+lead):
             breath[i] = mouth[j]*(1-np.exp(-i/48000.0/.006))
-        out[j] = _reed(np.full(n, upper[j]), np.full(n, lower[j]), np.full(n, hole_hz[j]), hole_loss[j], breath,
-                       .02*noise, 48000, zeta[j], np.array([gain[j], 0.0]), np.array([1.0, -pole[j]]))
+        bore, leaving = np.zeros((3, n+lead)), np.zeros(n+lead)
+        for i in range(FADE if lead else 0):
+            leaving[lead+i] = .5+.5*np.cos(np.pi*i/FADE)
+        for k, pair in enumerate((upper[j], lower[j], hole_hz[j])):
+            bore[k, :lead], bore[k, lead:] = pair[0], pair[1]
+        out[j] = _reed(bore[0], bore[1], np.full(n+lead, lower[j, 0]), leaving, bore[2], hole_loss[j], breath, .02*noise[:n+lead], 48000, zeta[j],
+                       np.array([gain[j], 0.0]), np.array([1.0, -pole[j]]), even[j])[lead:]
     return out
 
 
@@ -196,6 +213,15 @@ def decode(x, instrument):
     return {k: math.exp(v) if log else float(v) for (k, (_, _, log)), v in zip(space(instrument).items(), x)}
 
 
+def encode(c, instrument):
+    x = []
+    for key, (lo, hi, log) in space(instrument).items():
+        name, _, index = key.partition(".")
+        value = min(max(c[name][int(index)] if index else c.get(name, lo), lo), hi)
+        x.append(math.log(value) if log else value)
+    return np.array(x)
+
+
 def peak_gain(hz, db, q, f):
     b, a = reed_formant(hz, db, SR, q)
     z = np.exp(-2j*np.pi*f/SR)
@@ -209,8 +235,13 @@ def output_gain(p, f):
             * peak_gain(p["resonance.0"], p["resonance.1"], p["resonance.2"], f) / np.sqrt(1+lowpass))
     if "radiation" in p:
         k = np.tan(np.pi*np.minimum(f, 23000)/SR)/np.tan(np.pi*p["loss_hz"]/SR)
-        return gain*np.abs(1 + p["radiation"]*1j*k/(1+1j*k))
+        return gain*np.abs(1 + p["radiation"]*1j*k/(1+1j*k))/np.sqrt(1+(p["radiation_hz"]/f)**2)
     return gain/np.sqrt(1+(p["radiation_hz"]/f)**4)
+
+
+def blowing_pressure(p, velocity, f0):
+    soft, loud = p["pressure.0"], p["pressure.1"]
+    return soft*max(loud/soft, 1.01)**(velocity/127)*(f0/440)**p["pressure_slope"]
 
 
 def oscillate(params, notes, instrument, n):
@@ -218,18 +249,23 @@ def oscillate(params, notes, instrument, n):
     count = len(notes)
     lane = lambda key: np.repeat([p[key] for p in params], count)
     f0 = np.tile([hertz(r["pitch"]) for r in notes], len(params))
-    mode = np.tile([cw.fingering(instrument, r["pitch"])[0] for r in notes], len(params))
-    velocity = np.tile([r["velocity"] for r in notes], len(params))
-    soft, loud = lane("pressure.0"), lane("pressure.1")
-    mouth = soft*np.maximum(loud/soft, 1.01)**(velocity/127)*(f0/440)**lane("pressure_slope")
-    noise = np.random.default_rng(1).standard_normal(n)
+    velocity = np.array([r["velocity"] for r in notes])
+    mouth = np.concatenate([blowing_pressure(p, velocity, f0[:count]) for p in params])
+    noise = np.random.default_rng(1).standard_normal(n+LEAD)
     if instrument == "clarinet":
+        fingerings = [(r.get("slurred_from", r["pitch"]), r["pitch"]) for r in notes]
+        hz = np.array([[hertz(q) for q in pair] for pair in fingerings])
+        mode = np.array([[cw.fingering(instrument, q)[0] for q in pair] for pair in fingerings])
         pole = np.exp(-2*np.pi*lane("loss_hz")/SR)
-        loop = np.concatenate([cw.phase_delay([1-g], [1, -g], f0[:count], SR) for g in pole[::count]])
-        one_way = SR*mode/(4*f0) - loop/2
-        upper = np.where(mode > 1, SR/(4*f0), one_way/2)
-        return f0, _reed_notes(upper, one_way-upper, np.where(mode > 1, lane("register_hz"), 0.0), lane("register_loss"),
-                               mouth, lane("zeta"), lane("loss_gain")*(1-pole), pole, n, noise)
+        even = np.stack([cw.even_loss(p["even_loss_hz"], SR) for p in params])
+        loop = np.concatenate([cw.phase_delay([1-g], [1, -g], hz.ravel(), SR).reshape(hz.shape) for g in pole[::count]])
+        hz, mode = np.tile(hz, (len(params), 1)), np.tile(mode, (len(params), 1))
+        one_way = SR*mode/(4*hz) - loop/2 - even.shape[1]//2/2
+        upper = np.where(mode > 1, SR/(4*hz), np.minimum(.95*one_way, SR/1846))
+        return f0, _reed_notes(upper, one_way-upper, np.where(mode > 1, lane("register_hz")[:, None], 0.0),
+                               lane("register_loss"), mouth, lane("zeta"), lane("loss_gain")*(1-pole), pole,
+                               np.repeat(even, count, 0), n, noise)
+    mode = np.tile([cw.fingering(instrument, r["pitch"])[0] for r in notes], len(params))
     bells = [cw.bell(p, SR) for p in params]
     loop = np.concatenate([
         cw.phase_delay(b, a, f0[:count], SR) + cw.phase_delay([1, -1], [1, -.9985], f0[:count], SR)
@@ -240,30 +276,41 @@ def oscillate(params, notes, instrument, n):
                           lane("bell_gain"), lane("steepening"), lane("lip_rest"), lane("bore_lp_pole"), f0, n, noise)
 
 
+def centroid_octaves(harmonics):
+    power = 10**(harmonics/10)
+    return math.log2((power*np.arange(1, len(power)+1)).sum()/power.sum())
+
+
 def losses(candidates, notes, instrument):
     params = [decode(x, instrument) for x in candidates]
     count = len(notes)
     f0, y = oscillate(params, notes, instrument, int(NOTE_S*SR))
+    velocity = np.array([note["velocity"] for note in notes])
     y = np.nan_to_num(y, posinf=0, neginf=0)
     steady = y[:, -STEADY:]
     onset = 10*np.log10((y[:, int(.06*SR):int(.11*SR)]**2).mean(1)/((steady**2).mean(1)+1e-20) + 1e-9)
+    early = y[:, :int(.08*SR)].reshape(len(y), 8, -1)
+    slur = 10*np.log10((early**2).mean(2).min(1)/((steady**2).mean(1)+1e-20) + 1e-9)
     spectra = np.abs(rfft((steady*np.hanning(STEADY)).astype(np.float32), NFFT, axis=1))
     power, ratio, total = _harmonics(spectra, f0, CENTS, HARMONICS, SR/NFFT)
     cents, tonal = np.abs(1200*np.log2(ratio)), power.sum(1)/(total+1e-20)
     lowcut = SETS[instrument]["lowcut_hz"]
     out = []
     for i, p in enumerate(params):
-        fits, levels = [], np.full(count, np.nan)
+        fits, levels, brightness = [], np.full(count, np.nan), {}
+        grip = (blowing_pressure(p, velocity, f0[:count])/p["pressure.1"])**p.get("embouchure", 0.0)
         for j, r in enumerate(notes):
             q = i*count + j
             spoke = tonal[q] > .9 and cents[q] < 80
             control = min(3*max(0, -onset[q]-4), 60) + .01*max(0, cents[q]-35)**2
+            if "slurred_from" in r:
+                control += 30*max(0, -slur[q]-6)
             if r["harmonics"] is None:
                 fits.append(.3*control if spoke else 100.0)
                 continue
             k = len(r["harmonics"])
             f = np.arange(1, k+1)*f0[q]
-            radiated = power[q, :k]*output_gain(p, f)**2
+            radiated = power[q, :k]*output_gain(p, f)**2*grip[j]**2
             if not spoke or not radiated.sum() > 1e-9:
                 fits.append(300.0)
                 continue
@@ -273,8 +320,10 @@ def losses(candidates, notes, instrument):
             gap = np.abs(real-model)
             fits.append((weight*np.where(gap < 8, gap**2, 16*gap-64)).sum()/weight.sum() + control)
             levels[j] = r["level"] - 10*np.log10(radiated.sum())
-        level = np.minimum(.25*(levels-np.nanmedian(levels))**2, 25) if np.isfinite(levels).any() else np.zeros(count)
-        out.append(np.mean(fits) + np.nansum(level)/count)
+            brightness.setdefault(r["pitch"], []).append((r["velocity"], centroid_octaves(model) - centroid_octaves(real)))
+        level = np.minimum(.5*(levels-np.nanmedian(levels))**2, 100) if np.isfinite(levels).any() else np.zeros(count)
+        growth = [max(row)[1]-min(row)[1] for row in brightness.values() if len(row) > 1]
+        out.append(np.mean(fits) + np.nansum(level)/count + (GROWTH*np.mean(np.square(growth)) if growth else 0))
     return np.array(out)
 
 
@@ -322,6 +371,7 @@ def main():
     ap.add_argument("--seconds", type=float, default=600)
     ap.add_argument("--generations", type=int, default=200)
     ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--start", type=Path, help="preset to search from before the best of a sweep of the whole space")
     args = ap.parse_args()
     notes = recorded_notes(args.instrument, args.recordings)
     held = SETS[args.instrument]["held"]
@@ -331,6 +381,8 @@ def main():
     box = bounds(args.instrument)
     sweep = qmc.scale(qmc.Sobol(len(box), seed=args.seed).random(512), *box.T)
     order = sweep[np.argsort(np.concatenate([objective(sweep[i:i+32]) for i in range(0, 512, 32)]))]
+    if args.start:
+        order = np.concatenate([[encode(cw.load_config(args.instrument, args.start), args.instrument)], order])
     best = (np.inf, None)
     for k, x0 in enumerate(order):
         x, value, _, _ = batched_cmaes(objective, box, x0, sigma0=.18, popsize=32, generations=args.generations,

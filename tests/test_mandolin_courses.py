@@ -38,7 +38,8 @@ class Courses(unittest.TestCase):
             self.assertGreater(abs(rows[primary,8]-rows[secondary,8]),.006)
             combs=[int(rows[i,8]*SR/(440*2**((rows[i,4]-69)/12))) for i in (primary,secondary)]
             self.assertNotEqual(combs[0],combs[1])
-            self.assertAlmostEqual(np.sum(pulses[secondary])/np.sum(pulses[primary]),.46/.54)
+            step=np.diff(pulses[:,:2])[:,0]  # before the bridge's reflection returns
+            self.assertAlmostEqual(step[secondary]/step[primary],.46/.54)
             for member,index in enumerate((primary,secondary)):
                 nonzero=np.flatnonzero(abs(audio[member])>1e-15)
                 self.assertEqual(nonzero[0],rows[index,0])
