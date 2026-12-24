@@ -5,10 +5,12 @@ string impedance. No oscillator schedules slip events and no samples synthesize
 sound. String numbers are high to low; all event times are seconds.
 """
 from __future__ import annotations
+from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 import copy
 import json
 import math
+import os
 from pathlib import Path
 
 import numpy as np
@@ -185,15 +187,15 @@ def _loss(serialized):
     return np.array(bank), np.array(delay), low
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def _read(buf, index, delay):
     pos = index-delay
-    i = math.floor(pos)
+    i = int(math.floor(pos))
     frac = pos-i
-    return (1-frac)*buf[i % len(buf)] + frac*buf[(i+1) % len(buf)]
+    return (1-frac)*buf[i & 2047] + frac*buf[(i+1) & 2047]
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def _kernel(pitches, force, speed, beta, damping, rough, excite, bank, phase, low, impedance, dispersion, coupling, mu_s, mu_d, vs, hyperbolic, rate, state=None):
     n = pitches.shape[1]
     if state is None:
@@ -225,10 +227,13 @@ def _kernel(pitches, force, speed, beta, damping, rough, excite, bank, phase, lo
             a = -_read(left[s], i, dl)
             bridge = _read(right[s], i, dr)
             taps = hist.shape[1]
-            hist[s, i % taps] = (1-coupling)*bridge+coupling*common
+            newest = i % taps
+            hist[s, newest] = (1-coupling)*bridge+coupling*common
             filtered = 0.
-            for j in range(taps):
-                filtered += ((1-frac)*bank[k, j]+frac*bank[k+1, j])*hist[s, (i-j) % taps]
+            for j in range(newest+1):
+                filtered += ((1-frac)*bank[k, j]+frac*bank[k+1, j])*hist[s, newest-j]
+            for j in range(newest+1, taps):
+                filtered += ((1-frac)*bank[k, j]+frac*bank[k+1, j])*hist[s, newest+taps-j]
             dispersed = dispersion*filtered+apx[s]-dispersion*apy[s]
             apx[s], apy[s] = filtered, dispersed
             b = -dispersed
@@ -283,8 +288,8 @@ def _kernel(pitches, force, speed, beta, damping, rough, excite, bank, phase, lo
             # A plucking finger's force enters where the bow's would.
             added = (friction+excite[s, local])/(2*impedance[s])
             gain = damping[s, local]
-            left[s, i % 2048] = (b+added)*gain
-            right[s, i % 2048] = (a+added)*gain
+            left[s, i & 2047] = (b+added)*gain
+            right[s, i & 2047] = (a+added)*gain
             next_bridge[s] = bridge
             out[s, local] = bridge
         previous = next_bridge
@@ -944,13 +949,18 @@ def _choose_force(x, force, active, parameters, state, decisions, on, off):
     """
     n = force.shape[1]
     factors = []
+
+    def attempt(s, factor):
+        trial = force.copy()
+        trial[s] = np.clip(trial[s]*factor, 0, 1)
+        return trial, _kernel(x[0], trial, x[2], x[3], x[4], x[5], x[6], *parameters, state)[1]
+
     for row in active:
         s = row['string']-1
         best, candidates = None, []
-        for factor in HELMHOLTZ_FACTORS:
-            trial = force.copy()
-            trial[s] = np.clip(trial[s]*factor, 0, 1)
-            _, adhered, _ = _kernel(x[0], trial, x[2], x[3], x[4], x[5], x[6], *parameters, state)
+        with ThreadPoolExecutor(os.cpu_count()) as pool:
+            attempts = list(pool.map(lambda factor: attempt(s, factor), HELMHOLTZ_FACTORS))
+        for factor, (trial, adhered) in zip(HELMHOLTZ_FACTORS, attempts):
             # Check the bow contact mid-note and at its end, after the entry.
             checks = [helmholtz(adhered[s, round(a*n):round(b*n)], x[0][s, round(a*n):round(b*n)], RATE)
                       for a, b in ((.3, .6), (.65, .94))]
