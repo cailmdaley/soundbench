@@ -16,7 +16,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1] / "soundbench"
 sys.path.insert(0, str(ROOT / "scripts"))
-from soundbench.scripts.models.drums import KEYS, _cascade, _plate, drum_modes, hit, load_config, plate_modes, render
+from soundbench.scripts.models.drums import KEYS, _cascade, _plate, check_measured, drum_modes, hit, load_config, measured_stroke, plate_modes, preset_path, render
 from soundbench.scripts.models.mallorca_percussion import modal_signal
 from soundbench.scripts.instrumentation import resolve_instruments, STEREO_INSTRUMENTS
 from soundbench.scripts.model_dispatch import render_model_stems
@@ -157,6 +157,25 @@ class KitTests(unittest.TestCase):
             self.assertEqual(stems["1"]["model"], "drums")
             self.assertEqual(len(list(out.glob("*.raw.wav"))), 1)
             self.assertLess(json.loads((out/"kit.drums.metrics.json").read_text())["peaks"]["1"], 1)
+
+    def test_measured_pieces(self):
+        """A measured drum rings with its table: louder strokes grow, `tune` moves every mode, bad tables are refused."""
+        c = load_config(preset_path("drums", "tucker"))
+        m = c["kick"]["measured"]
+        soft, loud = (hit(note(36, v), c) for v in (50, 110))
+        self.assertGreater(np.sqrt(np.mean(loud**2)), 3*np.sqrt(np.mean(soft**2)))
+
+        def centroid(tune):
+            y = measured_stroke(dict(m, scatter_db=0.), 1., 24000, 48000, np.random.default_rng(1), tune)
+            f, p = np.fft.rfftfreq(len(y), 1/48000), abs(np.fft.rfft(y))**2
+            low = f < 400
+            return (f*p)[low].sum()/p[low].sum()
+        self.assertAlmostEqual(centroid(1.5)/centroid(1.), 1.5, delta=.25)
+        for change in (dict(tune=3.), dict(modes_t60=m["modes_t60"][:-1]), dict(bands_slow_share=[2.]*16), dict(bend_cents="x")):
+            with self.subTest(change=list(change)), self.assertRaises(ValueError):
+                check_measured("kick", {**m, **change})
+        with self.assertRaises(ValueError):
+            check_measured("kick", {k: v for k, v in m.items() if k != "tune"})
 
 
 if __name__ == "__main__":

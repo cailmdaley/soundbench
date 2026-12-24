@@ -301,9 +301,22 @@ name = "Drum kit, tucker"
 files = [
     "drums/tucker.toml",
 ]
-basis = "Mallets on an unmuffled, unported bass drum, a floor tom and a loose-wired snare, in the manner of Moe Tucker's standing mallet kit. Bass-drum tuning, gain, ring, hardness and beater, floor-tom tuning, ring and gain, and snare gain fitted to the band tables and ring of her drums on the htdemucs drum stems of The Velvet Underground & Nico (1967): I'm Waiting for the Man 0:20-1:10 and Heroin 1:40-2:20; mallet and wire level then set by a scan to the same stems' 1-4 kHz bands"
-sources = []
-limits = "Measured from a lossy transcode of the LP through source separation, which leaks the Heroin drone at 70-85 Hz into the stem. On both records every beat is the same stroke, so the backbeat's 11 dB lift over the bass drum is a choice, not a measurement. On a kick-with-tom-and-snare backbeat pattern, the preset is darker than I'm Waiting for the Man at 300-1000 Hz (by ~6 dB) and 4-16 kHz (by ~13 dB) while matching 1-4 kHz within 2 dB, and brighter than Heroin above 1 kHz (by ~3 dB at 1-2 kHz, ~9 dB at 2-4 kHz, and ~10 dB at 4-16 kHz, where Heroin's stem rolls off steeply). Its beat rings about 55 ms in 150-400 Hz where the records ring 25 ms (WFTM) and 165 ms (Heroin)."
+basis = "Modes, noise bands, ring and growth with strength measured from recorded strokes (drum_fit.py): the bass drum and floor tom from a concert bass drum and a tom played with mallets, the snare from a snare drum played with sticks, wires on. Every third stroke is held out; held-out strokes sit 4.2 dB from the model per half-octave band over three time windows, for each drum"
+limits = "The bass drum is a concert one, tightened by 1.20, and the tom by 1.18, to sit near Maureen Tucker's drums on I'm Waiting for the Man and Heroin; that tuning and the loudness between the drums are choices. The bass drum and tom rest on eight and six strokes, two of each held out. Some of each recording room's early sound is in the noise levels."
+
+[[sets.sources]]
+creator = "Versilian Studios LLC and contributors"
+title = "Versilian Community Sample Library, Bass Drum 1 and Tom 1, mallets"
+url = "https://github.com/sgossner/VCSL"
+recording_terms = "CC0 1.0"
+relation = "Measurement/calibration; no waveform is bundled"
+
+[[sets.sources]]
+creator = "Versilian Studios LLC, with drummer Austin McMahon"
+title = "Virtuosity Drums, snare"
+url = "https://github.com/sfzinstruments/virtuosity_drums"
+recording_terms = "CC0 1.0"
+relation = "Measurement/calibration; no waveform is bundled"
 
 [[sets]]
 name = "Drum machines"
