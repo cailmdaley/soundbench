@@ -13,6 +13,7 @@ import unittest
 
 import mido
 import numpy as np
+import tomli_w
 from scipy.signal import find_peaks
 
 ROOT = Path(__file__).resolve().parents[1] / "soundbench"
@@ -369,10 +370,10 @@ class GuitarTests(unittest.TestCase):
         ring = render(strum(0, .5, p, c, strings=s, token=1), .6, config=c)[0]
         chuck = render(strum(0, .5, p, c, strings=s, token=1, muted=True), .6, config=c)[0]
         palm = render(strum(0, .5, p, c, strings=s, token=1, muted=.15), .6, config=c)[0]
-        late = slice(round(.25*48000), round(.45*48000))
-        level = lambda y: np.sqrt(np.mean(y[late]**2))
-        self.assertLess(level(chuck), level(palm))
-        self.assertLess(level(palm), .3*level(ring))
+        level = lambda y, a, b: np.sqrt(np.mean(y[round(a*48000):round(b*48000)]**2))
+        # While both can still be heard, choked strings are quieter than palm-muted ones.
+        self.assertLess(level(chuck, .05, .15), .7*level(palm, .05, .15))
+        self.assertLess(level(palm, .25, .45), .3*level(ring, .25, .45))
         with self.assertRaises(ValueError):
             strum(0, .5, p, c, strings=s, muted=3)
         chord = self.fixture((55, 59, 67))
@@ -392,6 +393,35 @@ class GuitarTests(unittest.TestCase):
             # The floor is the open strings' sympathetic ring, which no damp on string 4 reaches.
             self.assertLess(level(held+damp+slide), 1.05*level(held+damp))
             self.assertLess(level(held+damp), 1e-2*level(held))
+
+    def test_a_restruck_string_leaves_no_offset(self):
+        for c in self.configs:
+            y = render(note(0, 2, 64, 95, 1, 1)+note(.2, 2, 64, 90, 1, 2), 1, config=c)[0][round(.3*48000):round(.6*48000)]
+            self.assertLess(abs(np.mean(y)), .02*np.sqrt(np.mean(y**2)))
+
+    def test_the_hand_stays_over_one_place_on_the_string(self):
+        """Picked near a quarter of the open string, the twelfth fret is picked near its middle: weak even partials."""
+        c = copy.deepcopy(self.configs[0])
+        c['excitation'].update(position=.225, position_from='nut', pluck_comb=1., jitter=0.)
+        c['strings'].update(inharmonicity=[0.]*6)
+        def ratio(c, partial=2):
+            y = render(note(0, 1, 67, 95, 3, 1), 1, config=c)[0][4800:28800]
+            power = np.abs(np.fft.rfft(y*np.hanning(len(y)), 1 << 17))
+            at = lambda n: power[int(n*392*(1 << 17)/48000)-20:][:40].max()
+            return at(partial)/at(1)
+        nut = ratio(c)
+        c['excitation']['position_from'] = 'fret'
+        self.assertLess(nut, .5*ratio(c))
+        # A blunter pick at a quarter of the speaking length leaves some of the fourth partial.
+        c['excitation'].update(position=.25)
+        sharp = ratio(c, 4)
+        c['excitation'].update(pluck_comb=.5)
+        self.assertGreater(ratio(c, 4), 2*sharp)
+        for wrong in (dict(position_from='bridge'), dict(pluck_comb=1.2), dict(string_corner=[1.])):
+            path = Path(tempfile.mkdtemp())/'wrong.toml'
+            path.write_text(tomli_w.dumps({**c, 'excitation': {**c['excitation'], **wrong}}))
+            with self.assertRaises(ValueError):
+                load_config(path)
 
     def test_steel_partials_are_stretched_like_stiff_strings(self):
         def stretch(c, pitch=64, string=1, n=20):

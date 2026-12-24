@@ -40,12 +40,15 @@ def load_config(path=CONFIG):
     s.setdefault('max_bend_semitones', 0.)
     c['excitation'].setdefault('slide_noise', .002)
     c['excitation'].setdefault('contact_ms', 1.5)
+    c['excitation'].setdefault('string_corner', [1.]*len(s['open_midi']))
+    c['excitation'].setdefault('position_from', 'fret')
+    c['excitation'].setdefault('pluck_comb', 1.)
     c['excitation'].setdefault('restrike_keep', .5)
     if set(c) != {'engine', 'strings', 'excitation', 'body', 'bridge'}:
         raise ValueError('expected engine, strings, excitation, body, bridge tables')
     for table in c.values():
         for value in table.values():
-            if not np.all(np.isfinite(np.asarray(value, dtype=float))):
+            if not isinstance(value, str) and not np.all(np.isfinite(np.asarray(value, dtype=float))):
                 raise ValueError('parameters must be finite')
     e, s, x, b, bridge = (c[k] for k in ('engine', 'strings', 'excitation', 'body', 'bridge'))
     if e['sample_rate'] != 48000 or e['output_gain'] <= 0 or not 0 <= e['tail_seconds'] <= 10:
@@ -60,7 +63,7 @@ def load_config(path=CONFIG):
             raise ValueError(f'strings.{key} needs {count} values')
     if any(not 28 <= p <= 88 for p in s['open_midi']) or not 0 <= s['max_fret'] <= 24:
         raise ValueError('invalid string range')
-    if any(t <= 0 for t in s['t60']) or any(not 0 <= m <= .5 for m in s['loss_mix']) or any(not -.5 <= d <= 0 for d in s['dispersion']) or any(not 0 <= v <= 1e-4 for v in s['inharmonicity']):
+    if any(t <= 0 for t in s['t60']) or any(not 0 <= m <= .5 for m in s['loss_mix']) or any(not -.5 <= d <= 0 for d in s['dispersion']) or any(not 0 <= v <= 3e-4 for v in s['inharmonicity']):
         raise ValueError('invalid waveguide parameters')
     hz, times = np.array(s['decay_hz']), np.array(s['decay_t60'])
     if hz.ndim != 1 or len(hz) < 2 or hz[0] <= 0 or hz[-1] > 24000 or np.any(np.diff(hz) <= 0) or times.shape != (count, len(hz)) or np.any(times <= 0):
@@ -77,6 +80,8 @@ def load_config(path=CONFIG):
         raise ValueError('invalid pick contact')
     if not 0 < x['position'] < .5 or not 0 <= x['jitter'] < .5 or not 0 < x['pick_ms'] <= 5 or not 0 < x['lowpass_hz'] < 24000:
         raise ValueError('invalid excitation')
+    if np.shape(x['string_corner']) != (count,) or min(x['string_corner']) <= 0 or x['position_from'] not in ('fret', 'nut') or not 0 <= x['pluck_comb'] <= 1:
+        raise ValueError('invalid string corners, pluck position reference or pluck comb')
     if x['velocity_exponent'] <= 0 or x['velocity_corner_exponent'] < 0:
         raise ValueError('invalid velocity response')
     if not 0 <= x.get('course_delay_ms',0) <= 4 or not 0 <= x.get('course_position_spread',0) <= .08:
@@ -230,7 +235,9 @@ def render(events, seconds, owners=1, config=None, *, member_stems=False, excite
             row[9] = np.interp(np.log(f), np.log(s['release_hz']), s['release_t60'])
         kept.append(row)
     rows = np.asarray(kept, dtype=float).reshape(-1, 11)
-    nominal_positions = rows[:,8].copy()
+    # The hand stays over one place of the string, a larger share of it the higher the fret.
+    fret = rows[:, 4]-np.array(s['open_midi'])[rows[:, 2].astype(int)] if x['position_from'] == 'nut' else np.zeros(len(rows))
+    nominal_positions = np.where(rows[:, 8] > 0, rows[:, 8], np.minimum(x['position']*2**(fret/12), .45))
     crossing = x.get('course_delay_ms',0)
     spread = x.get('course_position_spread',0) if crossing else 0.
     pulses = np.zeros((len(rows), 512))
@@ -249,7 +256,7 @@ def render(events, seconds, owners=1, config=None, *, member_stems=False, excite
         if row[1] not in (0, 3, 4):
             continue
         rng = np.random.default_rng(np.random.SeedSequence([e['seed'], int(row[10]), int(row[2]), int(row[3])]))
-        row[8] = ((row[8] or x['position'])-spread/2)*rng.uniform(1-x['jitter'], 1+x['jitter'])
+        row[8] = (nominal_positions[i]-spread/2)*rng.uniform(1-x['jitter'], 1+x['jitter'])
         if not 0 < row[8] < .5:
             raise ValueError('pluck position must be between 0 and .5')
         hardness = int(row[9])
@@ -257,7 +264,7 @@ def render(events, seconds, owners=1, config=None, *, member_stems=False, excite
         pole = math.exp(-2/(sr*width/1000))
         pulse = (1-pole)*pole**np.arange(512)
         cutoff = x['lowpass_hz']*(.55 if hardness == 1 else 1.3 if hardness == 2 else 1)
-        cutoff = min(20000, cutoff*max(row[5]/127, .01)**x['velocity_corner_exponent'])
+        cutoff = min(20000, cutoff*x['string_corner'][int(row[2])]*max(row[5]/127, .01)**x['velocity_corner_exponent'])
         alpha = 1-math.exp(-2*math.pi*cutoff/sr)
         amplitude = (row[5]/127)**x['velocity_exponent']
         amplitude *= .3 if row[1] == 3 else .45 if row[1] == 4 else 1
@@ -273,7 +280,7 @@ def render(events, seconds, owners=1, config=None, *, member_stems=False, excite
         for i,row in enumerate(rows):
             if row[1] == 0:
                 rng = np.random.default_rng(np.random.SeedSequence([e['seed'],int(row[10]),int(row[2])+count,int(row[3])]))
-                secondary[i,8] = ((nominal_positions[i] or x['position'])+spread/2)*rng.uniform(1-x['jitter'],1+x['jitter'])
+                secondary[i,8] = (nominal_positions[i]+spread/2)*rng.uniform(1-x['jitter'],1+x['jitter'])
                 if not 0 < secondary[i,8] < .5:
                     raise ValueError('secondary pluck position must be between 0 and .5')
                 delay = round(sr*crossing/1000)
@@ -295,6 +302,20 @@ def render(events, seconds, owners=1, config=None, *, member_stems=False, excite
     order = np.argsort(rows[:, 0], kind='stable')
     rows, pulses = rows[order], pulses[order]
     opens = np.array(s['open_midi'], float)
+    if x['pluck_comb'] < 1:
+        # Part of the pluck runs to the bridge and returns inverted behind the rest, within one trip of the lowest string.
+        whole = np.zeros((len(pulses), int(sr/(440*2**((opens.min()-69)/12)))+64))
+        reach = min(pulses.shape[1], whole.shape[1])
+        for i, row in enumerate(rows):
+            if row[1] in (0, 3, 4):
+                period = sr/(440*2**((row[4]-69)/12))
+                late = max(1, int(row[8]*period))
+                whole[i, :reach] = pulses[i, :reach]
+                tail = min(reach, whole.shape[1]-late)
+                whole[i, late:late+tail] -= x['pluck_comb']*pulses[i, :tail]
+                # A string held at both ends has no motion at zero frequency; a level over one period holds only that.
+                whole[i, :round(period)] -= whole[i].sum()/round(period)
+        pulses = whole
     frequency, times = np.array(b['frequency_hz']), np.array(b['t60_seconds'])
     radii = np.exp(-np.log(1000)/(sr*times))
     angles = 2*np.pi*frequency/sr
@@ -310,7 +331,11 @@ def render(events, seconds, owners=1, config=None, *, member_stems=False, excite
         e['output_gain'], e['silence_threshold'],
         _bank(json.dumps(s, sort_keys=True)), _stages(json.dumps(s, sort_keys=True)),
         continuous=True, glide=1-math.exp(-1/(s['damping_glide_ms']*sr/1000)),
-        contact=round(x['contact_ms']*sr/1000), contact_keep=x['restrike_keep'])
+        contact=round(x['contact_ms']*sr/1000), contact_keep=x['restrike_keep'],
+        reflected=x['pluck_comb'] < 1)
+    # A body radiates no steady force, which a pick set down on a ringing string leaves at the bridge.
+    pole = math.exp(-2*math.pi*10/sr)
+    audio = lfilter([(1+pole)/2, -(1+pole)/2], [1, -pole], audio)
     return _output_guard(audio + slides*e['output_gain'], .85, .98)
 
 

@@ -34,9 +34,9 @@ def stretched(h, f0, stiffness):
     return h*f0*np.sqrt(1+stiffness*h*h)
 
 
-def locate(x, nominal, top_hz=6000):
-    """(f0, stiffness) from the peaks of the first second."""
-    seg = x[2400:2400+SR]
+def locate(x, nominal, top_hz=6000, seconds=1.0):
+    """(f0, stiffness) from the peaks of the first second, or of what there is of it."""
+    seg = x[2400:2400+int(min(seconds, 1.0)*SR)]
     size = 1 << 18
     db = 20*np.log10(np.abs(np.fft.rfft(seg*np.hanning(len(seg)), size))+1e-12)
     db = np.maximum(db-db.max(), -80)
@@ -78,7 +78,7 @@ def measure(x, nominal, partials=40, top_hz=8000, seconds=4.0):
     line run back to the pluck itself overstates partials that die at once.
     Partials with no such span are left out; `number` says which remain.
     """
-    f0, stiffness = locate(x, nominal)
+    f0, stiffness = locate(x, nominal, seconds=seconds-.05)
     x = x[:int(seconds*SR)]
     frames = 1+(len(x)-WINDOW)//HOP
     win = np.hanning(WINDOW)
