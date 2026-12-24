@@ -20,9 +20,17 @@ ROOT = Path(__file__).resolve().parents[2]
 # set them, with their accepted ranges (shared by both winds).
 XEREMIA_DEFAULTS = {"reed_turbulence": 0.4, "tremor_cents": 3.0, "repeat_cut_ms": 30.0, "radiation": 3.0,
                     "formant_hz": 2200.0, "formant_db": 9.0}
-FLABIOL_DEFAULTS = {"tremor_cents": 3.0}
+# `register_db` is loudness along the compass, as [MIDI pitch, dB] points; above
+# `tilt_hz` the tone (not the breath) falls 6 dB an octave, and 0 leaves it flat.
+# `speak_s` is the time constant with which a tongued note swells to full level.
+FLABIOL_DEFAULTS = {"tremor_cents": 3.0, "tremor_db": 0.0, "vibrato_db": 0.0,
+                    "air_low_hz": 1800, "air_high_hz": 14000, "tilt_hz": 0.0, "speak_s": 0.0,
+                    "register_db": []}
 WIND_RANGES = {"reed_turbulence": (0, .6), "tremor_cents": (0, 10), "repeat_cut_ms": (0, 80), "radiation": (0, 4),
-               "formant_hz": (1000, 4000), "formant_db": (0, 12)}
+               "formant_hz": (1000, 4000), "formant_db": (0, 12),
+               "tremor_db": (0, 4), "vibrato_db": (0, 6), "air_low_hz": (100, 4000),
+               "air_high_hz": (4100, 18000), "tilt_hz": (0, 20000),
+               "speak_s": (0, .1)}
 
 
 def load_config(instrument="flabiol", path=None):
@@ -42,7 +50,7 @@ def load_config(instrument="flabiol", path=None):
     if set(c) != required:
         raise ValueError(f"wind config keys must be {sorted(required)}")
     for key, value in c.items():
-        if key not in ("tuning_cents", "bore_correction", "pitch_range") and (not isinstance(value, (int, float)) or not math.isfinite(value)):
+        if key not in ("tuning_cents", "bore_correction", "pitch_range", "register_db") and (not isinstance(value, (int, float)) or not math.isfinite(value)):
             raise ValueError(f"invalid {key}")
     if c["sample_rate"] != 48000 or not isinstance(c["seed"], int) or c["seed"] < 0:
         raise ValueError("winds require 48 kHz and nonnegative integer seed")
@@ -55,7 +63,7 @@ def load_config(instrument="flabiol", path=None):
         raise ValueError("invalid wind pressure sensitivity or radiation noise")
     if not (0 < c["attack_s"] < 1 and 0 < c["release_s"] <= c["tail_seconds"] <= 5):
         raise ValueError("tail must contain positive attack/release")
-    if not (0 <= c["loss_pole"] < .95 and 0 < c["jet_ratio"] < 1 and .5 < c["delay_scale"] < 2):
+    if not (0 <= c["loss_pole"] < .95 and 0 < c["jet_ratio"] < 2 and .3 < c["delay_scale"] < 2):
         raise ValueError("invalid waveguide parameters")
     if not (0 < c["lowpass_hz"] < 20000 and 0 < c["pressure"] < 2 and 0 <= c["noise"] <= .3
             and 0 < c["output_gain"] <= 2 and 0 <= c["drone_gain"] <= 1 and 36 <= c["drone_pitch"] <= 60):
@@ -66,6 +74,10 @@ def load_config(instrument="flabiol", path=None):
     if (len(c['pitch_range']) != 2 or any(not isinstance(p,int) for p in c['pitch_range'])
             or not 48 <= c['pitch_range'][0] < c['pitch_range'][1] <= 100):
         raise ValueError('pitch_range must be two ordered MIDI pitches within 48..100')
+    points = c.get("register_db", [])
+    if any(len(q) != 2 or not all(math.isfinite(v) for v in q) or abs(q[1]) > 30 for q in points) or any(
+            a[0] >= b[0] for a, b in zip(points, points[1:])):
+        raise ValueError("register_db needs [pitch, dB] points of rising pitch within +/-30 dB")
     return c
 
 
@@ -241,6 +253,11 @@ def plan(rows, seconds, config, instrument, controls=(), details=False, track_id
         flutter = bag_tremor(n, sr, config["seed"], track_id)
         pressure *= 1 + config["tremor_cents"] / max(config["pressure_pitch_cents"], 1) * flutter
         cents += config["tremor_cents"] * flutter
+        if config.get("tremor_db"):
+            loud *= 10 ** (config["tremor_db"] * flutter / 20)
+    if instrument == "flabiol" and config.get("vibrato_db"):
+        # Breath vibrato swells the level together with the pitch.
+        loud *= 10 ** (config["vibrato_db"] * vib * np.sin(2*np.pi*config["vibrato_hz"]*t) / 20)
     if instrument == 'xeremia':
         # Ten-millisecond effort slew avoids gain steps on the running reed.
         alpha = -math.expm1(-1/(.01*sr))
@@ -379,15 +396,26 @@ def render(rows, seconds, config=None, instrument="flabiol", controls=(), track_
         drone = _reed(df, p*gate*c["pressure"], drone_noise, sr, .65, False, 1.0, drone_turbulence, c["radiation"])
         audio += c["drone_gain"]*drone
     audio = sosfilt(butter(3, c["lowpass_hz"], fs=sr, output="sos"), audio)
+    if instrument == "flabiol" and c["tilt_hz"]:
+        audio = sosfilt(butter(1, c["tilt_hz"], fs=sr, output="sos"), audio)
+    if instrument == "flabiol" and c["speak_s"]:
+        step = -math.expm1(-1/(c["speak_s"]*sr))
+        audio = audio*lfilter([step], [1, step-1], (p > .5).astype(float))
     # Turbulent flow at the exposed fipple/reed radiates outside the bore loop.
     # Keep its seed independent of the acoustic excitation's draws.
-    air = sosfilt(butter(2, [1800, 14000], btype="bandpass", fs=sr, output="sos"),
+    air_band = [c["air_low_hz"], c["air_high_hz"]] if instrument == "flabiol" else [1800, 14000]
+    air = sosfilt(butter(2, air_band, btype="bandpass", fs=sr, output="sos"),
                   wind_noise(rows, len(f), sr, c['seed'], track_id, 8171, normal=True))
-    # This fixed filter's noise-power gain at 48 kHz is about 0.52.
+    # The noise-power gain at 48 kHz of a band from 1.8 to 14 kHz is about 0.52.
     air /= np.sqrt(.52)
     if instrument == "flabiol":
         register = 1.45 + .35*np.clip(np.log2(sounding_f/frequency(74, c))/2, 0, 1)
         audio += air*p*loud*(c["breath_noise"]*register+c["chiff_noise"]*transient)
+        if c["register_db"]:
+            notes, levels = np.array(c["register_db"], float).T
+            level = np.interp(69+12*np.log2(sounding_f/440), notes, levels)
+            step = -math.expm1(-1/(.008*sr))
+            audio *= 10**(lfilter([step], [1, step-1], level, zi=[(1-step)*level[0]])[0]/20)
     else:
         audio += air*p*c["squawk_noise"]*transient
     # Written expression shapes radiated level; CC2 independently controls the bag/jet.

@@ -492,6 +492,19 @@ recording_terms = "CC0 1.0"
 relation = "Measurement/calibration; no waveform is bundled"
 
 [[sets]]
+name = "Recorder"
+files = ["flabiol/recorder.toml"]
+basis = "Bore, jet, radiated slope, loudness along the compass, breath, speech and waver are fitted by recorder_fit.py to a Baroque soprano recorder on 13 pitches (MIDI 72-96), and vibrato to an alto. Averaged over a sustained and a staccato take, harmonic levels are within 4.8 dB rms on three held-out pitches and 7.1 dB on the fitted ones; each fingering of the recorder colors its note by about 5 dB, which the model leaves out. Breath noise is within 3.6 dB per octave band."
+limits = "One player at one breath level, so how velocity changes the tone is a prior. The release is dry: the recorded decay is the room's."
+
+[[sets.sources]]
+creator = "Versilian Studios"
+title = "Versilian Community Sample Library (VCSL), Baroque Soprano Recorder and Baroque Alto Recorder"
+url = "https://github.com/sgossner/VCSL/tree/master/Aerophones/Edge-blown%20Aerophones"
+recording_terms = "CC0 1.0"
+relation = "Measurement/calibration; no waveform is bundled"
+
+[[sets]]
 name = "Mallorcan winds"
 files = [
     "flabiol/d.toml",

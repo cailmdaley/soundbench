@@ -14,6 +14,7 @@ from soundbench.scripts.winds_diagnose import pitch
 from soundbench.scripts.render_winds import midi_controls, selected_config, write_wav
 from soundbench.scripts.instrumentation import resolve_instruments
 from soundbench.scripts.model_dispatch import RENDERERS
+from soundbench.scripts.paths import preset_path
 
 
 def note(p=86, time=0, off=1, velocity=90):
@@ -54,6 +55,24 @@ class Winds(unittest.TestCase):
                 self.assertLess(abs(cents), 9, (inst,p,cents))
                 self.assertGreater(np.sqrt(np.mean(y[72000:96000]**2)), .01)
         print('compass max cents:', {k:max(map(abs,v)) for k,v in errors.items()})
+
+    def test_recorder_holds_every_note_and_matches_recorded_harmonics(self):
+        c = load_config('flabiol', preset_path('flabiol', 'recorder'))
+        # Harmonics 1-5 in dB of a recorded soprano recorder, averaged over its compass.
+        recorded, seen = [0, -35, -26, -42, -38], []
+        for p in range(72, 99):
+            hz = frequency(p, c)
+            for velocity, track in ((20, 0), (127, 2), (90, 1)):
+                y = render([note(p, off=1.2, velocity=velocity)], 1.3, c, 'flabiol', track_id=track)[9600:52800]
+                tone = (y*np.exp(-2j*np.pi*hz*np.arange(len(y))/48000)).reshape(-1, 480).mean(1)
+                cents = 1200*np.log2(1+np.diff(np.unwrap(np.angle(tone)))*100/2/np.pi/hz)
+                self.assertLess(np.abs(cents).max(), 25, (p, velocity))
+            s = np.abs(np.fft.rfft(y*np.hanning(len(y)), 1 << 17))
+            at = [round(hz*k*(1 << 17)/48000) for k in range(1, 6)]
+            seen.append([20*np.log10(s[i-40:i+41].max()) for i in at if i < len(s)-41])
+        off = np.mean([np.array(x)-x[0] for x in seen if len(x) == 5], 0)-recorded
+        # Each fingering of a recorder colors its note by about 5 dB.
+        self.assertLess(np.sqrt(np.mean(off[1:]**2)), 5, off)
 
     def test_drone_tuning(self):
         c = load_config('xeremia')
