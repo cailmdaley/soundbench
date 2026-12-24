@@ -38,7 +38,7 @@ The playing sheet under `references/` documents each instrument's controls and p
 | `trumpet` | 70 | `default`: open B-flat trumpet fitted to one player's sustained notes (VSCO 2 CE); `anechoic`: fitted to Iowa anechoic notes, brighter at every dynamic; `flugelhorn`: rounder and darker, fitted to one player's flugelhorn beside their trumpet; `harmon`: harmon-muted, mute fitted to VSCO 2 CE sustains | Unreviewed. Lip valve on an equivalent-cone bore; the mute is a radiation filter. |
 | `french-horn` | 60 | `default`: double horn, hand in the bell | Unreviewed. Fitted to VSCO 2 CE sustains. |
 | `trombone` | 53 | `default`: tenor trombone | Unreviewed. Fitted to VSCO 2 CE sustains; extrapolated above F4. |
-| `clarinet` | 60 | `default`: B-flat clarinet fitted to Iowa anechoic notes | Unreviewed. Beating reed, cylinder and register hole; no altissimo above C6. |
+| `clarinet` | 60 | `default`: B-flat clarinet in a room; `anechoic`: the same model fitted to anechoic notes | Unreviewed. Beating reed, cylinder and register hole; no altissimo above C6. |
 | `flute` | 72 | `default`: concert flute fitted to Iowa anechoic notes | Unreviewed. Jet-driven open pipe that overblows its first-octave fingerings. |
 | `skinpipe` | 60 | `default` | Invented: a reed pipe whose bell is a drum skin, with sympathetic string courses. Approved, on Era. |
 | `tambori` | 36 | `default` | Approved, on Era. An unfitted physical tabor. |

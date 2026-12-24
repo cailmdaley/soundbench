@@ -691,9 +691,24 @@ recording_terms = "CC BY 4.0"
 relation = "Harmonic levels of the same notes on both instruments; no waveform is bundled"
 
 [[sets]]
-name = "Chamber winds"
+name = "Clarinet"
 files = [
     "clarinet/default.toml",
+]
+basis = "Beating reed, cylinder and register hole, fitted (Sobol sweep and CMA-ES on the renderer's kernel) to the steady harmonic levels and relative loudness of one player's sustained notes at three dynamics, D3 to B-flat 5, with three pitches (F3, F4, F5) held out: level-weighted rms error per harmonic on held-out notes is 7.4 dB, against 11.3 dB for the anechoic preset on the same notes. The fit also scores how much each pitch brightens from soft to loud. Attack, release and slur times come from the anechoic fit."
+limits = "One player and one instrument in one room; the microphones' response is part of the fit. The recorded even harmonics in the low register are weaker still than the model's at soft dynamics."
+
+[[sets.sources]]
+creator = "Versilian Studios (Samuel Gossner)"
+title = "VSCO 2 Community Edition: clarinet sustains"
+url = "https://github.com/sgossner/VSCO-2-CE"
+recording_terms = "CC0 1.0"
+relation = "Measurement/calibration; no waveform is bundled"
+
+[[sets]]
+name = "Chamber winds"
+files = [
+    "clarinet/anechoic.toml",
     "flute/default.toml",
     "trumpet/anechoic.toml",
     "trumpet/harmon.toml",
