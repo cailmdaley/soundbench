@@ -21,12 +21,101 @@ CONFIG = preset_path('electric-bass')
 SR = 48000
 
 
+def _aperture_smooth(y, aperture_samples):
+    """Causal Gaussian magnetic polepiece spatial integration."""
+    sigma = 0.21233 * aperture_samples
+    if sigma < 0.25:
+        return y
+    radius = min(48, int(math.ceil(3.0 * sigma)))
+    grid = np.arange(-radius, radius + 1, dtype=np.float64)
+    kernel = np.exp(-0.5 * (grid / sigma) ** 2)
+    kernel /= kernel.sum()
+    return lfilter(kernel, [1.0], y)
+
+
+def _rlc_lowpass_sos(fc, q, sr=SR):
+    """Bilinear transform of a passive 2nd-order RLC magnetic pickup circuit."""
+    fc = float(np.clip(fc, 150.0, sr * 0.45))
+    q = float(np.clip(q, 0.4, 8.0))
+    w0 = 2.0 * math.pi * fc / sr
+    cw = math.cos(w0)
+    alpha = math.sin(w0) / (2.0 * q)
+    b0 = (1.0 - cw) / 2.0
+    b1 = 1.0 - cw
+    b2 = b0
+    a0 = 1.0 + alpha
+    a1 = -2.0 * cw
+    a2 = 1.0 - alpha
+    return np.array([[b0 / a0, b1 / a0, b2 / a0, 1.0, a1 / a0, a2 / a0]], dtype=np.float64)
+
+
+def _peaking_eq_sos(fc, q, gain_db, sr=SR):
+    """Audio EQ Cookbook 2nd-order peaking EQ (for bass cabinet porting resonance)."""
+    A = 10.0 ** (float(gain_db) / 40.0)
+    w0 = 2.0 * math.pi * float(fc) / sr
+    cw = math.cos(w0)
+    alpha = math.sin(w0) / (2.0 * float(q))
+    b0 = 1.0 + alpha * A
+    b1 = -2.0 * cw
+    b2 = 1.0 - alpha * A
+    a0 = 1.0 + alpha / A
+    a1 = -2.0 * cw
+    a2 = 1.0 - alpha / A
+    return np.array([[b0 / a0, b1 / a0, b2 / a0, 1.0, a1 / a0, a2 / a0]], dtype=np.float64)
+
+
+def _hollow_body(signal_2d, body_cfg, sr=SR):
+    """Parallel causal modal resonators for semi-hollow/hollow-body bass cavity & top."""
+    mix = float(body_cfg.get('mix', 0.0))
+    if mix <= 1e-9:
+        return np.zeros_like(signal_2d)
+    freqs = np.asarray(body_cfg['frequency_hz'], dtype=np.float64)
+    t60s = np.asarray(body_cfg['t60_seconds'], dtype=np.float64)
+    weights = np.asarray(body_cfg['weights'], dtype=np.float64)
+    w_norm = float(np.sum(np.abs(weights)))
+    if w_norm <= 1e-12:
+        return np.zeros_like(signal_2d)
+    weights = weights / w_norm
+    out = np.zeros_like(signal_2d)
+    for f, t60, w in zip(freqs, t60s, weights):
+        if abs(w) <= 1e-12:
+            continue
+        r = math.exp(-math.log(1000.0) / (sr * t60))
+        ang = 2.0 * math.pi * f / sr
+        b = (1.0 - r) * abs(1.0 - r * np.exp(-2j * ang))
+        out += w * lfilter([b], [1.0, -2.0 * r * math.cos(ang), r * r], signal_2d, axis=-1)
+    return mix * out
+
+
+def _pickup_circuit(y, p, sr=SR):
+    """Optional passive magnetic pickup RLC resonance + tone capacitor roll-off."""
+    if 'resonant_hz' not in p:
+        return y
+    tone = float(np.clip(p.get('tone', 1.0), 0.0, 1.0))
+    fr = float(p['resonant_hz'])
+    qr = float(p.get('resonant_q', 1.2))
+    eff_q = 0.65 + (qr - 0.65) * (tone ** 1.5)
+    eff_fr = fr * (0.72 + 0.28 * tone)
+    sos = _rlc_lowpass_sos(eff_fr, eff_q, sr=sr)
+    if tone < 0.98:
+        f_min = float(p.get('tone_min_hz', 320.0))
+        f_tone = f_min * (10000.0 / f_min) ** (tone / 0.98)
+        sos = np.vstack([sos, butter(1, min(f_tone, sr * 0.45), 'lowpass', fs=sr, output='sos')])
+    return sosfilt(sos, y, axis=-1)
+
+
 def load_config(path=CONFIG):
     c = read_preset(path)
-    if set(c) != {'engine', 'strings', 'excitation', 'pickup', 'amp'}:
-        raise ValueError('expected engine, strings, excitation, pickup, amp')
-    for table in c.values():
-        for v in table.values():
+    required = {'engine', 'strings', 'excitation', 'pickup', 'amp'}
+    allowed = required | {'body'}
+    if not required <= set(c) or not set(c) <= allowed:
+        raise ValueError('expected engine, strings, excitation, pickup, amp (and optional body)')
+    for tname, table in c.items():
+        for k, v in table.items():
+            if tname == 'excitation' and k == 'fractional_pluck' and isinstance(v, bool):
+                continue
+            if tname == 'pickup' and k == 'aperture_mode' and isinstance(v, str):
+                continue
             if not np.all(np.isfinite(np.asarray(v, dtype=float))):
                 raise ValueError('configuration must be finite')
     e, s, x, p, a = (c[k] for k in ('engine','strings','excitation','pickup','amp'))
@@ -39,12 +128,39 @@ def load_config(path=CONFIG):
         raise ValueError('invalid decay curve')
     if min(s['release_t60'], s['choke_t60'], s['pitch_smoothing_ms']) <= 0 or not -.5 <= s['dispersion'] <= 0:
         raise ValueError('invalid string damping/dispersion')
-    if not 0 < x['position'] < .5 or not 0 <= x['jitter'] < .2 or not 0 < x['finger_ms'] <= 5 or not 0 < x['pick_ms'] <= 5 or not 20 <= x['lowpass_hz'] < SR/2 or x['velocity_exponent'] <= 0 or not 0 <= x['noise'] <= .1:
+    if 'dispersion_stages' in s:
+        st = np.asarray(s['dispersion_stages'], dtype=float)
+        if st.shape != (4, 3) or np.any(st < -0.98) or np.any(st > 0.0):
+            raise ValueError('invalid dispersion_stages')
+    if not 0 < x['position'] < .5 or not 0 <= x['jitter'] < .2 or not 0 < x['finger_ms'] <= 8 or not 0 < x['pick_ms'] <= 5 or not 20 <= x['lowpass_hz'] < SR/2 or x['velocity_exponent'] <= 0 or not 0 <= x['noise'] <= .1:
         raise ValueError('invalid excitation')
-    if not (len(p['position']) == len(p['weight']) == len(p['aperture'])) or not len(p['position']) or any(not 0 < q < .5 for q in p['position']) or any(not 0 < q < .1 for q in p['aperture']) or min(p['weight']) < 0 or sum(p['weight']) <= 0:
+    if x.get('velocity_corner_exponent', 0.0) < 0:
+        raise ValueError('invalid velocity_corner_exponent')
+    if not 0 <= x.get('thump_gain', 0.0) <= 1.0 or not 25 <= x.get('thump_hz', 85.0) <= 350 or not 2 <= x.get('thump_ms', 18.0) <= 100:
+        raise ValueError('invalid excitation thump')
+    if not (len(p['position']) == len(p['weight']) == len(p['aperture'])) or not len(p['position']) or any(not 0 < q < .5 for q in p['position']) or any(not 0 < q < .15 for q in p['aperture']) or min(p['weight']) < 0 or sum(p['weight']) <= 0:
         raise ValueError('invalid pickup')
+    if p.get('aperture_mode', 'boxcar') not in ('boxcar', 'gaussian'):
+        raise ValueError('invalid pickup aperture_mode')
+    if 'resonant_hz' in p:
+        if not 150.0 <= p['resonant_hz'] <= 14000.0 or not 0.4 <= p.get('resonant_q', 1.2) <= 6.0 or not 0.0 <= p.get('tone', 1.0) <= 1.0 or not 80.0 <= p.get('tone_min_hz', 320.0) <= 4000.0:
+            raise ValueError('invalid pickup RLC/tone')
+    if 'body' in c:
+        b = c['body']
+        if not 0.0 <= b.get('mix', 0.0) <= 2.0:
+            raise ValueError('invalid body mix')
+        if b.get('mix', 0.0) > 0.0:
+            if not (len(b['frequency_hz']) == len(b['t60_seconds']) == len(b['weights'])) or not len(b['weights']):
+                raise ValueError('invalid body modes')
+            if any(not 20 < f < 12000 for f in b['frequency_hz']) or any(not 0 < t <= 0.5 for t in b['t60_seconds']) or sum(abs(w) for w in b['weights']) <= 0:
+                raise ValueError('invalid body mode parameters')
     if a['input_gain'] <= 0 or not 0 <= a['drive'] <= 20 or not 20 <= a['cab_hz'] < 20000 or not 1 <= a['compressor_ratio'] <= 20 or not -80 <= a['compressor_threshold_db'] <= 0 or min(a['attack_ms'],a['release_ms']) <= 0:
         raise ValueError('invalid amp')
+    if not -0.5 <= a.get('asymmetry', 0.0) <= 0.5 or not 15 <= a.get('highpass_hz', 28.0) <= 120:
+        raise ValueError('invalid amp asymmetry/highpass')
+    if abs(a.get('cab_resonance_db', 0.0)) > 0:
+        if not 35 <= a.get('cab_resonance_hz', 85.0) <= 350 or not 0.4 <= a.get('cab_resonance_q', 1.1) <= 5.0 or not -12 <= a['cab_resonance_db'] <= 12:
+            raise ValueError('invalid amp cab_resonance')
     return c
 
 
@@ -92,15 +208,26 @@ def amp_stage(y, config):
     mono = y.ndim == 1
     y = np.atleast_2d(y)
     samples = y.shape[1]
+    asym = float(a.get('asymmetry', 0.0))
     # Oversampling puts most new saturation harmonics below the output Nyquist.
     if a['drive'] > 0:
         z = resample_poly(y, 4, 1, axis=1)
         drive = a['drive']; total = z.sum(axis=0)
         gain = np.ones_like(total)
         nonzero = abs(total) > 1e-20
-        gain[nonzero] = np.tanh(drive*total[nonzero])/(drive*total[nonzero])
+        if asym == 0.0:
+            gain[nonzero] = np.tanh(drive*total[nonzero])/(drive*total[nonzero])
+        else:
+            # Gentle even-harmonic tube warmth with exact zero-bias DC offset removal
+            # via multiplicative gain attribution (preserves linear stem summation).
+            u = drive * total[nonzero]
+            shaped = (np.tanh(u + asym) - math.tanh(asym)) / (1.0 - math.tanh(asym) ** 2)
+            gain[nonzero] = shaped / u
         y = resample_poly(z*gain, 1, 4, axis=1)[:,:samples]
-    y = sosfilt(butter(2, 28, 'highpass', fs=SR, output='sos'), y, axis=1)
+    hp_hz = float(a.get('highpass_hz', 28.0))
+    y = sosfilt(butter(2, hp_hz, 'highpass', fs=SR, output='sos'), y, axis=1)
+    if abs(a.get('cab_resonance_db', 0.0)) > 1e-9:
+        y = sosfilt(_peaking_eq_sos(a.get('cab_resonance_hz', 85.0), a.get('cab_resonance_q', 1.1), a['cab_resonance_db'], SR), y, axis=1)
     y = sosfilt(butter(2, a['cab_hz'], fs=SR, output='sos'), y, axis=1)
     if a['compressor_ratio'] > 1:
         gain = _compress_gains(y.sum(axis=0), 10**(a['compressor_threshold_db']/20), a['compressor_ratio'],
@@ -133,10 +260,15 @@ def render(events, seconds, owners=1, config=None):
             raise ValueError('attack hardness is 0 finger / 1 pick')
     rows = rows[np.argsort(rows[:,0],kind='stable')]
     s,x,e = c['strings'], c['excitation'], c['engine']
+    v_corner_exp = float(x.get('velocity_corner_exponent', 0.0))
+    thump_gain = float(x.get('thump_gain', 0.0))
+    thump_hz = float(x.get('thump_hz', 85.0))
+    thump_ms = float(x.get('thump_ms', 18.0))
     expanded, pulses, noises = [], [], np.zeros((owners*4,round(seconds*SR)))
+    thumps = np.zeros((owners, round(seconds*SR))) if thump_gain > 0 else None
     for r in rows:
         r = r.copy()
-        lane = int(r[2]); owner = int(r[3])*4+lane
+        lane = int(r[2]); raw_owner = int(r[3]); owner = raw_owner*4+lane
         r[3] = owner
         pulse = np.zeros(512)
         if r[1] in (0,3,4,6,7):
@@ -150,6 +282,8 @@ def render(events, seconds, owners=1, config=None):
             amp = (r[5]/127)**x['velocity_exponent']
             amp *= .28 if kind == 3 else .4 if kind == 4 else .16 if kind == 6 else 1.
             cutoff = x['lowpass_hz']*(1.8 if r[9] else 1.)
+            if v_corner_exp > 0.0:
+                cutoff *= (max(r[5], 1.0)/127.0)**v_corner_exp
             alpha = 1-math.exp(-2*math.pi*min(cutoff,20000)/SR)
             pulse = amp*lfilter([alpha],[1,-(1-alpha)], (1-pole)*pole**np.arange(512))
             length = 960 if kind == 6 else 192
@@ -158,6 +292,15 @@ def render(events, seconds, owners=1, config=None):
             on = int(r[0]); end = min(noises.shape[1],on+length)
             if end > on:
                 noises[owner,on:end] += burst[:end-on]*x['noise']*amp*(5 if kind == 6 else 1)
+            if thumps is not None and kind in (0, 7):
+                tlen = min(round(thump_ms * 6.0 * SR / 1000.0), thumps.shape[1] - on)
+                if tlen > 0:
+                    tt = np.arange(tlen, dtype=np.float64) / SR
+                    tau = thump_ms / 1000.0
+                    # Damped thumb/felt-pick low-body knock (starts at 0, blooms in ~2 ms)
+                    th = np.sin(2.0 * math.pi * thump_hz * tt) * (1.0 - np.exp(-tt / 0.0025)) * np.exp(-tt / tau)
+                    th /= max(np.sqrt(np.sum(th * th)), 1e-12)
+                    thumps[raw_owner, on:on+tlen] += th * thump_gain * amp
             if kind in (6,7):
                 r[1] = 0
                 damp = r.copy(); damp[0] += round((.006 if kind == 6 else .025)*SR)
@@ -169,14 +312,17 @@ def render(events, seconds, owners=1, config=None):
     rows = np.array(expanded,float).reshape(-1,11)
     pulses = np.array(pulses,float).reshape(-1,512)
     order = np.argsort(rows[:,0],kind='stable'); rows,pulses = rows[order],pulses[order]
+    stages = np.asarray(s['dispersion_stages'], dtype=float) if 'dispersion_stages' in s else np.zeros((4,3))
+    frac_pluck = bool(x.get('fractional_pluck', False))
     audio = _render(rows,pulses,round(seconds*SR),owners*4,SR,np.array(s['open_midi'],float),
         np.full(4,4.),np.zeros(4),np.full(4,s['dispersion']),s['release_t60'],s['choke_t60'],
         1-math.exp(-1/(s['pitch_smoothing_ms']*SR/1000)),0.,0.,
         np.zeros(0),np.zeros(0),np.zeros(0),np.zeros(0),0.,1.,1.,1e-18,
-        _bank(json.dumps(s,sort_keys=True)),np.zeros((4,3)))
+        _bank(json.dumps(s,sort_keys=True)),stages,fractional_pluck=frac_pluck)
     audio += noises
     out = np.zeros((owners,audio.shape[1]))
     p = c['pickup']
+    ap_mode = p.get('aperture_mode', 'boxcar')
     for owner in range(owners):
         for lane in range(4):
             y = audio[owner*4+lane]
@@ -192,9 +338,21 @@ def render(events, seconds, owners=1, config=None):
                     delayed[integer:] += (1-fraction)*y[:len(y)-integer]
                 if integer+1 < len(y):
                     delayed[integer+1:] += fraction*y[:len(y)-integer-1]
-                width = max(1,round(aperture*period))
-                pickup += weight*lfilter(np.ones(width)/width,[1],y-delayed)
+                diff = y - delayed
+                if ap_mode == 'gaussian':
+                    pickup += weight*_aperture_smooth(diff, aperture*period)
+                else:
+                    width = max(1,round(aperture*period))
+                    pickup += weight*lfilter(np.ones(width)/width,[1],diff)
             out[owner] += pickup/sum(p['weight'])
+    if 'resonant_hz' in p:
+        out = _pickup_circuit(out, p, SR)
+    if 'body' in c and c['body'].get('mix', 0.0) > 0.0:
+        # Bridge force sum per owner drives parallel hollow-body cavity & wood plate modes.
+        bridge_sum = audio.reshape(owners, 4, -1).sum(axis=1)
+        out = out + _hollow_body(bridge_sum, c['body'], SR)
+    if thumps is not None:
+        out = out + thumps
     out = amp_stage(out*c['amp']['input_gain'],c)*e['output_gain']
     return _output_guard(out,.85,.98)
 

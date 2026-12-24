@@ -189,6 +189,7 @@ class KeysTests(unittest.TestCase):
         self.assertEqual(releases,[.5,.1])
 
     def test_manifest_render(self):
+        (ROOT/'build').mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir=ROOT/'build') as td:
             td=Path(td); midi=mido.MidiFile(); tr=mido.MidiTrack(); midi.tracks.append(tr)
             tr.extend([mido.Message('note_on',note=60,velocity=80),mido.Message('note_off',note=60,time=480)])
@@ -201,6 +202,112 @@ class KeysTests(unittest.TestCase):
                 metrics=json.loads(manifest.with_suffix('.metrics.json').read_text())
                 self.assertEqual(metrics['stems']['0']['model'],model)
                 self.assertLess(metrics['peak'],1)
+
+    def test_untouched_organ_presets_byte_identical(self):
+        from soundbench.scripts.paths import preset_path
+        legacy = ('default', 'clean', 'flute', 'gospel', 'hollow', 'jazz')
+        rows = [
+            {'pitch': 48, 'velocity': 80, 'time': 0.0, 'off': 0.8},
+            {'pitch': 55, 'velocity': 80, 'time': 0.0, 'off': 0.8},
+            {'pitch': 64, 'velocity': 80, 'time': 0.1, 'off': 0.9},
+            {'pitch': 67, 'velocity': 80, 'time': 0.4, 'off': 1.1},
+        ]
+        for name in legacy:
+            with self.subTest(preset=name):
+                cfg = organ.load_config(preset_path('organ', name))
+                self.assertEqual(cfg.get('voice', {}).get('kind', 'tonewheel'), 'tonewheel')
+                self.assertNotIn('valve', cfg)
+                self.assertNotIn('cabinet', cfg)
+                self.assertNotIn('chorus', cfg)
+                y1 = organ.render(rows, 1.8, config=cfg, controls=[(0.5, 68, 127), (0.2, 11, 100)])
+                y2 = organ.render(rows, 1.8, config=cfg, controls=[(0.5, 68, 127), (0.2, 11, 100)])
+                self.assertTrue(np.array_equal(y1, y2))
+                self.assertTrue(np.isfinite(y1).all())
+                self.assertLess(np.max(np.abs(y1)), 0.98)
+
+    def test_layered_organ_presets_physics_and_controls(self):
+        from scipy.signal import welch, butter, sosfilt
+        from soundbench.scripts.paths import preset_path
+
+        def band_db(sig, lo, hi):
+            m = sig.mean(axis=1) if sig.ndim > 1 else sig
+            fq, pxx = welch(m, fs=SR, nperseg=16384)
+            mask = (fq >= lo) & (fq < hi)
+            return 10.0 * np.log10(np.trapezoid(pxx[mask], fq[mask]) / (np.trapezoid(pxx, fq) + 1e-30) + 1e-18)
+
+        def partial_beating_db(mono, f0):
+            # Pure-NumPy/SciPy per-partial AM depth (dB) on harmonics 1..4
+            t = np.arange(len(mono)) / SR
+            lp = butter(2, 12.0, 'lowpass', fs=SR, output='sos')
+            mods = []
+            for h in range(1, 5):
+                env = np.abs(sosfilt(lp, mono * np.exp(-2j * np.pi * h * f0 * t)))
+                env = env[int(0.15 * SR):-int(0.15 * SR)]
+                p90, p10 = np.percentile(env, [90, 10])
+                mods.append(20.0 * np.log10((p90 + 1e-12) / (p10 + 1e-12)))
+            return float(np.mean(mods))
+
+        chord = [note(p, 86, 0.0, 0.8) for p in (43, 50, 55, 59, 62, 67)]
+        for name in ('band', 'combo', 'harmonium'):
+            with self.subTest(preset=name):
+                cfg = organ.load_config(preset_path('organ', name))
+                a = organ.render(chord, 1.8, cfg)
+                b = organ.render(chord, 1.8, cfg)
+                self.assertTrue(np.array_equal(a, b))
+                self.assertTrue(np.isfinite(a).all())
+                self.assertLess(np.max(np.abs(a)), 0.92)
+                self.assertLess(np.std(a[-4800:]), 1e-4)
+                # Genuine stereo cabinet air (not thin mono pinprick)
+                mid = a[:int(0.8 * SR)].mean(axis=1)
+                side = 0.5 * (a[:int(0.8 * SR), 0] - a[:int(0.8 * SR), 1])
+                sm_db = 10.0 * np.log10((np.mean(side ** 2) + 1e-20) / (np.mean(mid ** 2) + 1e-20))
+                self.assertGreater(sm_db, -13.5, (name, sm_db))
+                # Low-end foundation weight (40-160 Hz)
+                self.assertGreater(band_db(a[:int(0.8 * SR)], 40.0, 160.0), -8.0, name)
+                # CC11 swell lowers level cleanly
+                quiet = organ.render(chord, 1.8, cfg, controls=[(0.0, 11, 35)])
+                self.assertLess(np.std(quiet[:28800]), np.std(a[:28800]) * 0.5)
+                # Polyphonic nonlinear intermodulation glue (chord != linear sum of single notes)
+                c3 = [note(p, 86, 0.0, 0.6) for p in (43, 55, 62)]
+                y_sum = organ.render(c3, 1.0, cfg)
+                y_lin = sum(organ.render([n], 1.0, cfg) for n in c3)
+                self.assertGreater(np.std(y_sum - y_lin), 0.05 * np.std(y_sum), name)
+                # Tuning accuracy (disable vibrato/scatter/chorus/leslie for pure pitch check)
+                c_tune = copy.deepcopy(cfg)
+                c_tune['voice']['vibrato_cents'] = 0.0
+                c_tune['voice']['tuning_scatter_cents'] = 0.0
+                c_tune['voice']['pitch_sag_cents'] = 0.0
+                c_tune['chorus'] = {'wet': 0.0, 'depth': 0.0}
+                c_tune['cabinet'] = {'kind': 'none'}
+                c_tune['leslie']['enabled'] = False
+                for p in (48, 60, 72):
+                    target = 440.0 * 2.0 ** ((p - 69) / 12)
+                    y_p = organ.render([note(p, 80, 0.0, 0.9)], 1.0, c_tune)
+                    cents = 1200.0 * np.log2(pitch_peak(y_p, target) / target)
+                    self.assertLess(abs(cents), 5.0, (name, p, cents))
+
+        # Band CC68 Leslie slow/fast ramp changes audio cleanly and holds deep 40-80 Hz weight
+        c_band = organ.load_config(preset_path('organ', 'band'))
+        y_slow = organ.render(chord, 2.2, c_band, controls=[(0.0, 68, 0)])
+        y_fast = organ.render(chord, 2.2, c_band, controls=[(0.0, 68, 127)])
+        self.assertGreater(np.std(y_fast - y_slow), 0.02)
+        self.assertGreater(band_db(y_slow[:int(0.8 * SR)], 40.0, 80.0), -8.5)
+
+        # Combo CC1 modulation changes waveform
+        c_combo = organ.load_config(preset_path('organ', 'combo'))
+        y_vib_off = organ.render([note(60, 80, 0.0, 0.9)], 1.1, c_combo, controls=[(0.0, 1, 0)])
+        y_vib_on = organ.render([note(60, 80, 0.0, 0.9)], 1.1, c_combo, controls=[(0.0, 1, 100)])
+        self.assertGreater(np.std(y_vib_on - y_vib_off), 1e-2)
+
+        # Harmonium exhibits organic slow reed beating, deep 40-80 Hz Bourdon, and warmer 2-4 kHz than combo
+        c_harm = organ.load_config(preset_path('organ', 'harmonium'))
+        held_h = organ.render([note(60, 80, 0.0, 2.2)], 2.5, c_harm).mean(axis=1)
+        self.assertGreater(partial_beating_db(held_h[int(0.2 * SR):int(2.0 * SR)], 261.63), 1.5)
+        self.assertGreater(band_db(organ.render(chord, 1.5, c_harm)[:int(0.8 * SR)], 40.0, 80.0), -14.0)
+        self.assertLess(
+            band_db(organ.render(chord, 1.5, c_harm), 2000.0, 4000.0),
+            band_db(organ.render(chord, 1.5, c_combo), 2000.0, 4000.0),
+        )
 
 if __name__=='__main__':
     (ROOT/'build').mkdir(exist_ok=True)

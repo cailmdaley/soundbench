@@ -5,6 +5,7 @@
 # ///
 """Audio-domain tuning, damping, gestures, controller and routing invariants."""
 import copy
+import platform
 from pathlib import Path
 import sys
 import tempfile
@@ -163,6 +164,74 @@ class BassTests(unittest.TestCase):
         m=mido.MidiFile();t=mido.MidiTrack();m.tracks.append(t)
         t.extend([mido.Message('control_change',control=68,value=127),mido.Message('note_on',note=40,velocity=90)])
         with self.assertRaises(ValueError):schedule(m,[0],self.c)
+
+    @unittest.skipUnless(platform.machine() == 'arm64', 'the digests are of arm64 renders; other CPUs round differently')
+    def test_untouched_presets_byte_identical(self):
+        import hashlib
+        from soundbench.scripts.paths import preset_path
+        expected = {
+            'default': 'dd1f80b5a8dc2402961c6d728c75d39384c25880733139229d01b186485b0401',
+            'round': 'd5a75ca2f6a6d4beef2ac9d5a63e7bd08d6a4ea4675e832c73646e0c08d79e7f',
+            'warm': 'ac0110a8ff848ffdbfa990bbe54b7f81058bcfe6b379c9d64b51d62365156e48',
+        }
+        for name, want in expected.items():
+            with self.subTest(preset=name):
+                c = load_config(preset_path('electric-bass', name))
+                rows = (note(0.0, 0.5, 28, 95, 4, 0)
+                        + note(0.6, 1.1, 35, 85, 3, 1)
+                        + note(1.2, 1.7, 43, 105, 1, 2, hardness=1)
+                        + note(1.8, 2.2, 40, 80, 3, 3, kind=7))
+                y = render(rows, 2.8, config=c)
+                got = hashlib.sha256(np.ascontiguousarray(y).tobytes()).hexdigest()
+                self.assertEqual(got, want)
+
+    def test_flatwound_preset_physics_and_invariants(self):
+        from scipy.signal import welch
+        from soundbench.scripts.paths import preset_path
+        c = load_config(preset_path('electric-bass', 'flatwound'))
+        # 1. Tuning across full compass
+        for p in (28, 33, 38, 43, 48, 55, 64):
+            with self.subTest(pitch=p):
+                s = assign_string(p, c) + 1
+                y = render(note(0, 0.7, p, 92, s, 0), 1.0, config=c)[0]
+                f = pitch_hz(y)
+                target = 440 * 2 ** ((p - 69) / 12)
+                harmonic = max(1, round(f / target))
+                self.assertLess(abs(1200 * np.log2(f / harmonic / target)), 6)
+        # 2. Velocity continuity & brighter centroid at high velocity
+        levels, centroids = [], []
+        for v in (40, 64, 88, 112):
+            y = render(note(0, 0.35, 36, v, 3, 0), 0.5, config=c)[0]
+            levels.append(float(np.sqrt(np.mean(y * y))))
+            fq, pxx = welch(y, fs=SR, nperseg=4096)
+            m = (fq >= 40) & (fq <= 4000)
+            centroids.append(float(np.trapezoid(fq[m] * pxx[m], fq[m]) / (np.trapezoid(pxx[m], fq[m]) + 1e-30)))
+        self.assertTrue(np.all(np.diff(levels) > 0))
+        self.assertGreater(centroids[-1], centroids[0] * 1.1)
+        # 3. Shared-amp source attribution and post-amp output gain linearity
+        c_lin = copy.deepcopy(c)
+        c_lin['excitation'].update(jitter=0.0, noise=0.0)
+        c_lin['engine']['output_gain'] = 0.25
+        rows = note(0, 0.4, 40, 96, 3, 0, owner=0) + note(0, 0.4, 43, 96, 1, 1, owner=1)
+        split = render(rows, 0.6, owners=2, config=c_lin)
+        combined = [r.copy() for r in rows]
+        for r in combined:
+            r[3] = 0
+        joint = render(combined, 0.6, owners=1, config=c_lin)
+        np.testing.assert_allclose(split.sum(axis=0), joint[0], atol=1e-11)
+        # 4. Rich 40-125 Hz fundamental warmth on walking line & zero clipping
+        walk = []
+        for i, p in enumerate((28, 31, 33, 35, 36, 33, 31, 28)):
+            walk += note(i * 0.48, i * 0.48 + 0.40, p, 94, assign_string(p, c) + 1, i)
+        y_flat = render(walk, 4.6, config=c)[0]
+        y_def = render(walk, 4.6, config=self.c)[0]
+        self.assertTrue(np.isfinite(y_flat).all())
+        self.assertLess(np.max(np.abs(y_flat)), 0.90)
+        def low_band_db(sig):
+            fq, pxx = welch(sig, fs=SR, nperseg=8192)
+            m = (fq >= 40) & (fq < 125)
+            return 10 * np.log10(np.trapezoid(pxx[m], fq[m]) / (np.trapezoid(pxx, fq) + 1e-30) + 1e-18)
+        self.assertGreater(low_band_db(y_flat), low_band_db(y_def))
 
 
 if __name__=='__main__':unittest.main()
