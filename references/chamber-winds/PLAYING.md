@@ -52,7 +52,7 @@ Even with CC1 at 0 a player's breath is never perfectly still: `tremor_cents` (a
 | --- | --- |
 | `trumpet/default` | Open B-flat trumpet fitted to one player's sustained notes, soft and loud, a few feet away in a room: round when soft, brassy when pushed. |
 | `trumpet/anechoic` | Open B-flat trumpet fitted to anechoic notes at pp, mf and ff: close and bright at every dynamic. |
-| `trumpet/flugelhorn` | Wider, conical bore and deep cup: lower bell cutoff, little wave steepening, darker than the trumpet at every dynamic. Hand-set from the fitted trumpet; no flugelhorn recording was available to fit. |
+| `trumpet/flugelhorn` | Wider, conical bore and deep cup: lower bell cutoff, little wave steepening, darker than the trumpet at every dynamic. Fitted to how one player's flugelhorn differs from their trumpet. |
 | `french-horn/default` | Double horn with the hand in the bell, fitted to sustained notes at up to four dynamics. Low notes at soft dynamics take a tenth of a second to bloom. |
 | `trombone/default` | Tenor trombone fitted to sustained notes at three dynamics; above F4 = 65 the fit is extrapolated. |
 | `trumpet/harmon` | A harmon mute in the bell: its transmission peaks and troughs, fitted to recorded harmon-muted sustains. Nasal, close, quiet. |
