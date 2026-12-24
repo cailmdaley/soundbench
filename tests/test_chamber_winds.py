@@ -1,4 +1,4 @@
-"""Trumpet, clarinet and flute: every note speaks, dynamics, gestures and ownership."""
+"""Brass, clarinet and flute: every note speaks, dynamics, gestures and ownership."""
 import numpy as np
 import pytest
 from soundbench.api import presets
@@ -124,7 +124,8 @@ def test_slur_keeps_sounding_and_tongue_parts(instrument):
     slurred = play(instrument, [note(p, length=.62), note(p+2, start=.65)], c)
     held = play(instrument, [note(p, length=.58), note(p+2, start=.6+.05)], c,
                 controls=[dict(time=0, control=68, value=127)])
-    tongued = play(instrument, [note(p, length=.5), note(p+2, start=.65)], c)
+    # A brass bore rings on after the breath stops, as the recorded horns do.
+    tongued = play(instrument, [note(p, length=.35 if instrument in cw.BRASS else .5), note(p+2, start=.65)], c)
     assert env(slurred).min() > env(slurred).max() - 12
     assert env(held).min() > env(held).max() - 12
     assert env(tongued).min() < env(tongued).max() - 25
@@ -137,7 +138,7 @@ def test_last_onset_owns_the_instrument(instrument):
     p = low + 10
     a = play(instrument, [note(p, length=1.0), note(p+5, start=.5, length=.3)], c, 1.6)
     seg = a[int(.6*SR):int(.8*SR)]
-    f = note_features(seg, SR, cw.frequency(p+5, c))
+    f = note_features(seg, SR, 440*2**((p+5-69)/12))
     assert f is not None and abs(f["cents"]) < 25
     with pytest.raises(ValueError):
         play(instrument, [note(p), note(p+4)], c)
@@ -166,6 +167,44 @@ def test_trumpet_slots_onto_the_harmonics():
     assert np.median(np.abs(np.array(vals) - np.round(vals))) < .15
     assert max(np.diff(vals)) > .7
     assert len(set(partials)) >= 4, f"expected discrete jumps across >=4 partials, got {partials}"
+
+
+def test_brass_fingerings_use_the_real_sides():
+    """Every note of a brass compass is a partial of a side lowered by at most six semitones."""
+    assert cw.fingering("french-horn", 53)[0] == 3 and cw.fingering("french-horn", 52)[0] == 4
+    assert cw.fingering("trombone", 40)[0] == 2
+    for name in cw.BRASS:
+        low, high = config(name)["compass"]
+        for pitch in range(low, high+1):
+            k, bore = cw.fingering(name, pitch)
+            assert k != 7 and any(-.5 <= pedal - bore <= 6.5 for pedal, _, _ in cw.BRASS_SIDES[name])
+    with pytest.raises(ValueError):
+        cw.fingering("trombone", 39)
+
+
+def test_brass_ranks_dark_to_bright():
+    """At one pitch and velocity: flugelhorn and French horn are darker than the trumpet."""
+    def brightness(name, preset="default"):
+        f = note_features(play(name, [note(65, 72, length=1.1)], config(name, preset), 1.4), SR, 440*2**(-4/12))
+        power = 10**(np.array(f["harmonics"])/10)
+        return float((power*np.arange(1, len(power)+1)).sum()/power.sum())
+    trumpet = brightness("trumpet")
+    assert brightness("trumpet", "flugelhorn") < trumpet
+    assert brightness("french-horn") < trumpet
+
+
+def test_brass_fit_model_matches_the_renderer():
+    """The batch fitter's filters and kernel reproduce the renderer's steady harmonics."""
+    from soundbench.scripts.models.chamber_fit import brass_fit as bf
+    c = config("trombone")
+    flat = {**{k: c[k] for k in bf.SPACE if "." not in k}, "pressure.0": c["pressure"][0], "pressure.1": c["pressure"][1],
+            **{f"resonance.{i}": v for i, v in enumerate(c["resonance"])}}
+    x = np.array([np.log(flat[k]) if log else flat[k] for k, (_, _, log) in bf.SPACE.items()])
+    audio = play("trombone", [note(58, 72, length=1.1)], dict(c, noise=.01, breath_noise=0.0), 1.4)
+    f = note_features(audio, SR, bf.hertz(58))
+    power = bf.harmonic_power(audio[SR//2:SR], f["f0"])
+    own = dict(pitch=58, velocity=72, harmonics=10*np.log10(power/power.sum()), level=-20.0)
+    assert bf.losses(x[None], [own], "trombone")[0] < 9  # a 3 dB rms difference
 
 
 def test_clarinet_register_break_and_odd_harmonics():
@@ -245,6 +284,8 @@ def test_wind_optional_physics_and_gesture_validation(tmp_path):
         ({"bore_lp_pole": 1.1}, "bore_lp_pole"),
         ({"bell_highpass": "false"}, "bell_highpass"),
         ({"lip_rest": -0.1}, "lip_rest"),
+        ({"radiation_hz": 0}, "radiation_hz"),
+        ({"resonance": [500.0, 6.0]}, "resonance"),
         ({"gesture": {"unknown_key": 0.5}}, "unknown wind gesture keys"),
         ({"gesture": {"attack_curve": -1.0}}, "gesture.attack_curve"),
     ]:

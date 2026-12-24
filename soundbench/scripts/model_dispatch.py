@@ -21,6 +21,8 @@ RENDERERS = {
     "flabiol": (ROOT / "scripts/render_flabiol.py", "flabiol"),
     "xeremia": (ROOT / "scripts/render_xeremia.py", "xeremia"),
     "trumpet": (ROOT / "scripts/render_chamber_winds.py", "trumpet"),
+    "french-horn": (ROOT / "scripts/render_chamber_winds.py", "french-horn"),
+    "trombone": (ROOT / "scripts/render_chamber_winds.py", "trombone"),
     "clarinet": (ROOT / "scripts/render_chamber_winds.py", "clarinet"),
     "flute": (ROOT / "scripts/render_chamber_winds.py", "flute"),
     "skinpipe": (ROOT / "scripts/render_skinpipe.py", "skinpipe"),

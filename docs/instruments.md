@@ -35,7 +35,9 @@ The playing sheet under `references/` documents each instrument's controls and p
 | `electric-piano` | 55 | `default`: tine piano; `bark`: pickup closer to the tine, a harder attack; `tremolo`: with amplitude tremolo | Fitted to family proxies, not a verified Rhodes. |
 | `flabiol` | 84 | `default`; `d`, `g`: just scales on D and G | On Era. Tuning is constructed; the jet is calibrated on a tin whistle, not a flabiol. |
 | `xeremia` | 60 | `default`; `d`, `g`: D4 and G4 chanters | On Era. Calibrated on Galician gaita recordings with constructed tuning; rests don't silence the chanter. |
-| `trumpet` | 70 | `default`: open B-flat trumpet fitted to Iowa anechoic notes at zero spectral tilt (lip rest opening, viscothermal bore damping, single bell radiation high-pass); `flugelhorn`: wider and darker, hand-set; `harmon`: harmon-muted, mute fitted to VSCO 2 CE sustains | Unreviewed. Lip valve on an equivalent-cone bore; the mute is a radiation filter. |
+| `trumpet` | 70 | `default`: open B-flat trumpet fitted to one player's sustained notes (VSCO 2 CE); `anechoic`: fitted to Iowa anechoic notes, brighter at every dynamic; `flugelhorn`: wider and darker, hand-set; `harmon`: harmon-muted, mute fitted to VSCO 2 CE sustains | Unreviewed. Lip valve on an equivalent-cone bore; the mute is a radiation filter. |
+| `french-horn` | 60 | `default`: double horn, hand in the bell | Unreviewed. Fitted to VSCO 2 CE sustains. |
+| `trombone` | 53 | `default`: tenor trombone | Unreviewed. Fitted to VSCO 2 CE sustains; extrapolated above F4. |
 | `clarinet` | 60 | `default`: B-flat clarinet fitted to Iowa anechoic notes | Unreviewed. Beating reed, cylinder and register hole; no altissimo above C6. |
 | `flute` | 72 | `default`: concert flute fitted to Iowa anechoic notes | Unreviewed. Jet-driven open pipe that overblows its first-octave fingerings. |
 | `skinpipe` | 60 | `default` | Invented: a reed pipe whose bell is a drum skin, with sympathetic string courses. Approved, on Era. |
