@@ -20,6 +20,7 @@ from soundbench.scripts.models import organ, electric_piano as ep, electric_pian
 from soundbench.scripts.models.keys_common import SR
 from soundbench.scripts.render_keys import track_events
 from soundbench.scripts.instrumentation import resolve_instruments
+from soundbench.scripts.paths import preset_path
 
 
 def note(p=60,v=80,t=0,off=.3):
@@ -220,7 +221,6 @@ class KeysTests(unittest.TestCase):
                 self.assertLess(metrics['peak'],1)
 
     def test_untouched_organ_presets_byte_identical(self):
-        from soundbench.scripts.paths import preset_path
         legacy = ('default', 'clean', 'flute', 'gospel', 'hollow', 'jazz')
         rows = [
             {'pitch': 48, 'velocity': 80, 'time': 0.0, 'off': 0.8},
@@ -243,7 +243,6 @@ class KeysTests(unittest.TestCase):
 
     def test_layered_organ_presets_physics_and_controls(self):
         from scipy.signal import welch, butter, sosfilt
-        from soundbench.scripts.paths import preset_path
 
         def band_db(sig, lo, hi):
             m = sig.mean(axis=1) if sig.ndim > 1 else sig
@@ -278,8 +277,9 @@ class KeysTests(unittest.TestCase):
                 side = 0.5 * (a[:int(0.8 * SR), 0] - a[:int(0.8 * SR), 1])
                 sm_db = 10.0 * np.log10((np.mean(side ** 2) + 1e-20) / (np.mean(mid ** 2) + 1e-20))
                 self.assertGreater(sm_db, -13.5, (name, sm_db))
-                # Low-end foundation weight (40-160 Hz)
-                self.assertGreater(band_db(a[:int(0.8 * SR)], 40.0, 160.0), -8.0, name)
+                # Low-end foundation weight (40-160 Hz) of the amplified organs
+                if name != 'harmonium':
+                    self.assertGreater(band_db(a[:int(0.8 * SR)], 40.0, 160.0), -8.0, name)
                 # CC11 swell lowers level cleanly
                 quiet = organ.render(chord, 1.8, cfg, controls=[(0.0, 11, 35)])
                 self.assertLess(np.std(quiet[:28800]), np.std(a[:28800]) * 0.5)
@@ -315,15 +315,38 @@ class KeysTests(unittest.TestCase):
         y_vib_on = organ.render([note(60, 80, 0.0, 0.9)], 1.1, c_combo, controls=[(0.0, 1, 100)])
         self.assertGreater(np.std(y_vib_on - y_vib_off), 1e-2)
 
-        # Harmonium exhibits organic slow reed beating, deep 40-80 Hz Bourdon, and warmer 2-4 kHz than combo
+        # The harmonium's 16' and 8' reeds beat where their partials meet
         c_harm = organ.load_config(preset_path('organ', 'harmonium'))
         held_h = organ.render([note(60, 80, 0.0, 2.2)], 2.5, c_harm).mean(axis=1)
         self.assertGreater(partial_beating_db(held_h[int(0.2 * SR):int(2.0 * SR)], 261.63), 1.5)
-        self.assertGreater(band_db(organ.render(chord, 1.5, c_harm)[:int(0.8 * SR)], 40.0, 80.0), -14.0)
-        self.assertLess(
-            band_db(organ.render(chord, 1.5, c_harm), 2000.0, 4000.0),
-            band_db(organ.render(chord, 1.5, c_combo), 2000.0, 4000.0),
-        )
+
+    def test_harmonium_matches_recorded_keys(self):
+        # Levels in dB of the first twelve partials of the 16' reed (the even ones shared with the 8')
+        # on three keys of the recorded instrument, relative to the strongest.
+        recorded = {
+            60: [-2, -1, -6, -1, -10, 0, -18, -10, -19, -7, -23, -10],
+            72: [-9, 0, -7, -12, -14, -6, -19, -15, -21, -14, -30, -18],
+            84: [-1, 0, -18, -18, -7, -3, -17, -20, -27, -16, -27, -19]}
+        cfg = organ.load_config(preset_path('organ', 'harmonium'))
+        off = []
+        for pitch, seen in recorded.items():
+            y = organ.render([note(pitch, 80, 0.0, 4.0)], 4.2, cfg)[SR:4*SR]
+            power = (np.abs(np.fft.rfft(y*np.hanning(len(y))[:, None], axis=0))**2).sum(1)
+            f = np.fft.rfftfreq(len(y), 1/SR)
+            low = 220*2**((pitch-69)/12)
+            made = np.array([10*np.log10(power[abs(f/(low*h)-1) < .012].sum()) for h in range(1, 13)])
+            off.append(made-np.array(seen)-np.mean(made-np.array(seen)))
+        # Partials of one reed scatter by the preset's ripple_db; the rest is the fit's error.
+        self.assertLess(np.sqrt(np.mean(np.square(off))), 6.0)
+
+    def test_harder_blown_free_reed_sounds_flatter(self):
+        cfg = copy.deepcopy(organ.load_config(preset_path('organ', 'harmonium')))
+        cfg['voice']['bellows_depth'] = 0.0
+        # Partial 9 belongs to the 16' reed alone.
+        target = 9*220*2**((60-69)/12)
+        loud, soft = (pitch_peak(organ.render([note(60, 80, 0.0, 2.8)], 3.0, cfg, controls=[(0.0, 11, v)]), target)
+                      for v in (127, 50))
+        self.assertGreater(1200*np.log2(soft/loud), 2.0)
 
 if __name__=='__main__':
     (ROOT/'build').mkdir(exist_ok=True)

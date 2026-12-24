@@ -56,7 +56,7 @@ Harmonics above F♯8 fold down by octaves; the 16-foot contact on the bottom C2
 | `flute` | `006080300` | Fitted to a line-out flute recording, rotary off; not a B-3 flute claim. |
 | `band` | `868754200` | The Band / Garth Hudson console organ (Lowrey Festival + Hammond B-3): 8-rank layered Tibia/sub-fifth/flute/reed/celeste voices, C3 stereo dispersive chorus, 6550 tube amp with B+ sag, and directional Leslie 122 birch cabinet (CC68 Chorale→Tremolo, CC11 drives tube swell). |
 | `combo` | `748750000` | 1960s Farfisa/Vox combo organ through a vintage tube combo amp, 12″/15″ open-back baffle, tight spring tank, stereo chorus, and wooden cabinet air (CC1 scales vibrato/chorus). |
-| `harmonium` | `638500000` | Mahogany parlor free-reed pump organ: deep 16′ Bourdon, triple-reed 8′ Diapason/Voix Céleste acoustic beating, breathing bellows swell (CC11 & CC1), wind-chest sag, and resonant wooden reed-chest reflections. |
+| `harmonium` | `808000000` | Free-reed harmonium fitted to a recorded instrument: a 16′ and an 8′ reed, bright and reedy, with a slow bellows pulse (CC11 & CC1 swell). Blowing harder flattens the pitch a few cents, and low reeds speak more slowly than high ones. |
 
 Percussion has one decaying envelope shared by all keys on that channel.
 A chord struck from silence triggers once; a legato note joins the existing decay without restarting it.

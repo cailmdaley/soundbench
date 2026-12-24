@@ -1,12 +1,11 @@
-"""JAX GPU spectral & formant calibrator for `organ/combo` and `organ/harmonium`.
+"""JAX GPU spectral & formant calibrator for `organ/combo`.
 
 Uses `jax_fit.dsp` (exact bilinear peaking EQ & 3rd-order Butterworth LP) and
 `jax_fit.optimize.run_gradient_fit` (Optax Adam + cosine schedule) to calibrate
-harmonic rolloff, rank balance, passive LC / wooden-chest formants, and HF
-rolloff against Wikimedia Commons recordings of real combo organs (Vox
-Continental, Farfisa) and parlor reed organs (César Franck harmonium, C-major
-harmonium, C1/C#1 reeds), then calibrates `output_gain` and verifies zero
-clipping, clean release decay, and low sharpness on the runtime engine.
+harmonic rolloff, rank balance, passive LC formants, and HF rolloff against
+Wikimedia Commons recordings of real combo organs (Vox Continental, Farfisa),
+then calibrates `output_gain` and verifies zero clipping, clean release decay,
+and low sharpness on the runtime engine.
 """
 from __future__ import annotations
 
@@ -214,19 +213,12 @@ def main():
     # Load real reference spectral targets
     vox_db = octave_band_db(read_mono_48k(args.refs_dir / "vox_continental.ogg"))
     farf_db = octave_band_db(read_mono_48k(args.refs_dir / "ns2_farfisa.ogg"))
-    franck_db = octave_band_db(read_mono_48k(args.refs_dir / "franck_harmonium.ogg"))
-    c1_db = octave_band_db(read_mono_48k(args.refs_dir / "harmonium_c1_cis1.ogg"))
-    cmaj_db = octave_band_db(read_mono_48k(args.refs_dir / "harmonium_cmaj.wav"))
 
     print("Refs octave bands (60..16k Hz):")
     print("  vox_continental:", np.round(vox_db, 1))
     print("  ns2_farfisa:    ", np.round(farf_db, 1))
-    print("  franck_harmonium:", np.round(franck_db, 1))
-    print("  harmonium_cmaj: ", np.round(cmaj_db, 1))
 
-    # ------------------------------------------------------------------
-    # 1. Fit `organ/combo` (1960s Farfisa / Vox Continental transistor-reed combo)
-    # ------------------------------------------------------------------
+    # `organ/combo`: 1960s Farfisa / Vox Continental transistor-reed combo
     # Target blends Vox Continental full-range warmth (60-500 Hz) with Vox+Farfisa
     # reedy midrange & controlled HF rolloff (never shrill above 4 kHz).
     combo_target = np.array([
@@ -327,114 +319,6 @@ def main():
     combo_preset["engine"]["output_gain"] = calibrate_output_gain(combo_preset, args.out_dir / "combo_tmp.toml", target_rms=0.145)
     (args.presets_dir / "combo.toml").write_text(tomli_w.dumps(combo_preset))
 
-    # ------------------------------------------------------------------
-    # 2. Fit `organ/harmonium` (warm breathing chamber parlor reed organ)
-    # ------------------------------------------------------------------
-    # Anchor primarily on César Franck French parlor harmonium (rich wooden body,
-    # smooth 2-4 kHz rolloff) with gentle upper-reed presence from C-major harmonium.
-    harm_target = np.array([
-        min(franck_db[0], -16.0),                  # 60-125: subtle parlor warmth
-        0.75 * franck_db[1] + 0.25 * (-9.5),       # 125-250: warm chest body
-        franck_db[2],                              # 250-500: woody fundamental chest (-3.3 dB)
-        franck_db[3],                              # 500-1k: warm free-reed heart (-4.1 dB)
-        0.75 * franck_db[4] + 0.25 * cmaj_db[4],   # 1-2k: gentle reed sheen (-9.6 dB)
-        0.80 * franck_db[5] + 0.20 * cmaj_db[5],   # 2-4k: mellow parlor wood (-21 dB)
-        0.85 * franck_db[6] + 0.15 * cmaj_db[6],   # 4-8k: dark warm wood (-38 dB)
-        min(franck_db[7], -46.0),                  # 8-16k: soft silence
-    ])
-    harm_pitches = [48, 52, 55, 57, 60, 62, 64, 67, 69, 72]
-    harm_semis = [-12.0, 0.0, 0.0, 12.0]  # warm 16' bourdon, 8' principal reed, 8' celeste/detuned reed, soft 4'
-    harm_init = dict(
-        rolloff=np.array([1.55, 1.15, 1.25, 1.50]),
-        even_scale=np.array([0.85, 0.92, 0.90, 0.80]),
-        cutoff_hz=np.array([1100.0, 1900.0, 1750.0, 2200.0]),
-        rank_gains=np.array([0.45, 1.00, 0.78, 0.24]),
-        highpass_hz=68.0,
-        lowpass_hz=2100.0,
-        formant_hz=np.array([340.0, 820.0, 1650.0]),
-        formant_q=np.array([1.15, 1.25, 1.3]),
-        formant_db=np.array([3.5, 2.5, -1.5]),
-    )
-    harm_bounds = dict(
-        rolloff=(np.array([1.0, 0.80, 0.85, 1.00]), np.array([2.2, 1.85, 1.95, 2.30])),
-        even_scale=(np.array([0.45, 0.55, 0.55, 0.45]), np.array([1.25, 1.25, 1.25, 1.15])),
-        cutoff_hz=(np.array([500.0, 1000.0, 950.0, 1100.0]), np.array([2000.0, 3200.0, 3000.0, 3600.0])),
-        rank_gains=(np.array([0.18, 0.70, 0.45, 0.08]), np.array([0.85, 1.35, 1.15, 0.55])),
-        highpass_hz=(40.0, 120.0),
-        lowpass_hz=(1250.0, 3000.0),
-        formant_hz=(np.array([220.0, 560.0, 1200.0]), np.array([540.0, 1200.0, 2400.0])),
-        formant_q=(np.array([0.7, 0.8, 0.8]), np.array([2.2, 2.4, 2.4])),
-        formant_db=(np.array([-4.0, -4.0, -7.0]), np.array([7.5, 7.5, 5.0])),
-    )
-    harm_q, harm_pred, harm_loss = _fit_spectral_model(
-        harm_target, harm_pitches, harm_semis, harm_init, harm_bounds,
-        band_weights=np.array([0.6, 1.0, 1.3, 1.3, 1.3, 1.2, 1.0, 0.7]),
-        steps=450, lr=0.04, label="organ_harmonium",
-    )
-
-    harm_preset = {
-        "inherits": "default",
-        "engine": {
-            "output_gain": 1.0,
-            "tail_seconds": 1.4,
-        },
-        "drawbars": {
-            "registration": "408300000",
-        },
-        "contacts": {
-            "click_gain": 0.0022,
-            "click_decay_s": 0.009,
-            "release_s": 0.072,
-        },
-        "preamp": {
-            "drive": 0.65,
-        },
-        "leslie": {
-            "enabled": False,
-        },
-        "voice": {
-            "kind": "harmonium",
-            "attack_s": 0.036,
-            "release_s": 0.072,
-            "vibrato_hz": 0.0,
-            "vibrato_cents": 0.0,
-            "vibrato_am": 0.0,
-            "bellows_hz": 0.44,
-            "bellows_depth": 0.11,
-            "chest_sag": 0.018,
-            "pitch_sag_cents": 3.2,
-            "swell_dark_hz": 950.0,
-            "tuning_scatter_cents": 2.1,
-            "ripple_db": 1.4,
-            "stereo_width": 0.28,
-            "harmonic_attack_lag": 0.42,
-            "click_lo_hz": 240.0,
-            "click_hi_hz": 950.0,
-            "breath_gain": 0.0026,
-            "highpass_hz": round(float(harm_q["highpass_hz"]), 1),
-            "lowpass_hz": round(float(harm_q["lowpass_hz"]), 1),
-            "lowpass_order": 3,
-            "preamp_asymmetry": 0.06,
-            "formant_hz": [round(float(x), 1) for x in harm_q["formant_hz"]],
-            "formant_q": [round(float(x), 3) for x in harm_q["formant_q"]],
-            "formant_db": [round(float(x), 2) for x in harm_q["formant_db"]],
-            "ranks": [
-                {
-                    "semitones": float(harm_semis[i]),
-                    "detune_cents": float([-1.4, 0.0, 3.6, 1.8][i]),
-                    "gain": round(float(harm_q["rank_gains"][i]), 4),
-                    "rolloff": round(float(harm_q["rolloff"][i]), 4),
-                    "even_scale": round(float(harm_q["even_scale"][i]), 4),
-                    "cutoff_hz": round(float(harm_q["cutoff_hz"][i]), 1),
-                    "drawbar": int([0, 2, 2, 3][i]),
-                }
-                for i in range(4)
-            ],
-        },
-    }
-    harm_preset["engine"]["output_gain"] = calibrate_output_gain(harm_preset, args.out_dir / "harm_tmp.toml", target_rms=0.145)
-    (args.presets_dir / "harmonium.toml").write_text(tomli_w.dumps(harm_preset))
-
     # Runtime verification & metrics on musical chord progression + held note beating
     def eval_preset(name: str):
         cfg = organ.load_config(args.presets_dir / f"{name}.toml")
@@ -466,23 +350,14 @@ def main():
         "references": {
             "vox_continental_bands": [round(float(x), 1) for x in vox_db],
             "ns2_farfisa_bands": [round(float(x), 1) for x in farf_db],
-            "franck_harmonium_bands": [round(float(x), 1) for x in franck_db],
-            "harmonium_cmaj_bands": [round(float(x), 1) for x in cmaj_db],
             "vox_sharpness": sharpness_proxy(read_mono_48k(args.refs_dir / "vox_continental.ogg")),
             "farfisa_sharpness": sharpness_proxy(read_mono_48k(args.refs_dir / "ns2_farfisa.ogg")),
-            "franck_sharpness": sharpness_proxy(read_mono_48k(args.refs_dir / "franck_harmonium.ogg")),
         },
         "combo": {
             "fit_loss": round(combo_loss, 4),
             "target_bands": [round(float(x), 1) for x in combo_target],
             "fitted_twin_bands": [round(float(x), 1) for x in combo_pred],
             "runtime": eval_preset("combo"),
-        },
-        "harmonium": {
-            "fit_loss": round(harm_loss, 4),
-            "target_bands": [round(float(x), 1) for x in harm_target],
-            "fitted_twin_bands": [round(float(x), 1) for x in harm_pred],
-            "runtime": eval_preset("harmonium"),
         },
     }
     (args.out_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
