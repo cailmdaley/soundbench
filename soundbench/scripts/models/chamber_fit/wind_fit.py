@@ -71,7 +71,7 @@ NOTE_S, STEADY = .34, int(.2*SR)
 NFFT = 1 << 14
 LEAD = int(.15*SR)
 GROWTH = 80         # per squared octave by which a pitch's brightening from soft to loud misses the recorded one
-FADE = round(.003*SR)   # a slur across the break, as in chamber_winds.across_break
+FADE = round(.0015*SR)   # a slur across the break, as in chamber_winds.across_break
 CENTS = 2**(np.arange(-90, 91, 5)/1200)
 
 
@@ -170,7 +170,7 @@ def _reed_notes(upper, lower, hole_hz, hole_loss, mouth, zeta, gain, pole, even,
             leaving[lead+i] = .5+.5*np.cos(np.pi*i/FADE)
         for k, pair in enumerate((upper[j], lower[j], hole_hz[j])):
             bore[k, :lead], bore[k, lead:] = pair[0], pair[1]
-        out[j] = _reed(bore[0], bore[1], np.full(n+lead, lower[j, 0]), leaving, bore[2], hole_loss[j], breath, .02*noise[:n+lead], 48000, zeta[j],
+        out[j] = _reed(bore[0], bore[1], np.full(n+lead, upper[j, 0]), np.full(n+lead, lower[j, 0]), leaving, bore[2], hole_loss[j], breath, .02*noise[:n+lead], 48000, zeta[j],
                        np.array([gain[j], 0.0]), np.array([1.0, -pole[j]]), even[j])[lead:]
     return out
 

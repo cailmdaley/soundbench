@@ -38,5 +38,5 @@ A low final note can be cut before it has died away: lengthen its note (the leng
 Not yet heard by a human; checked only by measurement against recordings.
 The stem is mono, with fixed gain and no normalization: an eighth-note figure at velocity 90 sits near −26 LUFS, and velocity 127 peaks near −12 dBFS.
 The mallet click in the top octave (above about MIDI 100) is still louder than the recordings'.
-The preset is fitted to plastic-mallet notes at one loud dynamic; softer strokes follow the mallet's contact model, not recordings.
+The partials are fitted to plastic-mallet notes at one loud dynamic, and the softer strokes to a second glockenspiel.
 There is one mallet: no brass or rubber mallets, dead strokes, hand-damped notes or rolls (write repeated notes instead).

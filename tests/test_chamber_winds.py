@@ -216,6 +216,22 @@ def test_clarinet_register_break_and_odd_harmonics():
     assert cw.fingering("clarinet", 68)[0] == 1 and cw.fingering("clarinet", 69)[0] == 3
 
 
+@pytest.mark.parametrize("a,b", [(69, 68), (68, 69), (70, 65), (76, 64), (60, 72), (71, 67)])
+def test_clarinet_slurs_across_the_break_without_a_gap(a, b, monkeypatch):
+    seen = {}
+    waveguide = cw._clarinet
+    def watch(*args):
+        seen["shortest"] = min(np.min(x) for x in args[:4])
+        return waveguide(*args)
+    monkeypatch.setattr(cw, "_clarinet", watch)
+    for velocity in (40, 90):
+        x = play("clarinet", [note(a, velocity, length=.95), note(b, velocity, start=.9, length=1)], config("clarinet"), 2)
+        assert seen["shortest"] > 1   # every segment of tube has a length
+        level = lambda t, seconds: np.sqrt(np.mean(x[int(t*SR):int((t+seconds)*SR)]**2))
+        steady = min(level(.55, .3), level(1.25, .5))
+        assert min(level(t, .008) for t in np.arange(.88, 1.05, .002)) > steady*10**(-15/20)
+
+
 def test_flute_overblows_its_low_fingerings():
     assert cw.fingering("flute", 62) == (1, 62)
     assert cw.fingering("flute", 74) == (2, 62)

@@ -10,7 +10,8 @@ decay. The recording's tone control is one smooth curve shared by every note.
 Each layer's playback level is free, because the library evens its samples.
 
 It prints the `[keys]` tables, the errors, and the held-out error of each key
-predicted from its neighbors. `--write PRESET` replaces the preset's tables.
+predicted from its neighbors. `--write PRESET` replaces the preset's
+tables, `db_per_velocity` and `voicing_db`.
 """
 import argparse
 from concurrent.futures import ProcessPoolExecutor
@@ -192,11 +193,14 @@ def main():
     rows = lambda get: '['+', '.join(f'{get(p):.4g}' for p in keys)+']'
     block = '\n'.join(['[keys]', f'pitch = {list(keys)}', f'swing = {rows(swing.get)}', f"offset = {rows(lambda p: keys[p]['offset'])}",
                        f"loss = {rows(lambda p: keys[p]['loss'])}", f"drag = {rows(lambda p: keys[p]['drag'])}"])
-    print(block); print(f'db_per_velocity = {slope:.4g}')
-    print('voicing_db =', [[hz, round(float(db), 2)] for hz, db in zip(VOICING_HZ, voicing)])
+    shared = {'db_per_velocity': f'{slope:.4g}', 'voicing_db': [[hz, round(float(db), 2)] for hz, db in zip(VOICING_HZ, voicing)]}
+    print(block, *(f'{k} = {v}' for k, v in shared.items()), sep='\n')
     if args.write:
         text = args.write.read_text(); head, rest = text.split('[keys]\n', 1)
-        args.write.write_text(head+block+'\n'+('\n['+rest.split('\n[', 1)[1] if '\n[' in rest else ''))
+        text = head+block+'\n'+('\n['+rest.split('\n[', 1)[1] if '\n[' in rest else '')
+        for k, v in shared.items():
+            text = re.sub(rf'(?m)^{k} = .*$', f'{k} = {v}', text)
+        args.write.write_text(text)
 
 
 if __name__ == '__main__':

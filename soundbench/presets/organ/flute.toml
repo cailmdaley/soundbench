@@ -5,12 +5,16 @@ output_gain = 0.62
 
 [drawbars]
 registration = "006080300"
+closed_leakage = 0
 
 [tonewheels]
 leakage = 0
+wobble = 0
+shaft_wobble = 0
 
 [contacts]
 click_gain = 0
+release_s = 0.012
 
 [preamp]
 drive = 0.15
