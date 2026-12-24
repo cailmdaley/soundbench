@@ -69,26 +69,27 @@ def locate(x, nominal, top_hz=6000, seconds=1.0):
     return f0, stiffness
 
 
-def measure(x, nominal, partials=40, top_hz=8000, seconds=4.0):
+def measure(x, nominal, partials=40, top_hz=8000, seconds=4.0, window=WINDOW):
     """Level (dB) and decay rate (1/s) of each partial, with the pitch and stiffness.
 
     Both come from a straight line through the partial's level in dB, over the
     span in which it stays 8 dB above the noise and within 30 dB of its start.
     The level is read off that line LEVEL_AT seconds after the attack, since a
     line run back to the pluck itself overstates partials that die at once.
-    Partials with no such span are left out; `number` says which remain.
+    Partials with no such span are left out; `number` says which remain. A
+    shorter `window` suits short notes of a high instrument.
     """
     f0, stiffness = locate(x, nominal, seconds=seconds-.05)
     x = x[:int(seconds*SR)]
-    frames = 1+(len(x)-WINDOW)//HOP
-    win = np.hanning(WINDOW)
-    spec = np.abs(np.stack([np.fft.rfft(x[i*HOP:i*HOP+WINDOW]*win, 2*WINDOW) for i in range(frames)]))
+    frames = 1+(len(x)-window)//HOP
+    win = np.hanning(window)
+    spec = np.abs(np.stack([np.fft.rfft(x[i*HOP:i*HOP+window]*win, 2*window) for i in range(frames)]))
     spec /= win.sum()/2
     db = 20*np.log10(spec+1e-9)
-    times = (np.arange(frames)*HOP+WINDOW/2)/SR - .005
+    times = (np.arange(frames)*HOP+window/2)/SR - .005
     freqs = stretched(np.arange(1, partials+1), f0, stiffness)
     level, rate = np.full(partials, np.nan), np.full(partials, np.nan)
-    step = SR/(2*WINDOW)
+    step = SR/(2*window)
     for i, f in enumerate(freqs):
         if f > min(top_hz, SR/2-200):
             break

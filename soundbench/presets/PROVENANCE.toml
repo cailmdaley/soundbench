@@ -266,13 +266,20 @@ name = "Mandolin"
 files = [
     "mandolin/default.toml",
 ]
-basis = "Paired-course physical model and scale-recording fit"
-limits = ""
+basis = "Courses, pick and body fitted to the partial levels and decays of 121 notes of a picked solo and the loose open courses of a second mandolin. With every pitch of the solo held out in turn, a quarter at a time, partials of the held-out notes are within 6.7 dB rms of the engine's and their decay rates within 1.2 octaves."
+limits = "The place of the pick is found note by note. One player at one loudness, so the response to velocity, the delay between a course's two strings, their detuning and the release are priors. The second mandolin's low courses ring two to four times as long as the model's."
 
 [[sets.sources]]
-creator = "Taku19810729"
-title = "mandolin-CDEFGABC.wav, Freesound 255837"
-url = "https://freesound.org/people/Taku19810729/sounds/255837/"
+creator = "t-man95"
+title = "oriental mandolin, Freesound 553216"
+url = "https://freesound.org/people/t-man95/sounds/553216/"
+recording_terms = "CC0 1.0"
+relation = "Measurement/calibration; no waveform is bundled"
+
+[[sets.sources]]
+creator = "sophia_eastman"
+title = "badly tuned mandolin, Freesound 835127"
+url = "https://freesound.org/people/sophia_eastman/sounds/835127/"
 recording_terms = "CC0 1.0"
 relation = "Measurement/calibration; no waveform is bundled"
 
