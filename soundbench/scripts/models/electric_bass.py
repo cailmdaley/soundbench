@@ -11,6 +11,7 @@ from pathlib import Path
 
 import numpy as np
 from numba import njit
+from scipy.fft import irfft, next_fast_len, rfft
 from scipy.signal import butter, lfilter, resample_poly, sosfilt
 from soundbench.scripts.models.banjo import _render, _output_guard
 from soundbench.scripts.models.string_loss import design_loss, PITCHES
@@ -19,11 +20,12 @@ from soundbench.scripts.paths import preset_path, read_preset
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG = preset_path('electric-bass')
 SR = 48000
+_APERTURE_SIGMA = .21233   # of a Gaussian whose half-width is the aperture's
 
 
 def _aperture_smooth(y, aperture_samples):
     """Causal Gaussian magnetic polepiece spatial integration."""
-    sigma = 0.21233 * aperture_samples
+    sigma = _APERTURE_SIGMA * aperture_samples
     if sigma < 0.25:
         return y
     radius = min(48, int(math.ceil(3.0 * sigma)))
@@ -128,6 +130,8 @@ def load_config(path=CONFIG):
         raise ValueError('invalid decay curve')
     if min(s['release_t60'], s['choke_t60'], s['pitch_smoothing_ms']) <= 0 or not -.5 <= s['dispersion'] <= 0:
         raise ValueError('invalid string damping/dispersion')
+    if 'stiffness' in s and (np.shape(s['stiffness']) != (4,) or min(s['stiffness']) < 0 or max(s['stiffness']) > .01):
+        raise ValueError('invalid string stiffness')
     if 'dispersion_stages' in s:
         st = np.asarray(s['dispersion_stages'], dtype=float)
         if st.shape != (4, 3) or np.any(st < -0.98) or np.any(st > 0.0):
@@ -136,6 +140,8 @@ def load_config(path=CONFIG):
         raise ValueError('invalid excitation')
     if x.get('velocity_corner_exponent', 0.0) < 0:
         raise ValueError('invalid velocity_corner_exponent')
+    if not 0 <= x.get('pluck_comb', 1.0) <= 1:
+        raise ValueError('pluck_comb must be 0..1')
     if not 0 <= x.get('thump_gain', 0.0) <= 1.0 or not 25 <= x.get('thump_hz', 85.0) <= 350 or not 2 <= x.get('thump_ms', 18.0) <= 100:
         raise ValueError('invalid excitation thump')
     if not (len(p['position']) == len(p['weight']) == len(p['aperture'])) or not len(p['position']) or any(not 0 < q < .5 for q in p['position']) or any(not 0 < q < .15 for q in p['aperture']) or min(p['weight']) < 0 or sum(p['weight']) <= 0:
@@ -236,6 +242,50 @@ def amp_stage(y, config):
     return y[0] if mono else y
 
 
+def open_harmonic(f, open_hz, stiffness):
+    """Which harmonic of the open string, as a real number, rings at each frequency.
+
+    A stiff string's partials stretch as h*sqrt(1 + stiffness*h*h), so a wave of
+    frequency f is longer than on a limp one. Half of the result is the number
+    of its wavelengths along the open string, at every fret.
+    """
+    g = np.asarray(f)/open_hz*math.sqrt(1+stiffness)
+    return g*np.sqrt(2/(1+np.sqrt(1+4*stiffness*g*g)))
+
+
+def _stiff_pluck(pulse, position, comb, open_hz, stiffness, reach):
+    """A pluck and its reflection from the bridge, on a string whose high partials travel faster.
+
+    comb is how completely the reflection cancels the partials with a node under
+    the finger: 1 for a point that lets go at once, 0 for none of it.
+    """
+    size = 512+math.ceil(SR/open_hz/2)
+    f = np.fft.rfftfreq(4096, 1/SR)
+    back = 1-comb*np.exp(-2j*np.pi*open_harmonic(f, open_hz, stiffness)*position)
+    return np.pad(np.fft.irfft(np.fft.rfft(pulse, 4096)*back, 4096)[:size], (0, reach-size))
+
+
+def _stiff_pickup(y, p, open_hz, stiffness):
+    """The pickups' sum of a stiff string's standing waves, each read at its own place."""
+    n = next_fast_len(len(y)+4096, real=True)
+    f = np.fft.rfftfreq(n, 1/SR)
+    waves = np.pi*open_harmonic(f, open_hz, stiffness)
+    heard = sum(weight*np.sin(waves*position)*np.exp(-.5*(2*np.pi*f*_APERTURE_SIGMA*aperture/open_hz)**2)
+                for position, aperture, weight in zip(p['position'], p['aperture'], p['weight']))
+    lag = np.exp(-1j*np.pi*f*max(p['position'])/open_hz)
+    return irfft(rfft(y, n)*2j*heard*lag, n)[:len(y)]
+
+
+def _delayed(y, delay):
+    integer = int(delay); fraction = delay-integer
+    out = np.zeros_like(y)
+    if integer < len(y):
+        out[integer:] += (1-fraction)*y[:len(y)-integer]
+    if integer+1 < len(y):
+        out[integer+1:] += fraction*y[:len(y)-integer-1]
+    return out
+
+
 def render(events, seconds, owners=1, config=None):
     """11-column shared-string events; kinds 0 pluck, 1 off, 2 slide,
     3 hammer, 4 pull, 5 hand-damp, 6 ghost, 7 palm-muted pluck.
@@ -264,13 +314,16 @@ def render(events, seconds, owners=1, config=None):
     thump_gain = float(x.get('thump_gain', 0.0))
     thump_hz = float(x.get('thump_hz', 85.0))
     thump_ms = float(x.get('thump_ms', 18.0))
+    opens_hz = 440*2**((np.array(s['open_midi'],float)-69)/12)
+    stiffness = s.get('stiffness')
+    reach = 512 if stiffness is None else 512+math.ceil(SR/min(opens_hz)/2)
     expanded, pulses, noises = [], [], np.zeros((owners*4,round(seconds*SR)))
     thumps = np.zeros((owners, round(seconds*SR))) if thump_gain > 0 else None
     for r in rows:
         r = r.copy()
         lane = int(r[2]); raw_owner = int(r[3]); owner = raw_owner*4+lane
         r[3] = owner
-        pulse = np.zeros(512)
+        pulse = np.zeros(reach)
         if r[1] in (0,3,4,6,7):
             kind = int(r[1])
             rng = np.random.default_rng(np.random.SeedSequence([e['seed'],int(r[10]),lane,owner]))
@@ -286,6 +339,8 @@ def render(events, seconds, owners=1, config=None):
                 cutoff *= (max(r[5], 1.0)/127.0)**v_corner_exp
             alpha = 1-math.exp(-2*math.pi*min(cutoff,20000)/SR)
             pulse = amp*lfilter([alpha],[1,-(1-alpha)], (1-pole)*pole**np.arange(512))
+            if stiffness is not None:
+                pulse = _stiff_pluck(pulse, r[8], x.get('pluck_comb', 1.), opens_hz[lane], stiffness[lane], reach)
             length = 960 if kind == 6 else 192
             burst = lfilter([1,-1],[1,-.75],rng.normal(size=length))*np.exp(-np.arange(length)/(160 if kind == 6 else 35))
             burst /= max(np.sqrt(np.sum(burst**2)),1e-12)
@@ -305,12 +360,12 @@ def render(events, seconds, owners=1, config=None):
                 r[1] = 0
                 damp = r.copy(); damp[0] += round((.006 if kind == 6 else .025)*SR)
                 damp[1] = 1; damp[9] = .018 if kind == 6 else .13
-                expanded.append(damp); pulses.append(np.zeros(512))
+                expanded.append(damp); pulses.append(np.zeros(reach))
         elif r[1] == 1:
             r[9] = s['release_t60']
         expanded.append(r); pulses.append(pulse)
     rows = np.array(expanded,float).reshape(-1,11)
-    pulses = np.array(pulses,float).reshape(-1,512)
+    pulses = np.array(pulses,float).reshape(-1,reach)
     order = np.argsort(rows[:,0],kind='stable'); rows,pulses = rows[order],pulses[order]
     stages = np.asarray(s['dispersion_stages'], dtype=float) if 'dispersion_stages' in s else np.zeros((4,3))
     frac_pluck = bool(x.get('fractional_pluck', False))
@@ -318,27 +373,29 @@ def render(events, seconds, owners=1, config=None):
         np.full(4,4.),np.zeros(4),np.full(4,s['dispersion']),s['release_t60'],s['choke_t60'],
         1-math.exp(-1/(s['pitch_smoothing_ms']*SR/1000)),0.,0.,
         np.zeros(0),np.zeros(0),np.zeros(0),np.zeros(0),0.,1.,1.,1e-18,
-        _bank(json.dumps(s,sort_keys=True)),stages,fractional_pluck=frac_pluck)
+        _bank(json.dumps(s,sort_keys=True)),stages,fractional_pluck=frac_pluck,reflected=stiffness is not None)
     audio += noises
     out = np.zeros((owners,audio.shape[1]))
     p = c['pickup']
     ap_mode = p.get('aperture_mode', 'boxcar')
+    furthest = max(p['position'])
     for owner in range(owners):
         for lane in range(4):
             y = audio[owner*4+lane]
             period = SR/(440*2**((s['open_midi'][lane]-69)/12))
+            if stiffness is not None:
+                out[owner] += _stiff_pickup(y, p, opens_hz[lane], stiffness[lane])/sum(p['weight'])
+                continue
             pickup = np.zeros_like(y)
             for position, aperture, weight in zip(p['position'],p['aperture'],p['weight']):
                 # Fixed bridge distance means a fixed time separation on each
                 # string; its comb moves in harmonic number with the fret.
                 delay = position*period
-                integer = int(delay); fraction = delay-integer
-                delayed = np.zeros_like(y)
-                if integer < len(y):
-                    delayed[integer:] += (1-fraction)*y[:len(y)-integer]
-                if integer+1 < len(y):
-                    delayed[integer+1:] += fraction*y[:len(y)-integer-1]
-                diff = y - delayed
+                diff = y - _delayed(y, delay)
+                # A wave passes a pickup as long before the bridge as after it,
+                # so two pickups hear every standing wave at the same moment.
+                if position < furthest:
+                    diff = _delayed(diff, (furthest*period-delay)/2)
                 if ap_mode == 'gaussian':
                     pickup += weight*_aperture_smooth(diff, aperture*period)
                 else:

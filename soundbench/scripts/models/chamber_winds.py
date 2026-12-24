@@ -39,7 +39,7 @@ KEYS = {
 }
 OPTIONAL_KEYS = {
     **{name: {"lip_rest", "bore_lp_pole", "bell_highpass", "radiation_hz", "resonance", "gesture"} for name in BRASS},
-    "clarinet": {"gesture"},
+    "clarinet": {"gesture", "resonance"},
     "flute": {"gesture"},
 }
 
@@ -509,11 +509,11 @@ def render(rows, seconds, c, instrument, controls=(), track_id=0, bends=()):
         jet_noise = c["jet_noise"]*wind_noise(rows, n, sr, c["seed"], track_id, 1, normal=True)
         jet_smooth = 1-np.exp(-2*np.pi*c["jet_lowpass"]*note_hz/sr)
         audio = _flute(delay, jet_delay, jet_smooth, speed, jet_noise, sr, c["jet_gain"], c["jet_offset"], lb, la)
+    # The bell's own resonance, the player's hand in a horn's bell, or a reed's body.
+    if "resonance" in c:
+        hz, db, q = c["resonance"]
+        audio = lfilter(*reed_formant(hz, db, sr, q), audio)
     if instrument in BRASS:
-        # The bell's own resonance, or the player's hand in a horn's bell.
-        if "resonance" in c:
-            hz, db, q = c["resonance"]
-            audio = lfilter(*reed_formant(hz, db, sr, q), audio)
         # A mute in the bell is a resonator: its transmission has peaks and troughs.
         for hz, db, q in c["mute"]:
             audio = lfilter(*reed_formant(hz, db, sr, q), audio)

@@ -1,39 +1,49 @@
+# A Squier Jazz Bass with roundwound strings, fingered, both pickups full up.
+# Strings, finger and pickups are fitted to direct recordings; the amp is a
+# clean stage of our own.
 [engine]
 sample_rate = 48000
 seed = 817
 tail_seconds = 0.8
-output_gain = 1.0
+output_gain = 0.7469
 
 [strings]
 open_midi = [43, 38, 33, 28]
 max_fret = 24
-dispersion = -0.06
-decay_hz = [40, 100, 300, 800, 2000, 6000, 24000]
-decay_t60 = [[6.0, 5.0, 3.0, 1.5, 0.6, 0.2, 0.06], [6.0, 5.0, 3.0, 1.5, 0.6, 0.2, 0.06], [6.0, 5.0, 3.0, 1.5, 0.6, 0.2, 0.06], [6.0, 5.0, 3.0, 1.5, 0.6, 0.2, 0.06]]
+dispersion = -0.01
+decay_hz = [40, 100, 200, 400, 800, 1600, 3200, 6400, 24000.0]
+decay_t60 = [[40, 36.73, 17.73, 8.57, 4.15, 1.96, 0.955, 0.662, 0.459], [36.18, 18.81, 9.77, 5, 2.57, 1.32, 0.79, 0.517, 0.339], [33.25, 17.64, 9.35, 4.97, 2.62, 1.24, 0.587, 0.277, 0.131], [12.96, 12.11, 10.11, 7.09, 3.41, 1.47, 0.619, 0.26, 0.109]]
 release_t60 = 0.08
 choke_t60 = 0.025
-pitch_smoothing_ms = 2.0
+pitch_smoothing_ms = 2
+stiffness = [2.93e-05, 3.6e-05, 5.43e-05, 7.76e-05]
+dispersion_stages = [[-0.617, -0.617, -0.617], [-0.7599, -0.7599, -0.7599], [-0.8513, -0.8513, -0.8513], [-0.8908, -0.8908, -0.8908]]
 
 [excitation]
-position = 0.19
+position = 0.13
 jitter = 0.02
-finger_ms = 2.6
+finger_ms = 1.389
 pick_ms = 0.65
-lowpass_hz = 1600.0
-velocity_exponent = 1.4
-noise = 0.005
+lowpass_hz = 11997.9
+velocity_exponent = 0.3263
+noise = 0.01
+pluck_comb = 0
+velocity_corner_exponent = 2.67
 
-# Single split-coil position, averaged aperture; hum rejection isn't modelled.
 [pickup]
-position = [0.24]
-aperture = [0.025]
-weight = [1.0]
+position = [0.0758, 0.1811]
+aperture = [0.004, 0.004]
+weight = [1.411, 1]
+aperture_mode = "gaussian"
+resonant_hz = 4280
+resonant_q = 4
+tone = 1
 
 [amp]
-input_gain = 24.0
-drive = 2.0
-cab_hz = 2800.0
-compressor_threshold_db = -18.0
-compressor_ratio = 2.0
-attack_ms = 8.0
-release_ms = 100.0
+input_gain = 24
+drive = 2
+cab_hz = 2800
+compressor_threshold_db = -18
+compressor_ratio = 2
+attack_ms = 8
+release_ms = 100

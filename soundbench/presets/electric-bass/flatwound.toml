@@ -1,10 +1,17 @@
-inherits = "default"
-
 [engine]
-output_gain = 3.1479
+sample_rate = 48000
+seed = 817
 tail_seconds = 1.0
+output_gain = 3.1479
 
 [strings]
+open_midi = [
+    43,
+    38,
+    33,
+    28,
+]
+max_fret = 24
 dispersion = -0.01576
 decay_hz = [
     40.0,
@@ -64,6 +71,8 @@ decay_t60 = [
     ],
 ]
 release_t60 = 0.095
+choke_t60 = 0.025
+pitch_smoothing_ms = 2.0
 
 [excitation]
 position = 0.2041
@@ -72,12 +81,42 @@ finger_ms = 2.7949
 pick_ms = 1.35
 lowpass_hz = 529.98
 velocity_exponent = 1.35
+noise = 0.0035
 velocity_corner_exponent = 1.5566
 fractional_pluck = true
-noise = 0.0035
 thump_gain = 0.04985
 thump_hz = 58.99
 thump_ms = 31.04
+
+[pickup]
+position = [
+    0.3653,
+]
+aperture = [
+    0.013,
+]
+weight = [
+    1.0,
+]
+aperture_mode = "gaussian"
+resonant_hz = 3920.81
+resonant_q = 2.0826
+tone = 0.9549
+tone_min_hz = 300.0
+
+[amp]
+input_gain = 18.0
+drive = 3.1991
+cab_hz = 3328.12
+compressor_threshold_db = -16.0
+compressor_ratio = 1.6
+attack_ms = 14.0
+release_ms = 120.0
+asymmetry = 0.12
+highpass_hz = 26.0
+cab_resonance_hz = 92.17
+cab_resonance_q = 1.5956
+cab_resonance_db = -0.593
 
 [body]
 mix = 0.8071
@@ -102,33 +141,3 @@ weights = [
     0.036,
     0.0307,
 ]
-
-[pickup]
-position = [
-    0.3653,
-]
-aperture = [
-    0.013,
-]
-weight = [
-    1.0,
-]
-aperture_mode = "gaussian"
-resonant_hz = 3920.81
-resonant_q = 2.0826
-tone = 0.9549
-tone_min_hz = 300.0
-
-[amp]
-input_gain = 18.0
-drive = 3.1991
-asymmetry = 0.12
-highpass_hz = 26.0
-cab_hz = 3328.12
-cab_resonance_hz = 92.17
-cab_resonance_q = 1.5956
-cab_resonance_db = -0.593
-compressor_threshold_db = -16.0
-compressor_ratio = 1.6
-attack_ms = 14.0
-release_ms = 120.0

@@ -1,12 +1,12 @@
-"""Fit a brass preset to VSCO 2 Community Edition sustains (CC0) on the CPU.
+"""Fit a brass or clarinet preset to VSCO 2 Community Edition sustains (CC0) on the CPU.
 
     git clone --depth 1 https://github.com/sgossner/VSCO-2-CE references/audio/fit/vsco
-    uv run python -m soundbench.scripts.models.chamber_fit.brass_fit french-horn \\
-        --recordings references/audio/fit/vsco/Brass --out build/chamber-fit/french-horn
+    uv run python -m soundbench.scripts.models.chamber_fit.wind_fit french-horn \\
+        --recordings references/audio/fit/vsco --out build/chamber-fit/french-horn
 
-Hundreds of candidate notes render at once on the renderer's own lip and bore
+Hundreds of candidate notes render at once on the renderer's own lip or reed
 kernel, so the fit and the playable instrument cannot disagree; the filters
-after the bell are applied to the harmonic levels analytically. A Sobol sweep
+after the bore are applied to the harmonic levels analytically. A Sobol sweep
 picks the starts and CMA-ES refines them.
 
 Recorded harmonic levels are band powers averaged over time and over both
@@ -44,11 +44,12 @@ SEMITONES = {n: i for i, n in enumerate(("C", "C#", "D", "D#", "E", "F", "F#", "
 LAYERS = {1: {1: 90}, 2: {1: 32, 3: 112}, 3: {1: 32, 2: 72, 3: 112}, 4: {1: 32, 2: 58, 3: 86, 4: 112}}
 # Below `lowcut_hz` a recording's room and stand, not the horn, set the level.
 SETS = {
-    "trumpet": dict(folder="Trumpet/sus", compass=(52, 84), held=(57, 67, 77), lowcut_hz=0),
-    "french-horn": dict(folder="F Horn/sus", compass=(41, 77), held=(50, 60, 74), lowcut_hz=135),
-    "trombone": dict(folder="Tenor Trombone/sus", compass=(40, 70), held=(46, 60, 65), lowcut_hz=0),
+    "trumpet": dict(folder="Brass/Trumpet/sus", compass=(52, 84), held=(57, 67, 77), lowcut_hz=0),
+    "french-horn": dict(folder="Brass/F Horn/sus", compass=(41, 77), held=(50, 60, 74), lowcut_hz=135),
+    "trombone": dict(folder="Brass/Tenor Trombone/sus", compass=(40, 70), held=(46, 60, 65), lowcut_hz=0),
+    "clarinet": dict(folder="Woodwinds/Clarinet/susLong", compass=(50, 84), held=(53, 65, 77), lowcut_hz=0),
 }
-SPACE = {  # name: (low, high, logarithmic)
+BRASS_SPACE = {  # name: (low, high, logarithmic)
     "lip_ratio": (.75, 1.02, False), "lip_q": (1.5, 15, True), "zeta": (.05, 2.5, True),
     "bell_hz": (150, 3000, True), "bell_q": (.4, 1.3, False), "bell_gain": (.6, .97, False),
     "steepening": (.02, 12, True), "pressure.0": (.004, .6, True), "pressure.1": (.3, 6, True),
@@ -57,7 +58,13 @@ SPACE = {  # name: (low, high, logarithmic)
     "radiation_hz": (20, 400, True), "resonance.0": (200, 6000, True), "resonance.1": (-14, 14, False),
     "resonance.2": (.5, 4, True),
 }
-BOUNDS = np.array([[math.log(lo), math.log(hi)] if log else [lo, hi] for lo, hi, log in SPACE.values()])
+REED_SPACE = {
+    "zeta": (.1, .9, False), "loss_hz": (400, 8000, True), "loss_gain": (.8, .995, False),
+    "register_hz": (300, 4000, True), "register_loss": (.05, .95, False), "radiation": (.05, 8, True),
+    "pressure.0": (.3, .8, True), "pressure.1": (.4, 1.6, True), "pressure_slope": (-.5, .5, False),
+    "formant_hz": (150, 4000, True), "formant_db": (-12, 14, False), "lowpass_hz": (1500, 14000, True),
+    "resonance.0": (200, 8000, True), "resonance.1": (-14, 14, False), "resonance.2": (.5, 4, True),
+}
 NOTE_S, STEADY = .34, int(.2*SR)
 NFFT = 1 << 14
 CENTS = 2**(np.arange(-90, 91, 5)/1200)
@@ -121,11 +128,12 @@ def speaking_notes(instrument):
 
 # --- Batched model --------------------------------------------------------
 
-_kernel = njit(fastmath=True)(cw._brass.py_func)
+_lip = njit(fastmath=True)(cw._brass.py_func)
+_reed = njit(fastmath=True)(cw._clarinet.py_func)
 
 
 @njit(parallel=True)
-def _notes(delay, lip, mouth, lip_q, zeta, bb, ba, wall, steep, rest, pole, f0, n, noise):
+def _lip_notes(delay, lip, mouth, lip_q, zeta, bb, ba, wall, steep, rest, pole, f0, n, noise):
     out = np.zeros((len(delay), n), np.float32)
     for j in prange(len(delay)):
         breath, seed = np.zeros(n), np.zeros(n)
@@ -133,8 +141,20 @@ def _notes(delay, lip, mouth, lip_q, zeta, bb, ba, wall, steep, rest, pole, f0, 
             t = i/48000.0
             breath[i] = mouth[j]*(1-np.exp(-t/.004))*(1+.01*noise[i])
             seed[i] = 3.0*np.exp(-t/.01)*np.sin(2*np.pi*f0[j]*t)
-        out[j] = _kernel(np.full(n, delay[j]), np.full(n, lip[j]), breath, seed, 48000, lip_q[j], zeta[j],
-                         bb[j], ba[j], wall[j], steep[j], rest[j], pole[j])
+        out[j] = _lip(np.full(n, delay[j]), np.full(n, lip[j]), breath, seed, 48000, lip_q[j], zeta[j],
+                      bb[j], ba[j], wall[j], steep[j], rest[j], pole[j])
+    return out
+
+
+@njit(parallel=True)
+def _reed_notes(upper, lower, hole_hz, hole_loss, mouth, zeta, gain, pole, n, noise):
+    out = np.zeros((len(upper), n), np.float32)
+    for j in prange(len(upper)):
+        breath = np.zeros(n)
+        for i in range(n):
+            breath[i] = mouth[j]*(1-np.exp(-i/48000.0/.006))
+        out[j] = _reed(np.full(n, upper[j]), np.full(n, lower[j]), np.full(n, hole_hz[j]), hole_loss[j], breath,
+                       .02*noise, 48000, zeta[j], np.array([gain[j], 0.0]), np.array([1.0, -pole[j]]))
     return out
 
 
@@ -164,8 +184,16 @@ def _harmonics(spectra, f0, ratios, count, step):
     return power, ratio, total
 
 
-def decode(x):
-    return {k: math.exp(v) if log else float(v) for (k, (_, _, log)), v in zip(SPACE.items(), x)}
+def space(instrument):
+    return REED_SPACE if instrument == "clarinet" else BRASS_SPACE
+
+
+def bounds(instrument):
+    return np.array([[math.log(lo), math.log(hi)] if log else [lo, hi] for lo, hi, log in space(instrument).values()])
+
+
+def decode(x, instrument):
+    return {k: math.exp(v) if log else float(v) for (k, (_, _, log)), v in zip(space(instrument).items(), x)}
 
 
 def peak_gain(hz, db, q, f):
@@ -174,33 +202,48 @@ def peak_gain(hz, db, q, f):
     return np.abs((b[0]+b[1]*z+b[2]*z*z)/(a[0]+a[1]*z+a[2]*z*z))
 
 
-def bell_filters(p, f):
-    """Gain of the renderer's filters after the bell."""
+def output_gain(p, f):
+    """Gain of the renderer's filters after the bore."""
     lowpass = (np.tan(np.pi*np.minimum(f, 23000)/SR)/np.tan(np.pi*p["lowpass_hz"]/SR))**6
-    return (peak_gain(p["formant_hz"], p["formant_db"], 1.2, f)
-            * peak_gain(p["resonance.0"], p["resonance.1"], p["resonance.2"], f)
-            / np.sqrt(1+lowpass) / np.sqrt(1+(p["radiation_hz"]/f)**4))
+    gain = (peak_gain(p["formant_hz"], p["formant_db"], 1.2, f)
+            * peak_gain(p["resonance.0"], p["resonance.1"], p["resonance.2"], f) / np.sqrt(1+lowpass))
+    if "radiation" in p:
+        k = np.tan(np.pi*np.minimum(f, 23000)/SR)/np.tan(np.pi*p["loss_hz"]/SR)
+        return gain*np.abs(1 + p["radiation"]*1j*k/(1+1j*k))
+    return gain/np.sqrt(1+(p["radiation_hz"]/f)**4)
 
 
-def losses(candidates, notes, instrument):
-    params = [decode(x) for x in candidates]
+def oscillate(params, notes, instrument, n):
+    """Every note of every candidate at the mouth of the bore, before the output filters."""
     count = len(notes)
     lane = lambda key: np.repeat([p[key] for p in params], count)
     f0 = np.tile([hertz(r["pitch"]) for r in notes], len(params))
     mode = np.tile([cw.fingering(instrument, r["pitch"])[0] for r in notes], len(params))
     velocity = np.tile([r["velocity"] for r in notes], len(params))
+    soft, loud = lane("pressure.0"), lane("pressure.1")
+    mouth = soft*np.maximum(loud/soft, 1.01)**(velocity/127)*(f0/440)**lane("pressure_slope")
+    noise = np.random.default_rng(1).standard_normal(n)
+    if instrument == "clarinet":
+        pole = np.exp(-2*np.pi*lane("loss_hz")/SR)
+        loop = np.concatenate([cw.phase_delay([1-g], [1, -g], f0[:count], SR) for g in pole[::count]])
+        one_way = SR*mode/(4*f0) - loop/2
+        upper = np.where(mode > 1, SR/(4*f0), one_way/2)
+        return f0, _reed_notes(upper, one_way-upper, np.where(mode > 1, lane("register_hz"), 0.0), lane("register_loss"),
+                               mouth, lane("zeta"), lane("loss_gain")*(1-pole), pole, n, noise)
     bells = [cw.bell(p, SR) for p in params]
     loop = np.concatenate([
         cw.phase_delay(b, a, f0[:count], SR) + cw.phase_delay([1, -1], [1, -.9985], f0[:count], SR)
         + cw.phase_delay([1-p["bore_lp_pole"]], [1, -p["bore_lp_pole"]], f0[:count], SR)
         for (b, a), p in zip(bells, params)])
-    soft, loud = lane("pressure.0"), lane("pressure.1")
-    mouth = soft*np.maximum(loud/soft, 1.01)**(velocity/127)*(f0/440)**lane("pressure_slope")
-    n = int(NOTE_S*SR)
-    y = _notes(SR*mode/f0 - loop, f0*lane("lip_ratio"), mouth, lane("lip_q"), lane("zeta"),
-               np.repeat([b for b, _ in bells], count, 0), np.repeat([a for _, a in bells], count, 0),
-               lane("bell_gain"), lane("steepening"), lane("lip_rest"), lane("bore_lp_pole"), f0, n,
-               np.random.default_rng(1).standard_normal(n))
+    return f0, _lip_notes(SR*mode/f0 - loop, f0*lane("lip_ratio"), mouth, lane("lip_q"), lane("zeta"),
+                          np.repeat([b for b, _ in bells], count, 0), np.repeat([a for _, a in bells], count, 0),
+                          lane("bell_gain"), lane("steepening"), lane("lip_rest"), lane("bore_lp_pole"), f0, n, noise)
+
+
+def losses(candidates, notes, instrument):
+    params = [decode(x, instrument) for x in candidates]
+    count = len(notes)
+    f0, y = oscillate(params, notes, instrument, int(NOTE_S*SR))
     y = np.nan_to_num(y, posinf=0, neginf=0)
     steady = y[:, -STEADY:]
     onset = 10*np.log10((y[:, int(.06*SR):int(.11*SR)]**2).mean(1)/((steady**2).mean(1)+1e-20) + 1e-9)
@@ -220,7 +263,7 @@ def losses(candidates, notes, instrument):
                 continue
             k = len(r["harmonics"])
             f = np.arange(1, k+1)*f0[q]
-            radiated = power[q, :k]*bell_filters(p, f)**2
+            radiated = power[q, :k]*output_gain(p, f)**2
             if not spoke or not radiated.sum() > 1e-9:
                 fits.append(300.0)
                 continue
@@ -239,8 +282,10 @@ def losses(candidates, notes, instrument):
 
 def configure(base, params, compass):
     c = {k: v for k, v in base.items() if k != "gesture"}
-    c.update(compass=list(compass), pressure=[0.0, 0.0], resonance=[0.0, 0.0, 0.0], bell_highpass=False, attack_s=.004,
-             tuning_cents=[0.0]*(compass[1]-compass[0]+1), mute=[])
+    c.update(compass=list(compass), pressure=[0.0, 0.0], resonance=[0.0, 0.0, 0.0],
+             tuning_cents=[0.0]*(compass[1]-compass[0]+1))
+    if "bell_hz" in params:
+        c.update(bell_highpass=False, attack_s=.004, mute=[])
     for name, value in params.items():
         key, _, index = name.partition(".")
         if index:
@@ -283,18 +328,19 @@ def main():
     train = [r for r in notes if r["pitch"] not in held] + speaking_notes(args.instrument)
     objective = lambda x: losses(x, train, args.instrument)
     start = time.time()
-    sweep = qmc.scale(qmc.Sobol(len(BOUNDS), seed=args.seed).random(512), *BOUNDS.T)
+    box = bounds(args.instrument)
+    sweep = qmc.scale(qmc.Sobol(len(box), seed=args.seed).random(512), *box.T)
     order = sweep[np.argsort(np.concatenate([objective(sweep[i:i+32]) for i in range(0, 512, 32)]))]
     best = (np.inf, None)
     for k, x0 in enumerate(order):
-        x, value, _, _ = batched_cmaes(objective, BOUNDS, x0, sigma0=.18, popsize=32, generations=args.generations,
+        x, value, _, _ = batched_cmaes(objective, box, x0, sigma0=.18, popsize=32, generations=args.generations,
                                        batch_size=32, seed=args.seed+k)
         print(f"start {k+1}: train {value:.1f}, held out {losses(x[None], [r for r in notes if r['pitch'] in held], args.instrument)[0]:.1f}, "
               f"{time.time()-start:.0f} s", flush=True)
         best = min(best, (value, x.tolist()))
         if time.time()-start > args.seconds:
             break
-    c = configure(cw.load_config(args.instrument), decode(best[1]), SETS[args.instrument]["compass"])
+    c = configure(cw.load_config(args.instrument), decode(best[1], args.instrument), SETS[args.instrument]["compass"])
     c = set_level(calibrate_tuning(c, args.instrument), args.instrument)
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out/"preset.toml").write_text(tomli_w.dumps(c))

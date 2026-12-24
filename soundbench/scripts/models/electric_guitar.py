@@ -566,6 +566,10 @@ def render(events, seconds, owners=1, config=None, *,
                 # Round-trip wave time from pickup to bridge and back = (d_p / L_open) * T_open.
                 delayed = _fractional_delay(y, pos * period)
                 comb = y - delayed
+                # Every pickup hears a standing wave at the same moment, midway
+                # between the wave's trip to the bridge and its return.
+                if pos < max(p["position"]):
+                    comb = _fractional_delay(comb, (max(p["position"]) - pos) * period / 2)
                 picked += wt * _aperture_smooth(comb, ap * period)
             out[own] += picked / w_norm
 

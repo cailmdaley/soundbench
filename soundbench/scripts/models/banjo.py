@@ -245,8 +245,12 @@ def _rich_coefficients(pitch, sr, dispersion, bank, lane, stages=np.zeros(3)):
 def _render(events, pulses, samples, owners_count, sr, opens, t60, mix, dispersion,
             release, choke, smoothing, coupling, feedback, modal_c, modal_r2,
             modal_in, modal_weights, head_pickup, string_pickup, output_gain, threshold, bank, stages,
-            continuous=False, glide=1.0, contact=0, contact_keep=1.0, fractional_pluck=False):
+            continuous=False, glide=1.0, contact=0, contact_keep=1.0, fractional_pluck=False,
+            reflected=False):
     """Run the shared traveling-wave strings, bridge and modal body.
+
+    A pluck sends its pulse and, a comb delay later, that pulse inverted; with
+    reflected=True each pulse already holds both.
 
     By default a pluck clears its string and a damping change applies its
     whole per-period loss at the read point at once, so the output steps.
@@ -349,6 +353,11 @@ def _render(events, pulses, samples, owners_count, sr, opens, t60, mix, dispersi
                     else:
                         extra_loss[s] = loss_target[s] = gain
             if kind in (0, 3, 4):
+                if reflected:
+                    for j in range(pulses.shape[1]):
+                        injection[s, (pos + j) % size] += pulses[event_index, j]
+                    event_index += 1
+                    continue
                 travel = max(1.0, ev[8] * sr / (440.0 * 2.0 ** ((ev[4] - 69.0) / 12.0)))
                 comb = int(travel)
                 fraction = travel - comb if fractional_pluck else 0.0

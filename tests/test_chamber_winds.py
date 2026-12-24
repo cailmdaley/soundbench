@@ -193,18 +193,18 @@ def test_brass_ranks_dark_to_bright():
     assert brightness("french-horn") < trumpet
 
 
-def test_brass_fit_model_matches_the_renderer():
+def test_wind_fit_model_matches_the_renderer():
     """The batch fitter's filters and kernel reproduce the renderer's steady harmonics."""
-    from soundbench.scripts.models.chamber_fit import brass_fit as bf
+    from soundbench.scripts.models.chamber_fit import wind_fit as wf
     c = config("trombone")
-    flat = {**{k: c[k] for k in bf.SPACE if "." not in k}, "pressure.0": c["pressure"][0], "pressure.1": c["pressure"][1],
+    flat = {**{k: c[k] for k in wf.BRASS_SPACE if "." not in k}, "pressure.0": c["pressure"][0], "pressure.1": c["pressure"][1],
             **{f"resonance.{i}": v for i, v in enumerate(c["resonance"])}}
-    x = np.array([np.log(flat[k]) if log else flat[k] for k, (_, _, log) in bf.SPACE.items()])
+    x = np.array([np.log(flat[k]) if log else flat[k] for k, (_, _, log) in wf.BRASS_SPACE.items()])
     audio = play("trombone", [note(58, 72, length=1.1)], dict(c, noise=.01, breath_noise=0.0), 1.4)
-    f = note_features(audio, SR, bf.hertz(58))
-    power = bf.harmonic_power(audio[SR//2:SR], f["f0"])
+    f = note_features(audio, SR, wf.hertz(58))
+    power = wf.harmonic_power(audio[SR//2:SR], f["f0"])
     own = dict(pitch=58, velocity=72, harmonics=10*np.log10(power/power.sum()), level=-20.0)
-    assert bf.losses(x[None], [own], "trombone")[0] < 9  # a 3 dB rms difference
+    assert wf.losses(x[None], [own], "trombone")[0] < 9  # a 3 dB rms difference
 
 
 def test_clarinet_register_break_and_odd_harmonics():
