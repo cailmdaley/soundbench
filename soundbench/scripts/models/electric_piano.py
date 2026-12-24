@@ -1,47 +1,91 @@
-"""Hammer-excited tine/tonebar modes through an asymmetric magnetic pickup.
+"""Tine and tonebar motion through an asymmetric magnetic pickup.
 
-The effective pickup flux is differentiated to voltage. Large tine excursions
-sample its curvature, creating velocity-dependent bark without sample layers.
+The tine swings in front of a pole tip, and the flux through the coil,
+1/sqrt(gap^2 + (offset - x)^2), is differentiated to voltage. A gentle strike
+stays on one side of the field; a hard one crosses it twice per cycle, which
+trades the fundamental for its octave and upper harmonics and gives the bark.
+Displacement is measured in units of the default gap. Air and magnetic drag
+grow with the swing, so a loud note settles faster than a soft one.
+
+Each key's swing, pickup offset and losses are tables over measured keys,
+interpolated between them. `scripts/models/electric_piano_fit.py` measures them.
 Two-times synthesis and polyphase decimation suppress nonlinear aliasing.
 """
+import math
 import numpy as np
-from scipy.signal import resample_poly, butter, sosfilt
+from scipy.signal import resample_poly, butter, oaconvolve, sosfilt
 from .keys_common import SR, ROOT, load_config as _load, validate, curve, smooth, finish
-from .piano import hammer_force
 from soundbench.scripts.paths import preset_path
 
 CONFIG = preset_path('electric-piano')
-RATIOS = np.array([1., 1.0012, 6.267, 17.55])
+KEY_TABLES = ('swing', 'offset', 'loss', 'drag')
 
 
 def load_config(path=CONFIG):
-    cfg = _load('electric-piano',path)
-    if not 0 < cfg['tine']['t60_s'] <= 30 or not .005 <= cfg['damper']['release_s'] <= 1:
-        raise ValueError('invalid tine decay or damper release')
-    if not .1 <= cfg['pickup']['gap'] <= 5 or not .01 <= cfg['pickup']['offset'] <= 3:
+    cfg = _load('electric-piano', path)
+    keys = cfg['keys']; pitch = keys['pitch']
+    if len(pitch) < 2 or any(b <= a for a, b in zip(pitch, pitch[1:])):
+        raise ValueError('keys.pitch must rise and name at least two keys')
+    for name in KEY_TABLES:
+        if len(keys[name]) != len(pitch) or not all(math.isfinite(v) and 0 <= v <= 60 for v in keys[name]):
+            raise ValueError(f'keys.{name} needs one finite value in [0, 60] for each key')
+    if min(keys['swing']) <= 0 or min(keys['loss']) <= 0:
+        raise ValueError('keys.swing and keys.loss must be positive')
+    if not .005 <= cfg['damper']['release_s'] <= 1:
+        raise ValueError('invalid damper release')
+    if not .1 <= cfg['pickup']['gap'] <= 5 or not 0 < cfg['hammer']['swing'] <= 10:
         raise ValueError('invalid pickup geometry')
-    if cfg['effect']['mode'] not in ('off','tremolo','stereo'):
+    voicing = cfg['pickup']['voicing_db']
+    if any(not 20 <= hz <= 20000 or abs(db) > 24 for hz, db in voicing) or any(b[0] <= a[0] for a, b in zip(voicing, voicing[1:])):
+        raise ValueError('pickup.voicing_db needs rising [hz, dB] pairs within 24 dB')
+    if cfg['effect']['mode'] not in ('off', 'tremolo', 'stereo'):
         raise ValueError('effect mode is off, tremolo or stereo')
     return cfg
 
 
-def modal_parameters(pitch, velocity, cfg):
-    hz = 440*2**((pitch-69)/12)*2**(cfg['tine'].get('tuning_cents',0)/1200)
-    f = hz*RATIOS.copy()
-    # The tonebar's coupled companion beats gently against the tine's root.
-    f[1] = hz*2**(cfg['tine']['beat_cents']/1200)
-    decay = np.clip(cfg['tine']['t60_s']*2**(-(pitch-60)*cfg['tine']['decay_register']/12), .5, 30.)
-    rates = np.log(1000)/decay*np.array([1.,.65, cfg['tine']['upper_loss'],cfg['tine']['upper_loss']*2])
-    amp = np.array([1.,cfg['tine']['tonebar_gain'],cfg['tine']['bell_gain']*(velocity/127)**1.3,.015*(velocity/127)**2])
-    amp *= (velocity/127)**cfg['hammer']['velocity_exponent']
-    return f, rates, amp
+def key_state(pitch, velocity, cfg):
+    """(peak swing in gaps, pickup offset, loss 1/s, drag) of one strike."""
+    keys = cfg['keys']; at = lambda name: float(np.interp(pitch, keys['pitch'], keys[name]))
+    swing = float(np.exp(np.interp(pitch, keys['pitch'], np.log(keys['swing']))))
+    swing *= cfg['hammer']['swing']*10**(cfg['hammer']['db_per_velocity']*(velocity-100)/20)
+    return swing, at('offset'), at('loss'), at('drag')
 
 
-def pickup_voltage(x, cfg, sr=SR*2):
-    p = cfg['pickup']; gap=p['gap']; offset=p['offset']
-    # Flux at a laterally offset pole tip; derivative is the induced EMF.
-    flux = 1/np.sqrt(gap*gap+(offset-x*p['excursion'])**2)
-    return np.diff(flux,prepend=flux[0])*sr/(2*np.pi*440)
+def displacement(pitch, velocity, cfg, t):
+    """Tine displacement over time, in gaps, before the damper."""
+    hz = 440*2**((pitch-69)/12); tine = cfg['tine']; bar = cfg['tonebar']
+    swing, _, loss, drag = key_state(pitch, velocity, cfg)
+    fade = np.exp(-loss*t)
+    x = swing*fade/(1+drag*swing/loss*(1-fade))*np.sin(2*np.pi*hz*t)
+    if bar['beat_gain']:
+        # The tonebar's coupled companion beats gently against the tine.
+        x += bar['beat_gain']*swing*np.exp(-loss*t)*np.sin(2*np.pi*hz*2**(bar['beat_cents']/1200)*t)
+    # The tonebar assembly rocks on its rubber mounts just after the strike.
+    mount = bar['mount_hz']*2**((pitch-60)/bar['mount_octave_keys'])
+    mount_loss = bar['mount_loss']*2**((pitch-60)/12*bar['mount_loss_register'])
+    x += bar['mount_gain']*swing*np.exp(-mount_loss*t)*np.sin(2*np.pi*mount*t)
+    # A harder strike is a shorter contact, which reaches the tine's own overtones.
+    bright = 10**(tine['bell_db_per_velocity']*(velocity-100)/20)
+    octave = (pitch-60)/12
+    for ratio, gain, tilt, rate in zip(tine['ratios'], tine['bell_gain'], tine['bell_db_per_octave'], tine['bell_loss']):
+        if hz*ratio < SR*.45:
+            level = gain*bright*10**(tilt*octave/20)*swing
+            x += level*np.exp(-rate*2**(octave*tine['bell_loss_register'])*t)*np.sin(2*np.pi*hz*ratio*t)
+    return x
+
+
+def pickup_voltage(x, offset, gap, sr=SR*2):
+    flux = 1/np.sqrt(gap*gap+(offset-x)**2)
+    return np.diff(flux, prepend=flux[0])*sr
+
+
+def voicing_filter(points, taps=1024, size=8192):
+    """Minimum-phase filter through [hz, dB] points, flat beyond the ends."""
+    freq = np.fft.rfftfreq(size, 1/SR)
+    db = np.interp(np.log(np.maximum(freq, 1)), np.log([p[0] for p in points]), [p[1] for p in points])
+    cepstrum = np.fft.irfft(db*np.log(10)/20)
+    cepstrum[1:size//2] *= 2; cepstrum[size//2+1:] = 0
+    return np.fft.irfft(np.exp(np.fft.rfft(cepstrum)))[:taps]
 
 
 def pedal_release(note, controls, seconds):
@@ -61,22 +105,12 @@ def render(notes, seconds, config=None, controls=()):
         start=round(note['time']*sr); release=pedal_release(note,controls,seconds)
         end=min(n,round((release+cfg['damper']['release_s']*12)*sr))
         t=np.arange(end-start)/sr
-        f,rates,amp=modal_parameters(note['pitch'],note['velocity'],cfg)
-        # Dissipative felt contact provides a velocity-dependent impulse spectrum.
-        hc={'engine':{'sample_rate':sr},'hammer':cfg['hammer']}
-        force=hammer_force(note['velocity'],hc)
-        x=np.zeros(len(t))
-        for hz,rate,a in zip(f,rates,amp):
-            if hz >= sr*.4: continue
-            transfer=np.sum(force*np.exp(-2j*np.pi*hz*np.arange(len(force))/sr))
-            phase=np.angle(transfer)
-            x+=a*abs(transfer)*np.sin(2*np.pi*hz*t+phase)*np.exp(-rate*t)
-        x*=1-np.exp(-t/cfg['hammer']['attack_s'])
-        damp=np.exp(-np.maximum(t-(release-note['time']),0)/cfg['damper']['release_s'])
-        x*=damp
-        voltage=pickup_voltage(x,cfg,sr)
-        # Pitch compensation reflects pickup inductance/voicing, not note normalization.
-        voltage*=440/f[0]
+        offset=key_state(note['pitch'],note['velocity'],cfg)[1]
+        x=displacement(note['pitch'],note['velocity'],cfg,t)*(1-np.exp(-t/cfg['hammer']['attack_s']))
+        x*=np.exp(-np.maximum(t-(release-note['time']),0)/cfg['damper']['release_s'])
+        voltage=pickup_voltage(x,offset,cfg['pickup']['gap'],sr)
+        # Induced voltage grows with pitch as the swing shrinks, which balances the keyboard.
+        voltage/=2*np.pi*440
         out[start:end]+=voltage
         when=round(release*sr)
         count=min(round(.09*sr),n-when)
@@ -87,6 +121,7 @@ def render(notes, seconds, config=None, controls=()):
     drive=cfg['amp']['drive']
     out=np.tanh(out*drive)/drive
     out=resample_poly(out,1,2)[:round(seconds*SR)]
+    if cfg['pickup']['voicing_db']: out=oaconvolve(out,voicing_filter(cfg['pickup']['voicing_db']))[:len(out)]
     out=sosfilt(butter(2,cfg['amp']['lowpass_hz'],fs=SR,output='sos'),out)
     e=cfg['effect']; default={'off':0,'tremolo':1,'stereo':2}[e['mode']]
     mode=np.rint(curve(controls,92,len(out),default*127/2)*2/127).astype(int)

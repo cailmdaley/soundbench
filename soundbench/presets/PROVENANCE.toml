@@ -407,13 +407,13 @@ files = [
     "electric-piano/default.toml",
     "electric-piano/tremolo.toml",
 ]
-basis = "Tine/pickup model with spectral/decay statistics from Rhodes proxies"
-limits = "Mark II family proxies do not verify Mark I authenticity."
+basis = "Thirteen keys of a 1977 Rhodes Mark I Stage 73, F1 to D6, each at three to five strengths. Every key has its own swing, pickup offset, loss and drag, and one smooth tone curve is shared by all. Rendered notes match the recorded levels of the first twelve harmonics, at six times through the decay, within 2.7 dB rms. A key predicted from its neighbors is 5.2 dB off, because each pickup is voiced by hand. Bell and mount-knock levels follow the inharmonic partials in the same notes."
+limits = "The recording went through its maker's treble boost and low-mid scoop, which the tone curve includes. Its samples are evened in level, so the keyboard's balance comes from the model. Keys above D6, the damper's release and thump, `bark` and the effects are not measured."
 
 [[sets.sources]]
-creator = "tim.kahn"
-title = "Rhodes Mark II recordings, Freesound 65762 and 65730"
-url = "https://freesound.org/people/tim.kahn/sounds/65762/"
+creator = "Jeffrey Learman"
+title = "jRhodes3d, mono samples"
+url = "https://github.com/sfzinstruments/jlearman.jRhodes3d"
 recording_terms = "CC BY 4.0"
 relation = "Measurement/calibration; no waveform is bundled"
 

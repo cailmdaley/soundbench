@@ -32,7 +32,7 @@ The playing sheet under `references/` documents each instrument's controls and p
 | `dobro` | 62 | `default` | Approved. Square-neck construction and steel-bar noise are unverified. |
 | `organ` | 60 | `default`, `clean`, `gospel`, `hollow`, `jazz`: drawbar registrations; `flute`: flute drawbars with no leakage, key click or Leslie | Fitted to family proxies, not a verified tonewheel organ. |
 | `pipe-organ` | 60 | `default`, with stops chosen by `registration`: `flutes`, two stopped ranks measured from a Renaissance organ; `principal`, `plenum`, `pedal`, set by design | Unreviewed. |
-| `electric-piano` | 55 | `default`: tine piano; `bark`: pickup closer to the tine, a harder attack; `tremolo`: with amplitude tremolo | Fitted to family proxies, not a verified Rhodes. |
+| `electric-piano` | 55 | `default`: a 1977 Rhodes; `bark`: struck harder, with more bell; `tremolo`: with amplitude tremolo | Thirteen keys measured from recordings at up to five strengths. |
 | `flabiol` | 84 | `default`; `d`, `g`: just scales on D and G | On Era. Tuning is constructed; the jet is calibrated on a tin whistle, not a flabiol. |
 | `xeremia` | 60 | `default`; `d`, `g`: D4 and G4 chanters | On Era. Calibrated on Galician gaita recordings with constructed tuning; rests don't silence the chanter. |
 | `trumpet` | 70 | `default`: open B-flat trumpet fitted to one player's sustained notes (VSCO 2 CE); `anechoic`: fitted to Iowa anechoic notes, brighter at every dynamic; `flugelhorn`: wider and darker, hand-set; `harmon`: harmon-muted, mute fitted to VSCO 2 CE sustains | Unreviewed. Lip valve on an equivalent-cone bore; the mute is a radiation filter. |
