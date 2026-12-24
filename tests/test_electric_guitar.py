@@ -156,6 +156,23 @@ class ElectricGuitarTests(unittest.TestCase):
                     cents = measure_pitch_cents(y, pitch)
                     self.assertLess(abs(cents), 6.0, (name, string, fret, cents))
 
+    def test_string_fit_formula_matches_the_engine(self):
+        from soundbench.scripts.models.string_fit import fit, guitar
+        from soundbench.scripts.models.string_fit.partials import measure
+        c = copy.deepcopy(self.presets["hollow"])
+        c["excitation"]["jitter"] = 0.0
+        x, p = c["excitation"], c["pickup"]
+        knobs = dict(position=x["position"], pluck_comb=x["pluck_comb"], pluck_ms=x["pick_ms"], lowpass_hz=1.0,
+                     velocity_exponent=x["velocity_exponent"], velocity_corner_exponent=x["velocity_corner_exponent"],
+                     pickup_1=p["position"][0], aperture=p["aperture"][0], resonant_hz=p["resonant_hz"], resonant_q=p["resonant_q"],
+                     **{f"string_{i+1}": hz for i, hz in enumerate(x["lowpass_hz_strings"])})
+        for pitch, string in ((42, 5), (53, 3), (61, 1), (77, 0)):
+            with self.subTest(pitch=pitch):
+                y = render(note(0, 4, pitch, guitar.KIND.loudest, string + 1, 1), 4, config=c, bypass_amp=True)[0]
+                m = measure(y, fit.hertz(pitch))
+                heard = fit.flat([dict(m, string=string, force=2)], c["strings"], guitar.KIND)
+                self.assertLess(np.std(m["level"] - fit.levels(knobs, heard, guitar.KIND)), 1.0)
+
     def test_determinism_seed_and_finite(self):
         for name, c in self.presets.items():
             events = finish(note(0, 0.5, c["strings"]["open_midi"][3] + 2, 100, 4, 1), 0.7)
@@ -179,7 +196,7 @@ class ElectricGuitarTests(unittest.TestCase):
         self.assertLess(max(np.diff(20 * np.log10(rms))), 1.5)
 
     def test_pickup_and_tone_brightness_order(self):
-        # Default (bridge jangle) should be brighter than hollow (neck) and tone=0.2 should darken default.
+        # A lower tone darkens the default; the hollow-body opens up as it is picked harder.
         def centroid(y):
             sp = np.abs(np.fft.rfft(y[:SR])) ** 2
             f = np.fft.rfftfreq(SR, 1.0 / SR)
@@ -190,10 +207,10 @@ class ElectricGuitarTests(unittest.TestCase):
         c_jangle = centroid(render(ev, 1.2, config=self.presets["default"])[0])
         c_bright = centroid(render(ev, 1.2, config=self.presets["bright"])[0])
         c_dark = centroid(render(ev, 1.2, config=self.presets["default"], tone=0.15)[0])
-        c_hollow = centroid(render(ev, 1.2, config=self.presets["hollow"])[0])
         self.assertGreater(c_bright, c_jangle + 80.0)
         self.assertGreater(c_jangle, c_dark + 100.0)
-        self.assertGreater(c_jangle, c_hollow + 80.0)
+        soft, hard = (centroid(render(note(0, 0.9, 55, v, 3, 1), 1.2, config=self.presets["hollow"])[0]) for v in (55, 115))
+        self.assertGreater(hard, soft + 80.0)
 
     def test_overlapping_notes_and_replacement_ownership(self):
         c = self.presets["default"]

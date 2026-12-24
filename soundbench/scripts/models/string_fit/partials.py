@@ -16,6 +16,7 @@ WINDOW = 8192
 HOP = 960
 
 LEVEL_AT = .1
+NOTES = {"c": 0, "db": 1, "d": 2, "eb": 3, "e": 4, "f": 5, "gb": 6, "g": 7, "ab": 8, "a": 9, "bb": 10, "b": 11}
 
 
 def load(path):
@@ -75,7 +76,7 @@ def measure(x, nominal, partials=40, top_hz=8000, seconds=4.0):
     span in which it stays 8 dB above the noise and within 30 dB of its start.
     The level is read off that line LEVEL_AT seconds after the attack, since a
     line run back to the pluck itself overstates partials that die at once.
-    A partial with no such span is NaN.
+    Partials with no such span are left out; `number` says which remain.
     """
     f0, stiffness = locate(x, nominal)
     x = x[:int(seconds*SR)]
@@ -102,4 +103,5 @@ def measure(x, nominal, partials=40, top_hz=8000, seconds=4.0):
         t, y = times[1:n], track[1:n]
         slope, start = np.polyfit(t, y, 1, w=np.exp(-t/1.0))
         level[i], rate[i] = start+slope*LEVEL_AT, max(-slope/8.6859, .2)
-    return dict(f0=f0, stiffness=stiffness, freqs=freqs, level=level, rate=rate)
+    good = np.isfinite(freqs) & np.isfinite(level)
+    return dict(f0=f0, stiffness=stiffness, freqs=freqs[good], level=level[good], rate=rate[good], number=np.flatnonzero(good)+1)

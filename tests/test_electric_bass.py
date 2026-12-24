@@ -165,25 +165,23 @@ class BassTests(unittest.TestCase):
         with self.assertRaises(ValueError):schedule(m,[0],self.c)
 
     def test_string_fit_formula_matches_the_engine(self):
-        from soundbench.scripts.models.string_fit import bass
+        from soundbench.scripts.models.string_fit import bass, fit
         from soundbench.scripts.models.string_fit.partials import measure
         c = copy.deepcopy(self.c)
         x, p = c['excitation'], c['pickup']
         x.update(jitter=0., noise=0.)
         c['amp'].update(drive=0, cab_hz=19000, compressor_ratio=1)
-        knobs = dict(softest=.25, position=x['position'], pluck_comb=x['pluck_comb'], finger_ms=x['finger_ms'],
+        knobs = dict(softest=.25, position=x['position'], pluck_comb=x['pluck_comb'], pluck_ms=x['finger_ms'],
                      lowpass_hz=x['lowpass_hz'], velocity_corner_exponent=x['velocity_corner_exponent'],
-                     velocity_exponent=x['velocity_exponent'], bridge_pickup=p['position'][0], neck_pickup=p['position'][1],
-                     bridge_weight=p['weight'][0]/p['weight'][1], aperture=p['aperture'][0],
+                     velocity_exponent=x['velocity_exponent'], pickup_1=p['position'][0], pickup_2=p['position'][1],
+                     weight_1=p['weight'][0]/p['weight'][1], aperture=p['aperture'][0],
                      resonant_hz=p['resonant_hz'], resonant_q=p['resonant_q'])
         for pitch, lane in ((51, 1), (57, 0)):
             with self.subTest(pitch=pitch):
                 y = render([[0, 0, lane, 0, pitch, 118, 0, 0, 0, 0, 1]], 3, config=c)[0]
                 m = measure(y, 440*2**((pitch-69)/12))
-                good = np.isfinite(m['level'])
-                r = {k: m[k][good] for k in ('freqs', 'level', 'rate')}
-                note_ = dict(r, f0=m['f0'], string=lane, dynamic='ff')
-                gap = note_['level']-bass.levels(knobs, bass.flat([note_], c['strings']))
+                heard = fit.flat([dict(m, string=lane, force=3)], c['strings'], bass.KIND)
+                gap = m['level']-fit.levels(knobs, heard, bass.KIND)
                 self.assertGreater(len(gap), 12)
                 self.assertLess(np.median(abs(gap-np.median(gap))), 1.5)
 

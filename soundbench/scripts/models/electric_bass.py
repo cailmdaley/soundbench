@@ -11,21 +11,20 @@ from pathlib import Path
 
 import numpy as np
 from numba import njit
-from scipy.fft import irfft, next_fast_len, rfft
 from scipy.signal import butter, lfilter, resample_poly, sosfilt
 from soundbench.scripts.models.banjo import _render, _output_guard
+from soundbench.scripts.models import stiff_string
 from soundbench.scripts.models.string_loss import design_loss, PITCHES
 from soundbench.scripts.paths import preset_path, read_preset
 
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG = preset_path('electric-bass')
 SR = 48000
-_APERTURE_SIGMA = .21233   # of a Gaussian whose half-width is the aperture's
 
 
 def _aperture_smooth(y, aperture_samples):
     """Causal Gaussian magnetic polepiece spatial integration."""
-    sigma = _APERTURE_SIGMA * aperture_samples
+    sigma = stiff_string.APERTURE_SIGMA * aperture_samples
     if sigma < 0.25:
         return y
     radius = min(48, int(math.ceil(3.0 * sigma)))
@@ -242,40 +241,6 @@ def amp_stage(y, config):
     return y[0] if mono else y
 
 
-def open_harmonic(f, open_hz, stiffness):
-    """Which harmonic of the open string, as a real number, rings at each frequency.
-
-    A stiff string's partials stretch as h*sqrt(1 + stiffness*h*h), so a wave of
-    frequency f is longer than on a limp one. Half of the result is the number
-    of its wavelengths along the open string, at every fret.
-    """
-    g = np.asarray(f)/open_hz*math.sqrt(1+stiffness)
-    return g*np.sqrt(2/(1+np.sqrt(1+4*stiffness*g*g)))
-
-
-def _stiff_pluck(pulse, position, comb, open_hz, stiffness, reach):
-    """A pluck and its reflection from the bridge, on a string whose high partials travel faster.
-
-    comb is how completely the reflection cancels the partials with a node under
-    the finger: 1 for a point that lets go at once, 0 for none of it.
-    """
-    size = 512+math.ceil(SR/open_hz/2)
-    f = np.fft.rfftfreq(4096, 1/SR)
-    back = 1-comb*np.exp(-2j*np.pi*open_harmonic(f, open_hz, stiffness)*position)
-    return np.pad(np.fft.irfft(np.fft.rfft(pulse, 4096)*back, 4096)[:size], (0, reach-size))
-
-
-def _stiff_pickup(y, p, open_hz, stiffness):
-    """The pickups' sum of a stiff string's standing waves, each read at its own place."""
-    n = next_fast_len(len(y)+4096, real=True)
-    f = np.fft.rfftfreq(n, 1/SR)
-    waves = np.pi*open_harmonic(f, open_hz, stiffness)
-    heard = sum(weight*np.sin(waves*position)*np.exp(-.5*(2*np.pi*f*_APERTURE_SIGMA*aperture/open_hz)**2)
-                for position, aperture, weight in zip(p['position'], p['aperture'], p['weight']))
-    lag = np.exp(-1j*np.pi*f*max(p['position'])/open_hz)
-    return irfft(rfft(y, n)*2j*heard*lag, n)[:len(y)]
-
-
 def _delayed(y, delay):
     integer = int(delay); fraction = delay-integer
     out = np.zeros_like(y)
@@ -316,7 +281,7 @@ def render(events, seconds, owners=1, config=None):
     thump_ms = float(x.get('thump_ms', 18.0))
     opens_hz = 440*2**((np.array(s['open_midi'],float)-69)/12)
     stiffness = s.get('stiffness')
-    reach = 512 if stiffness is None else 512+math.ceil(SR/min(opens_hz)/2)
+    reach = 512 if stiffness is None else stiff_string.pluck_reach(min(opens_hz))
     expanded, pulses, noises = [], [], np.zeros((owners*4,round(seconds*SR)))
     thumps = np.zeros((owners, round(seconds*SR))) if thump_gain > 0 else None
     for r in rows:
@@ -340,7 +305,7 @@ def render(events, seconds, owners=1, config=None):
             alpha = 1-math.exp(-2*math.pi*min(cutoff,20000)/SR)
             pulse = amp*lfilter([alpha],[1,-(1-alpha)], (1-pole)*pole**np.arange(512))
             if stiffness is not None:
-                pulse = _stiff_pluck(pulse, r[8], x.get('pluck_comb', 1.), opens_hz[lane], stiffness[lane], reach)
+                pulse = stiff_string.pluck(pulse, r[8], x.get('pluck_comb', 1.), opens_hz[lane], stiffness[lane], reach)
             length = 960 if kind == 6 else 192
             burst = lfilter([1,-1],[1,-.75],rng.normal(size=length))*np.exp(-np.arange(length)/(160 if kind == 6 else 35))
             burst /= max(np.sqrt(np.sum(burst**2)),1e-12)
@@ -384,7 +349,7 @@ def render(events, seconds, owners=1, config=None):
             y = audio[owner*4+lane]
             period = SR/(440*2**((s['open_midi'][lane]-69)/12))
             if stiffness is not None:
-                out[owner] += _stiff_pickup(y, p, opens_hz[lane], stiffness[lane])/sum(p['weight'])
+                out[owner] += stiff_string.pickups(y, p, opens_hz[lane], stiffness[lane])/sum(p['weight'])
                 continue
             pickup = np.zeros_like(y)
             for position, aperture, weight in zip(p['position'],p['aperture'],p['weight']):
