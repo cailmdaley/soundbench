@@ -1,0 +1,73 @@
+# Open B-flat trumpet, fitted to anechoic notes at pp, mf and ff: close, bright and unforgiving.
+sample_rate = 48000
+seed = 2101
+output_gain = 0.0985
+compass = [
+    52,
+    84,
+]
+pressure = [
+    0.112,
+    1.7600234034590092,
+]
+pressure_slope = 0.10158558745435825
+attack_s = 0.003986444885791733
+release_s = 0.08
+slur_s = 0.03
+tail_seconds = 1.0
+vibrato_cents = 15.0
+vibrato_hz = 5.2
+tremor_cents = 2.0
+noise = 0.037631453891732884
+breath_noise = 0.0025
+lowpass_hz = 3724.7651377541656
+formant_hz = 1278.1819420732868
+formant_db = 11.887849081364667
+tuning_cents = [
+    -34.0,
+    -34.0,
+    -34.5,
+    -35.0,
+    -35.0,
+    -35.5,
+    -36.0,
+    -27.5,
+    -28.0,
+    -28.5,
+    -28.5,
+    -29.0,
+    -29.5,
+    -30.0,
+    -25.0,
+    -25.5,
+    -26.5,
+    -27.0,
+    -27.5,
+    -24.0,
+    -25.0,
+    -25.5,
+    -26.5,
+    -24.0,
+    -25.0,
+    -26.0,
+    -22.0,
+    -23.5,
+    -24.5,
+    -25.5,
+    -26.5,
+    -25.5,
+    -26.5,
+]
+lip_ratio = 0.9034455753583122
+lip_q = 7.69997704791339
+zeta = 1.233810347813932
+bell_hz = 1530.7855191555282
+bell_q = 0.6998998530703351
+bell_gain = 0.933221428538761
+steepening = 4.490030902212339
+valve_s = 0.006
+tongue = 5.284944167962214
+mute = []
+bell_highpass = false
+lip_rest = 0.37322047892570803
+bore_lp_pole = 0.09068753886871758

@@ -8,7 +8,7 @@ The model is a four-string electric bass, with explicit note lengths and no samp
 bass = { model = "electric-bass", gain_db = 0, pan = 0 }
 
 [electric_bass_model]
-preset = "flatwound"                  # "default", "warm", "round", or "flatwound" (hollow-body)
+preset = "flatwound"                  # "default", "warm", "round", or "flatwound" (fitted hollow-body)
 ```
 
 ## Notes and gestures
@@ -52,7 +52,7 @@ Automatic fingering chooses the lowest playable fret, not a hand-position model.
 Pin a string for consistent pickup color or legato.
 This is one shared physical instrument across its tracks; competing notes on the same string replace one another.
 Palm mute and ghosts are signal-model approximations, not measured bridge/hand impedances.
-The P-style flat preset and two-pickup J-style round preset are constructed alternatives, not authenticated historical gear.
+`default`, `round` and `warm` are one fitted Jazz Bass with roundwound strings. They differ in the pickup choice, tone knob, touch and amp, which are settings rather than fits.
 
 ## Generator API
 

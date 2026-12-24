@@ -1,0 +1,77 @@
+# Tenor trombone, fitted to one player's sustained notes at three dynamics.
+sample_rate = 48000
+seed = 2101
+output_gain = 0.2437
+compass = [
+    40,
+    70,
+]
+pressure = [
+    0.01,
+    0.3156,
+]
+pressure_slope = -0.4003
+attack_s = 0.004
+release_s = 0.08
+slur_s = 0.03
+tail_seconds = 1.0
+vibrato_cents = 15.0
+vibrato_hz = 5.2
+tremor_cents = 2.0
+noise = 0.007
+breath_noise = 0.0001
+lowpass_hz = 8999.5903
+formant_hz = 576.6275
+formant_db = 11.5906
+tuning_cents = [
+    -15.5,
+    -16.0,
+    -16.0,
+    -16.0,
+    -16.5,
+    -17.0,
+    -16.0,
+    -12.0,
+    -12.0,
+    -12.5,
+    -13.0,
+    -13.5,
+    -13.5,
+    -14.5,
+    -11.5,
+    -12.0,
+    -12.5,
+    -13.0,
+    -13.5,
+    -11.5,
+    -12.5,
+    -13.0,
+    -14.0,
+    -12.5,
+    -13.0,
+    -14.0,
+    -11.0,
+    -11.5,
+    -12.5,
+    -13.0,
+    -14.0,
+]
+lip_ratio = 0.8768
+lip_q = 6.9088
+zeta = 1.3789
+bell_hz = 725.394
+bell_q = 0.6244
+bell_gain = 0.97
+steepening = 12.0
+valve_s = 0.006
+tongue = 9.0
+mute = []
+bell_highpass = false
+lip_rest = 0.0306
+bore_lp_pole = 0.6
+radiation_hz = 33.9
+resonance = [
+    1821.6,
+    8.75,
+    0.696,
+]

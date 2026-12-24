@@ -267,16 +267,21 @@ def to_preset_dict(p, *, output_gain=1.0, input_gain=18.0, highpass_hz=26.0, asy
     q = {k: np.asarray(v, dtype=float) for k, v in physical(p).items()}
     t60 = np.log(1000.0) / q["rates"]
     return {
-        "inherits": "default",
         "engine": {
+            "sample_rate": SR,
+            "seed": 817,
             "output_gain": round(float(output_gain), 4),
             "tail_seconds": 1.0,
         },
         "strings": {
+            "open_midi": [43, 38, 33, 28],
+            "max_fret": 24,
             "dispersion": round(float(q["dispersion"]), 5),
             "decay_hz": [float(x) for x in KNOTS],
             "decay_t60": [[round(float(v), 4) for v in row] for row in t60],
             "release_t60": 0.095,
+            "choke_t60": 0.025,
+            "pitch_smoothing_ms": 2.0,
         },
         "excitation": {
             "position": round(float(q["pluck_pos"]), 4),

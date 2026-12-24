@@ -1,5 +1,5 @@
-# A harmon mute: peaking filters fitted to muted sustains; the trumpet beneath is the default.
-inherits = "trumpet/default"
+# A harmon mute: peaking filters fitted to muted sustains; the trumpet beneath is the anechoic fit.
+inherits = "trumpet/anechoic"
 output_gain = 0.3073
 mute = [
     [

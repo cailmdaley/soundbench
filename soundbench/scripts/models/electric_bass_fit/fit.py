@@ -233,9 +233,8 @@ def main():
 
     # Calibrate output_gain on a realistic walking line so LUFS matches electric-bass/warm (-19..-17 LUFS dry) with peak < 0.72
     raw_preset = to_preset_dict(res.params, output_gain=1.0)
-    raw_preset_tmp = dict(raw_preset, inherits="electric-bass/default")
     tmp_toml = args.out_dir / "flatwound_raw.toml"
-    tmp_toml.write_text(tomli_w.dumps(raw_preset_tmp))
+    tmp_toml.write_text(tomli_w.dumps(raw_preset))
     cfg_raw = electric_bass.load_config(tmp_toml)
 
     def walking_line(cfg):
@@ -257,9 +256,8 @@ def main():
 
     final_preset = to_preset_dict(res.params, output_gain=target_gain)
     args.out_preset.write_text(tomli_w.dumps(final_preset))
-    # The preset names no parent, so it only loads from the preset tree; this copy loads from anywhere.
     final_toml = args.out_dir / "flatwound.toml"
-    final_toml.write_text(tomli_w.dumps(dict(final_preset, inherits="electric-bass/default")))
+    final_toml.write_text(tomli_w.dumps(final_preset))
     cfg_final = electric_bass.load_config(final_toml)
 
     # Compare runtime Numba engine on held-out notes: default vs warm vs flatwound, plus twin parity!

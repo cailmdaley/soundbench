@@ -1,4 +1,4 @@
-"""Render trumpet, clarinet or flute stems from a studio JSON manifest.
+"""Render brass, clarinet or flute stems from a studio JSON manifest.
 
 The model is named by the manifest's suffix (`<piece>.trumpet.json`) or its
 `instrument` field. `[<model>_model]` settings accept `preset` and `output_gain`.
@@ -45,7 +45,7 @@ def main():
     instrument = data.get("instrument") or args.manifest.stem.rsplit(".", 1)[-1]
     if instrument not in INSTRUMENTS:
         raise ValueError(f"manifest must name one of {', '.join(INSTRUMENTS)}")
-    options = data.get("settings", {}).get(f"{instrument}_model", {})
+    options = data.get("settings", {}).get(f"{instrument.replace('-', '_')}_model", {})
     if set(options) - {"preset", "output_gain"}:
         raise ValueError(f"{instrument}_model accepts preset and output_gain only")
     path = preset_path(instrument, options.get("preset"))

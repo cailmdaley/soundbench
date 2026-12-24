@@ -147,9 +147,14 @@ files = [
     "electric-bass/round.toml",
     "electric-bass/warm.toml",
 ]
-basis = "Physical/design priors; the warm preset is a numerical fit to a reference recording"
-sources = []
-limits = ""
+basis = "String stiffness, damping, finger and pickups fitted to the partials of direct Jazz Bass recordings, with four pitches held out; the pickup choice, tone, touch and amp of each preset are settings"
+limits = "The held-out partials match to 6.5 dB rms, against about 4 dB of scatter between the recordings themselves. String noise above 5 kHz is weaker than on the recordings."
+
+[[sets.sources]]
+title = "Growlybass"
+url = "https://github.com/sfzinstruments/karoryfer.growlybass"
+recording_terms = "CC0 1.0"
+relation = "Partial levels, decay and stiffness fitted; no waveform is bundled"
 
 [[sets]]
 name = "Electric bass, flatwound hollow-body"
@@ -581,16 +586,33 @@ recording_terms = "CC0 1.0"
 relation = "Measurement/calibration; no waveform is bundled"
 
 [[sets]]
+name = "Brass"
+files = [
+    "french-horn/default.toml",
+    "trombone/default.toml",
+    "trumpet/default.toml",
+    "trumpet/flugelhorn.toml",
+]
+basis = "One physical lip-valve and bore model with each instrument's own pedal notes and valves or slide. Trumpet, French horn and tenor trombone are fitted (Sobol sweep and CMA-ES on the renderer's kernel) to the steady harmonic levels, relative loudness and speech of one player's sustained notes, with whole pitches held out: level-weighted rms error per harmonic on held-out notes is 5.3 dB (trumpet), 6.2 dB (French horn) and 5.1 dB (trombone). Tongue and breath noise are set against the recordings' attacks and noise between harmonics. The flugelhorn is hand-set from the fitted trumpet."
+limits = "One player and one instrument each, in one room; the microphones' response is part of the fit. The trumpet has soft and loud notes only. French horn levels below 135 Hz were left out of the fit. Trombone notes above F4 are extrapolated. The flugelhorn is not fitted to recordings of a flugelhorn."
+
+[[sets.sources]]
+creator = "Versilian Studios (Samuel Gossner); trumpet Sam Hebert"
+title = "VSCO 2 Community Edition: trumpet, F horn and tenor trombone sustains"
+url = "https://github.com/sgossner/VSCO-2-CE"
+recording_terms = "CC0 1.0"
+relation = "Measurement/calibration; no waveform is bundled"
+
+[[sets]]
 name = "Chamber winds"
 files = [
     "clarinet/default.toml",
     "flute/default.toml",
-    "trumpet/default.toml",
-    "trumpet/flugelhorn.toml",
+    "trumpet/anechoic.toml",
     "trumpet/harmon.toml",
 ]
-basis = "Physical lip, reed and jet models; default presets fitted by batched GPU Sobol/DE/CMA-ES (trumpet, zero spectral tilt, single bell radiation high-pass, lip rest opening and viscothermal bore damping) and differential evolution (clarinet, flute) to the steady harmonic levels, breathiness, attack and dynamic steps of anechoic isolated notes (every third semitone at pp, mf and ff; the rest held out), with a per-note tuning table measured on the fitted model. The harmon preset's mute filters are fitted by least squares to harmon-muted sustains (half the pitches held out); the flugelhorn is hand-set from the fitted trumpet."
-limits = "One player and one instrument per model. Trumpet default is fitted with zero spectral tilt; clarinet and flute retain a shared microphone tilt. The flugelhorn is not fitted to recordings of a flugelhorn."
+basis = "Physical lip, reed and jet models; presets fitted by batched GPU Sobol/DE/CMA-ES (trumpet/anechoic, zero spectral tilt, single bell radiation high-pass, lip rest opening and viscothermal bore damping) and differential evolution (clarinet, flute) to the steady harmonic levels, breathiness, attack and dynamic steps of anechoic isolated notes (every third semitone at pp, mf and ff; the rest held out), with a per-note tuning table measured on the fitted model. The harmon preset's mute filters are fitted by least squares to harmon-muted sustains (half the pitches held out), over the anechoic trumpet."
+limits = "One player and one instrument per model. The trumpet is fitted with zero spectral tilt; clarinet and flute retain a shared microphone tilt."
 
 [[sets.sources]]
 creator = "University of Iowa Electronic Music Studios (Lawrence Fritts); trumpet Aren Van Houzen, clarinet Christine Bellomy, flute Sonja Feig"

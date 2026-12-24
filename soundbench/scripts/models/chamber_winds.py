@@ -1,11 +1,11 @@
-"""Lip-reed brass and orchestral woodwinds: a trumpet, a clarinet and a concert flute.
+"""Lip-reed brass and orchestral woodwinds: trumpet, French horn, trombone, clarinet and concert flute.
 
 Each is a self-sustained oscillator coupled to a waveguide bore; the note that
 sounds is whichever bore resonance the oscillator locks onto.
 
-Trumpet: a one-mass outward-striking lip valve with Bernoulli flow drives an
+Brass: a one-mass outward-striking lip valve with Bernoulli flow drives an
 equivalent cone (a full-period positive return, so the resonances fall on a
-complete harmonic series of the valve combination's pedal note). The bell
+complete harmonic series of the pedal note the valves or slide set). The bell
 reflects low frequencies and radiates high ones; the radiated sound is that
 transmitted complement, so loud playing, which puts more energy into high
 partials, is brighter. Pressure-dependent wave speed steepens loud waves.
@@ -25,19 +25,21 @@ from soundbench.scripts.models.mallorca_winds import _cc_lane, _read, bag_tremor
 from soundbench.scripts.models.note_random import wind_noise
 from soundbench.scripts.paths import preset_path, read_preset, data_path
 
-INSTRUMENTS = ("trumpet", "clarinet", "flute")
+INSTRUMENTS = ("trumpet", "french-horn", "trombone", "clarinet", "flute")
+BRASS = ("trumpet", "french-horn", "trombone")
 COMMON = {"sample_rate", "seed", "output_gain", "compass", "pressure", "pressure_slope", "attack_s",
           "release_s", "slur_s", "tail_seconds", "vibrato_cents", "vibrato_hz", "tremor_cents",
           "noise", "breath_noise", "lowpass_hz", "formant_hz", "formant_db", "tuning_cents"}
+BRASS_KEYS = COMMON | {"lip_ratio", "lip_q", "zeta", "bell_hz", "bell_q", "bell_gain", "steepening",
+                       "valve_s", "tongue", "mute"}
 KEYS = {
-    "trumpet": COMMON | {"lip_ratio", "lip_q", "zeta", "bell_hz", "bell_q", "bell_gain", "steepening",
-                         "valve_s", "tongue", "mute"},
+    **{name: BRASS_KEYS for name in BRASS},
     "clarinet": COMMON | {"zeta", "loss_hz", "loss_gain", "register_hz", "register_loss", "radiation"},
     "flute": COMMON | {"jet_ratio", "jet_gain", "jet_offset", "jet_lowpass", "loss_hz", "loss_gain", "jet_noise"},
 }
 OPTIONAL_KEYS = {
-    "trumpet": {"lip_rest", "bore_lp_pole", "bell_highpass", "gesture"},
-    "clarinet": {"gesture"},
+    **{name: {"lip_rest", "bore_lp_pole", "bell_highpass", "radiation_hz", "resonance", "gesture"} for name in BRASS},
+    "clarinet": {"gesture", "resonance"},
     "flute": {"gesture"},
 }
 
@@ -56,6 +58,10 @@ WIND_GESTURE_BOUNDS = {
     "vibrato_breath": (0.0, 0.4),
     "release_sag_cents": (0.0, 50.0),
 }
+
+
+def _finite(v):
+    return not isinstance(v, bool) and isinstance(v, (int, float)) and math.isfinite(v)
 
 
 def load_config(instrument, path=None):
@@ -79,6 +85,13 @@ def load_config(instrument, path=None):
         v = c["bore_lp_pole"]
         if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not 0.0 <= v < 0.99:
             raise ValueError("bore_lp_pole must be a finite number in [0, 0.99)")
+    if "radiation_hz" in c and not (_finite(c["radiation_hz"]) and 5.0 <= c["radiation_hz"] <= 1000.0):
+        raise ValueError("radiation_hz must be a finite number in [5, 1000]")
+    if "resonance" in c:
+        v = c["resonance"]
+        if not (isinstance(v, list) and len(v) == 3 and all(map(_finite, v)) and 50 <= v[0] <= 12000
+                and abs(v[1]) <= 24 and 0.2 <= v[2] <= 10):
+            raise ValueError("resonance must be [hz, db, q]")
     if "gesture" in c:
         g = c["gesture"]
         if not isinstance(g, dict):
@@ -95,27 +108,36 @@ def load_config(instrument, path=None):
 
 # --- Fingerings -----------------------------------------------------------
 
-TRUMPET_PEDAL = 46  # B-flat 2: the open trumpet's (unplayed) first resonance
-TRUMPET_PARTIALS = (2, 3, 4, 5, 6, 8, 9, 10)  # the seventh is flat and avoided
+# Each side of a brass instrument: (pedal, partials, lowest pitch played on it). The
+# pedal is the (unplayed) first resonance with valves open or slide in; the seventh
+# partial is flat and avoided. Valves or slide lower the pedal by up to six semitones.
+BRASS_SIDES = {
+    "trumpet": ((46, (2, 3, 4, 5, 6, 8, 9, 10), 0),),
+    # A double horn: the B-flat side from F3 up, the longer F side below it.
+    "french-horn": ((34, (2, 3, 4, 5, 6, 8, 9, 10, 12), 53), (29, (2, 3, 4, 5, 6, 8, 9, 10), 0)),
+    "trombone": ((34, (2, 3, 4, 5, 6, 8, 9, 10), 0),),
+}
 
 
 def fingering(instrument, pitch):
     """(mode, bore pitch): the resonance that sounds and the pitch whose period is the bore.
 
     The bore pitch is the note whose first resonance the fingering would sound.
-    Trumpet: the valve combination lowers the pedal by 0–6 semitones and the lips
-    choose the partial; of the possible fingerings, the one with fewest valves.
+    Brass: the valves or slide lower the pedal by 0–6 semitones and the lips
+    choose the partial: the lowest one that reaches the note.
     Clarinet: chalumeau and throat on the first mode; clarion on the third, with
     the register hole, a twelfth above its chalumeau fingering.
     Flute: first octave on the first mode; second octave overblown from the first
     octave's fingerings; third octave on the third and fourth modes.
     """
-    if instrument == "trumpet":
-        for k in TRUMPET_PARTIALS:
-            valves = round(TRUMPET_PEDAL + 12*math.log2(k)) - pitch
-            if 0 <= valves <= 6:
-                return k, pitch - 12*math.log2(k)
-        raise ValueError(f"trumpet has no fingering for MIDI {pitch}")
+    if instrument in BRASS:
+        for pedal, partials, lowest in BRASS_SIDES[instrument]:
+            if pitch < lowest:
+                continue
+            for k in partials:
+                if 0 <= round(pedal + 12*math.log2(k)) - pitch <= 6:
+                    return k, pitch - 12*math.log2(k)
+        raise ValueError(f"{instrument} has no fingering for MIDI {pitch}")
     if instrument == "clarinet":
         k = 1 if pitch <= 68 else 3
     else:
@@ -433,7 +455,7 @@ def render(rows, seconds, c, instrument, controls=(), track_id=0, bends=()):
     # Mouth pressure turbulence is low-frequency; normalize one-pole lowpass to unit RMS.
     t_alpha = 1 - math.exp(-2*math.pi*500/sr)
     mouth_noise = lfilter([t_alpha], [1, t_alpha-1], noise) / math.sqrt(t_alpha / (2 - t_alpha))
-    if instrument == "trumpet":
+    if instrument in BRASS:
         bb, ba = bell(c, sr)
         vib_only = 2 ** ((p["vib_cents"] - p["bend_cents"])/1200)
         wheel_bend = 2 ** (p["bend_cents"]/1200)
@@ -454,6 +476,9 @@ def render(rows, seconds, c, instrument, controls=(), track_id=0, bends=()):
         # `bell_highpass = false` only block DC at 25 Hz instead of stacking a second bell HP.
         hp_hz = c["bell_hz"] if c.get("bell_highpass", True) else 25.0
         audio = sosfilt(butter(1, hp_hz, btype="highpass", fs=sr, output="sos"), audio)
+        # A bell this size is a poor radiator of wavelengths much longer than itself.
+        if "radiation_hz" in c:
+            audio = sosfilt(butter(2, c["radiation_hz"], btype="highpass", fs=sr, output="sos"), audio)
     elif instrument == "clarinet":
         g = math.exp(-2*np.pi*c["loss_hz"]/sr)
         lb, la = np.array([c["loss_gain"]*(1-g), 0.0]), np.array([1.0, -g])
@@ -484,7 +509,11 @@ def render(rows, seconds, c, instrument, controls=(), track_id=0, bends=()):
         jet_noise = c["jet_noise"]*wind_noise(rows, n, sr, c["seed"], track_id, 1, normal=True)
         jet_smooth = 1-np.exp(-2*np.pi*c["jet_lowpass"]*note_hz/sr)
         audio = _flute(delay, jet_delay, jet_smooth, speed, jet_noise, sr, c["jet_gain"], c["jet_offset"], lb, la)
-    if instrument == "trumpet":
+    # The bell's own resonance, the player's hand in a horn's bell, or a reed's body.
+    if "resonance" in c:
+        hz, db, q = c["resonance"]
+        audio = lfilter(*reed_formant(hz, db, sr, q), audio)
+    if instrument in BRASS:
         # A mute in the bell is a resonator: its transmission has peaks and troughs.
         for hz, db, q in c["mute"]:
             audio = lfilter(*reed_formant(hz, db, sr, q), audio)

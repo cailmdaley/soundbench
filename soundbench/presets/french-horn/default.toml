@@ -1,0 +1,83 @@
+# Double French horn, fitted to one player's sustained notes at up to four dynamics.
+sample_rate = 48000
+seed = 2101
+output_gain = 1.8704
+compass = [
+    41,
+    77,
+]
+pressure = [
+    0.0257,
+    0.3003,
+]
+pressure_slope = -0.5997
+attack_s = 0.004
+release_s = 0.08
+slur_s = 0.03
+tail_seconds = 1.0
+vibrato_cents = 15.0
+vibrato_hz = 5.2
+tremor_cents = 2.0
+noise = 0.006
+breath_noise = 5e-05
+lowpass_hz = 2604.8161
+formant_hz = 1930.2638
+formant_db = -11.5704
+tuning_cents = [
+    -59.5,
+    -44.0,
+    -43.5,
+    -43.0,
+    -43.5,
+    -42.5,
+    -42.5,
+    -41.0,
+    -33.0,
+    -33.0,
+    -32.5,
+    -32.5,
+    -40.5,
+    -32.5,
+    -32.0,
+    -31.5,
+    -31.5,
+    -31.5,
+    -25.5,
+    -26.0,
+    -26.0,
+    -26.0,
+    -22.0,
+    -22.5,
+    -23.0,
+    -17.0,
+    -17.0,
+    -18.0,
+    -18.0,
+    -18.0,
+    -16.0,
+    -16.5,
+    -15.0,
+    -15.0,
+    -13.0,
+    -13.0,
+    -13.5,
+]
+lip_ratio = 0.8655
+lip_q = 3.6972
+zeta = 0.9829
+bell_hz = 1097.158
+bell_q = 0.7442
+bell_gain = 0.8942
+steepening = 0.8311
+valve_s = 0.006
+tongue = 5.0
+mute = []
+bell_highpass = false
+lip_rest = 0.0478
+bore_lp_pole = 0.5439
+radiation_hz = 260.8
+resonance = [
+    572.5,
+    8.86,
+    2.958,
+]
