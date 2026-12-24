@@ -15,9 +15,9 @@ seed = 1974
 ```
 
 The `default` preset is the short felt-muffled, ported funk kit.
-`open` has an unported, unmuffled, softer-beater kick with a longer decay.
+`open` is a jazz kit whose kick has no pillow and no port. Its kick (tuned near 60 Hz), toms and snare ring with the modes and noise measured from recorded strokes; its hats and cymbals are the default kit's.
 `rock` is the recording-fitted rock alternative; it isn't a validated funk or jazz kit.
-`tucker` is mallets on an unmuffled, unported bass drum tuned near 107 Hz, a floor tom near 139 Hz and a snare whose loose wires stay barely audible on soft strokes (nearly 50 dB below the stroke in RMS at velocity 56) and join audibly by velocity 100; play it with keys 36, 41/43/45 and 38, with no cymbals or hi-hat. Its tuning, gains, rings and mallets are set from the htdemucs drum stems of I'm Waiting for the Man and Heroin: on a kick-with-tom-and-snare backbeat pattern its energy sits at 125–300 Hz (about −1 dB of the stem) with about −20 dB under 60 Hz, as on the records, and floor tom plus snare lift the backbeat about 11 dB over the bass drum alone in 200 Hz–4 kHz (on both reference records every beat is the same stroke; Sunday Morning's separate backbeat stands 26 dB over). At each preset's default `output_gain` (`0.48` vs `0.32`), `tucker` sits about 3.5 LU under `open` in integrated loudness and about 8 dB lower in A-weighted level on a rock backbeat pattern (because its energy centers at 125–300 Hz rather than `open`'s 1–4 kHz snare wires); raise the part's `gain_db` to match and check peaks when boosting.
+`tucker` is a bass drum and a floor tom played with mallets, tuned near 104 and 128 Hz, and a snare with its wires on, each ringing with the modes and noise measured from recorded strokes on a real drum. Play it with keys 36, 41/43/45 and 38, with no cymbals or hi-hat. Soft strokes are darker as well as quieter, and no two strokes are quite alike. Its bass drum speaks at 100–300 Hz with about −16 dB under 60 Hz; floor tom plus snare lift a backbeat about 20 dB over the bass drum alone in 200 Hz–4 kHz, so ease them for an even beat.
 Keep `pan = 0` to retain the internal image (hats left, ride/floor tom right, kick center).
 The room stage applies once to the mix; the Nagra tape stage deliberately mono-sums the kit at its room microphone.
 

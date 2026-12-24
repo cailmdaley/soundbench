@@ -283,7 +283,6 @@ relation = "Measurement/calibration; no waveform is bundled"
 name = "Drum kit"
 files = [
     "drums/default.toml",
-    "drums/open.toml",
     "drums/rock.toml",
 ]
 basis = "Physical kit with rock-kit recording calibration and style priors"
@@ -297,13 +296,41 @@ recording_terms = "CC BY 4.0"
 relation = "Measurement/calibration; no waveform is bundled"
 
 [[sets]]
+name = "Drum kit, open"
+files = [
+    "drums/open.toml",
+]
+basis = "Kick, toms and snare rings with the modes, noise bands and growth measured from recorded strokes on one jazz kit played with sticks and a pedal (drum_fit.py). Every third stroke is held out; held-out strokes sit 4.1 dB (kick), 4.8 dB (toms) and 4.2 dB (snare) from the model per half-octave band over three time windows"
+limits = "The recorded kick is tuned to about 85 Hz; the preset slackens it by 0.70, to about 60 Hz, which is a choice, as is the loudness between the drums. The higher toms are the low tom retuned. Some of the room's early sound is in the noise levels. Hats and cymbals are the default kit's."
+
+[[sets.sources]]
+creator = "Versilian Studios LLC, with drummer Austin McMahon"
+title = "Virtuosity Drums, kick, low tom and snare"
+url = "https://github.com/sfzinstruments/virtuosity_drums"
+recording_terms = "CC0 1.0"
+relation = "Measurement/calibration; no waveform is bundled"
+
+[[sets]]
 name = "Drum kit, tucker"
 files = [
     "drums/tucker.toml",
 ]
-basis = "Mallets on an unmuffled, unported bass drum, a floor tom and a loose-wired snare, in the manner of Moe Tucker's standing mallet kit. Bass-drum tuning, gain, ring, hardness and beater, floor-tom tuning, ring and gain, and snare gain fitted to the band tables and ring of her drums on the htdemucs drum stems of The Velvet Underground & Nico (1967): I'm Waiting for the Man 0:20-1:10 and Heroin 1:40-2:20; mallet and wire level then set by a scan to the same stems' 1-4 kHz bands"
-sources = []
-limits = "Measured from a lossy transcode of the LP through source separation, which leaks the Heroin drone at 70-85 Hz into the stem. On both records every beat is the same stroke, so the backbeat's 11 dB lift over the bass drum is a choice, not a measurement. On a kick-with-tom-and-snare backbeat pattern, the preset is darker than I'm Waiting for the Man at 300-1000 Hz (by ~6 dB) and 4-16 kHz (by ~13 dB) while matching 1-4 kHz within 2 dB, and brighter than Heroin above 1 kHz (by ~3 dB at 1-2 kHz, ~9 dB at 2-4 kHz, and ~10 dB at 4-16 kHz, where Heroin's stem rolls off steeply). Its beat rings about 55 ms in 150-400 Hz where the records ring 25 ms (WFTM) and 165 ms (Heroin)."
+basis = "Modes, noise bands, ring and growth with strength measured from recorded strokes (drum_fit.py): the bass drum and floor tom from a concert bass drum and a tom played with mallets, the snare from a snare drum played with sticks, wires on. Every third stroke is held out; held-out strokes sit 4.2 dB from the model per half-octave band over three time windows, for each drum"
+limits = "The bass drum is a concert one, tightened by 1.20, and the tom by 1.18, to sit near Maureen Tucker's drums on I'm Waiting for the Man and Heroin; that tuning and the loudness between the drums are choices. The bass drum and tom rest on eight and six strokes, two of each held out. Some of each recording room's early sound is in the noise levels."
+
+[[sets.sources]]
+creator = "Versilian Studios LLC and contributors"
+title = "Versilian Community Sample Library, Bass Drum 1 and Tom 1, mallets"
+url = "https://github.com/sgossner/VCSL"
+recording_terms = "CC0 1.0"
+relation = "Measurement/calibration; no waveform is bundled"
+
+[[sets.sources]]
+creator = "Versilian Studios LLC, with drummer Austin McMahon"
+title = "Virtuosity Drums, snare"
+url = "https://github.com/sfzinstruments/virtuosity_drums"
+recording_terms = "CC0 1.0"
+relation = "Measurement/calibration; no waveform is bundled"
 
 [[sets]]
 name = "Drum machines"
@@ -380,13 +407,13 @@ files = [
     "electric-piano/default.toml",
     "electric-piano/tremolo.toml",
 ]
-basis = "Tine/pickup model with spectral/decay statistics from Rhodes proxies"
-limits = "Mark II family proxies do not verify Mark I authenticity."
+basis = "Thirteen keys of a 1977 Rhodes Mark I Stage 73, F1 to D6, each at three to five strengths. Every key has its own swing, pickup offset, loss and drag, and one smooth tone curve is shared by all. Rendered notes match the recorded levels of the first twelve harmonics, at six times through the decay, within 2.7 dB rms. A key predicted from its neighbors is 5.2 dB off, because each pickup is voiced by hand. Bell and mount-knock levels follow the inharmonic partials in the same notes."
+limits = "The recording went through its maker's treble boost and low-mid scoop, which the tone curve includes. Its samples are evened in level, so the keyboard's balance comes from the model. Keys above D6, the damper's release and thump, `bark` and the effects are not measured."
 
 [[sets.sources]]
-creator = "tim.kahn"
-title = "Rhodes Mark II recordings, Freesound 65762 and 65730"
-url = "https://freesound.org/people/tim.kahn/sounds/65762/"
+creator = "Jeffrey Learman"
+title = "jRhodes3d, mono samples"
+url = "https://github.com/sfzinstruments/jlearman.jRhodes3d"
 recording_terms = "CC BY 4.0"
 relation = "Measurement/calibration; no waveform is bundled"
 
@@ -395,9 +422,15 @@ name = "Pipe organ"
 files = [
     "pipe-organ/default.toml",
 ]
-basis = "Physical/design registration prior; no recorded organ samples"
-sources = []
-limits = ""
+basis = "The `flutes` registration's two ranks are measured: 27 pipes each of the stopped 8' and stopped 4' of a Renaissance organ, giving harmonic levels, loudness along the rank, breath noise, speech and release as smooth trends over the compass. Predicting every fourth pipe from the others leaves 7.4 dB rms (8') and 6.2 dB (4') over the first eight harmonics, close to the scatter between neighboring pipes. The principal, plenum and pedal registrations are a physical/design prior."
+limits = "The recordings' room is part of each pipe's level and spectrum. Breath noise is read from pipes above 300 Hz, because a room hum covers it below. The 4' stands 6 dB under the 8' by choice; the recorded ranks are equally loud. No principal, reed or mixture is measured."
+
+[[sets.sources]]
+creator = "Versilian Studios"
+title = "Versilian Community Sample Library (VCSL), Renaissance Organ: 8' and 4'"
+url = "https://github.com/sgossner/VCSL/tree/master/Aerophones/Edge-blown%20Aerophones/Renaissance%20Organ"
+recording_terms = "CC0 1.0"
+relation = "Measurement/calibration; no waveform is bundled"
 
 [[sets]]
 name = "Mallorcan winds"

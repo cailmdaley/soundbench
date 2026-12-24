@@ -24,10 +24,12 @@ One registration per track: for a registration change, move the music to another
 
 | name | stops | use |
 | --- | --- | --- |
-| `flutes` | Gedackt 8' + Flute 4' | accompaniment under voices: stopped, soft, round (odd harmonics) |
+| `flutes` | Stopped 8' + Stopped 4', measured from a Renaissance organ | accompaniment under voices: stopped, soft, round (odd harmonics) |
 | `principal` | Principal 8' + Octave 4' | the open-diapason church sound; hymns, chorale lines |
 | `plenum` | Principal 8' 4' 2' + Mixture III (1 1/3', 1', 2/3') | full climax; dark-voiced, the mixture breaks back an octave above about 2.6 kHz |
 | `pedal` | Subbass 16' + Octave 8' | the floor; MIDI 36-67 (C2-G4) sounds an octave lower on the 16' |
+
+A rank of your own can be measured from recordings of its pipes with `python -m soundbench.scripts.models.pipe_organ_fit`.
 
 Add stops or registrations by editing the TOML (`[registration.<name>]` with `[[...stop]]` entries: family, footage in feet, dB).
 
@@ -44,7 +46,7 @@ An organ has no touch dynamics: velocity is ignored. Louder means more stops (mo
 
 ## Writing for it
 
-- Hold chords; repeated notes re-speak with a small chiff (stronger on flutes). Attacks are legato-soft: harmonics build in over 25-80 ms, so very short staccato notes sound like breaths.
+- Hold chords; repeated notes re-speak with a small chiff (the measured flutes breathe rather than chiff). Attacks are legato-soft: harmonics build in over 25-80 ms, so very short staccato notes sound like breaths.
 - Give the pedal long notes an octave below the bass voice; the Subbass is nearly pure and carries little on small speakers.
 - Under voices keep to `flutes`, and use `principal` for interludes; save `plenum` for the arrival.
 - The preset is deliberately dark; doubling at 2' changes that balance.

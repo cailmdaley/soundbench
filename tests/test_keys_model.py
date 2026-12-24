@@ -11,11 +11,12 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import numpy as np
 import mido
 ROOT=Path(__file__).resolve().parents[1] / "soundbench"
 sys.path.insert(0,str(ROOT/'scripts'))
-from soundbench.scripts.models import organ, electric_piano as ep
+from soundbench.scripts.models import organ, electric_piano as ep, electric_piano_fit as ep_fit
 from soundbench.scripts.models.keys_common import SR
 from soundbench.scripts.render_keys import track_events
 from soundbench.scripts.instrumentation import resolve_instruments
@@ -126,14 +127,29 @@ class KeysTests(unittest.TestCase):
             ratios.append((amps[1]+amps[2])/amps[0])
         self.assertGreater(ratios[1],ratios[0]*2)
 
+    def recorded_error(self,cfg):
+        """Median over recorded notes of the rms dB between recorded and rendered harmonics."""
+        data=json.loads((ROOT/'references/electric-piano/recorded.json').read_text()); errors=[]
+        for row in data['notes']:
+            hz=ep_fit.hertz(row['pitch']); usable=ep_fit.HARMONICS*hz<11000
+            y=ep.render([note(row['pitch'],row['velocity'],off=3.9)],4,cfg)[:,0]
+            model=ep_fit.harmonic_levels(y,hz,data['times_s'])
+            recorded=np.array(row['levels_db'],dtype=float)
+            errors.append(min(np.sqrt(np.mean(ep_fit._residual(recorded,model+g,usable)**2)) for g in np.arange(-10,90,.5)))
+        return np.median(errors)
+
+    def test_electric_piano_matches_recorded_harmonics(self):
+        cfg=ep.load_config(); self.assertLess(self.recorded_error(cfg),2.5)
+        # Pickups all centered on their tines give the octave without the fundamental.
+        cfg['keys']['offset']=[.05]*len(cfg['keys']['pitch'])
+        self.assertGreater(self.recorded_error(cfg),6)
+
+    def test_electric_piano_rejects_bad_key_tables(self):
+        for change in ({'pitch':[60,60]},{'swing':[1.]},{'loss':[0.]*13}):
+            cfg=ep.load_config(); cfg['keys'].update(change)
+            with mock.patch.object(ep,'_load',return_value=cfg), self.assertRaises(ValueError): ep.load_config()
+
     def test_evidence_and_probe_gates(self):
-        metrics=json.loads((ROOT/'references/electric-piano/fit.json').read_text())
-        self.assertLess(metrics['feature_loss_after'],metrics['feature_loss_before'])
-        self.assertEqual([n['midi_measured_octave'] for n in metrics['notes']],[43,55])
-        for n in metrics['notes']:
-            for label in ('before','after'):
-                levels=n[label]['loudness']
-                self.assertLess(abs(levels['reference_lufs']-levels['model_lufs_after']),.5)
         for instrument in ('organ','electric-piano'):
             path=ROOT/f'build/{instrument}-probe/metrics.json'
             if not path.exists(): continue

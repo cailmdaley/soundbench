@@ -364,7 +364,7 @@ class RouteTests(unittest.TestCase):
     def test_tucker_kit(self):
         from soundbench.scripts.models import drums
         c = drums.load_config(drums.preset_path("drums", "tucker"))
-        self.assertEqual((c["kick"]["felt"], c["kick"]["port"]), (0., 0.))
+        self.assertTrue(all("measured" in c[piece] for piece in drums.PIECES))
         y = drums.render([dict(pitch=p, velocity=100, time=.1*i, off=.1*i+.1) for i, p in enumerate((36, 41, 38))], 6., c)
         self.assertTrue(np.isfinite(y).all())
         self.assertLess(np.max(abs(y)), 1)
@@ -401,15 +401,16 @@ class RouteTests(unittest.TestCase):
         self.assertGreater(share(beat, 100, 300), -3)
         self.assertGreater(share(back, 125, 300), -3)
         self.assertGreater(level(back, 200, 4000)-level(beat, 200, 4000), 6)
-        # Negative controls: a 70 Hz kick and the open preset fail the 100-300 / 125-300 Hz gates.
+        # Negative controls: a slack bass drum and the default kit fail the 100-300 / 125-300 Hz gates.
         c_low = copy.deepcopy(c)
-        c_low["kick"]["fundamental_hz"] = 70.0
+        c_low["kick"]["measured"]["tune"] = .7
         self.assertLess(share(stroke(c_low, 36), 100, 300), -8)
-        c_open = drums.load_config(drums.preset_path("drums", "open"))
-        self.assertLess(share(stroke(c_open, 36, 41, 38), 125, 300), -6)
-        # The loose wires stay barely audible at velocity 56 and join strongly by velocity 100.
-        soft, firm = stroke(c, 38, v=56), stroke(c, 38, v=100)
-        self.assertGreater(level(firm, 1500, 5000)-level(firm, 100, 400), level(soft, 1500, 5000)-level(soft, 100, 400)+15)
+        c_default = drums.load_config(drums.preset_path("drums", "default"))
+        self.assertLess(share(stroke(c_default, 36, 41, 38), 125, 300), -6)
+        # The wires sound at every strength, as they do on the recorded snare.
+        for v in (56, 100):
+            y = stroke(c, 38, v=v)
+            self.assertGreater(level(y, 1500, 5000)-level(y, 100, 400), -20)
 
 
 if __name__ == "__main__":

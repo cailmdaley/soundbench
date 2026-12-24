@@ -35,7 +35,7 @@ Set the effect mode before the note-on or in a rest.
 | Effect off / tremolo / stereo vibrato | CC92 **0 / 64 / 127** | Tremolo modulates both channels together. “Stereo vibrato” is the Rhodes suitcase-style **opposed amplitude modulation**, not pitch vibrato. |
 | Effect depth | CC93 0–127; preset default about 64 | Depth 0–1, 20 ms smoothing. At full depth each channel ranges from silence to unity. |
 | Effect rate | CC94 0–127; default about 53 | **0.5 + 9.5×value/127 Hz**, 20 ms smoothing. CC94=53 is about 4.46 Hz; rate is not tempo-synchronized. |
-| Pickup position / amp drive | Preset TOML | `pickup.offset`, `gap`, `excursion` and `amp.drive`; these aren't MIDI CC gestures. |
+| Strike size / pickup distance / amp drive | Preset TOML | `hammer.swing` scales every key's tine swing, `pickup.gap` moves every pickup nearer or farther, and `amp.drive` saturates the amplifier; these aren't MIDI CC gestures. |
 
 A pedal held to the end sustains to the render boundary and can produce a cut tail.
 Write the final CC64=0 early enough for at least 0.7 s of release; the renderer adds 2 s after the MIDI's end.
@@ -46,12 +46,12 @@ Retriggering a held pitch starts another independently decaying modal voice; rep
 
 | Preset | Use |
 | --- | --- |
-| `default` | Rounded proxy-fit pickup/decay, effects off. Fit uses two Mark II notes, **not a verified Mark I**. |
-| `tremolo` | Same pickup, 4.5 Hz tremolo at depth 0.5. |
-| `bark` | Stronger pickup curvature, bell modes and coupled-tonebar beating; measured long decay retained. An expressive alternative, not the best reference fit. |
+| `default` | A 1977 Rhodes Mark I Stage 73, measured key by key at five strengths; effects off. Soft notes are nearly pure, and hard ones trade the fundamental for the octave. |
+| `tremolo` | Same keys, 4.5 Hz tremolo at depth 0.5. |
+| `bark` | The same keys struck 1.6 times as hard, with twice the bell and a slowly beating tonebar. An expressive setting, not a fit. |
 
-The rounded and bark presets are calibrated toward −24 LUFS on the same ballad passage before mixing.
-Choose by ear; the lower fitted loss doesn't settle the composer's timbre choice.
+`default` and `bark` read about −24 LUFS on the same ballad passage before mixing.
+Neighboring keys differ in color on purpose: each pickup was set by hand on the measured instrument.
 
 ## Useful writing
 
@@ -59,5 +59,5 @@ For a soul ballad, use left-hand roots/octaves around E2–C3, open seventh/nint
 Pedal each harmony, then clear just before the next root; slow tremolo at depth 0.3–0.55 leaves the phrasing visible.
 For gospel-rock fills, use short mixolydian/blues fragments, sixths and clipped dominant voicings around A3–E5, velocities 85–110, with little pedal.
 Dense close-position bass chords muddy the pickup; space the bass and keep most chord tones above middle C.
-Very long held treble notes extrapolate far beyond the two reference pitches; the modal T60 is bounded to 30 s, but the extrapolated color isn't validated.
+Above D6 (MIDI 86) the last measured key's pickup and decay are held.
 Large pedal-down clusters can still clip; the renderer reports clipping rather than normalizing notes or hiding it with a limiter.

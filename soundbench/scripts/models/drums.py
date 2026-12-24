@@ -1,6 +1,8 @@
 """Coupled membrane drum kit, contact wires, friction brushes and modal plates.
 
-No samples or render normalization. Plate power transfers and contact rotations
+No samples or render normalization. The kick, snare and toms are either solved
+from the drum's dimensions or, where a preset has a `measured` table
+(`drum_fit.py`), ring with the modes and noise measured from a real drum. Plate power transfers and contact rotations
 are passive reduced coupling, not a geometrically nonlinear thin-plate PDE.
 """
 from __future__ import annotations
@@ -21,6 +23,27 @@ CONFIG = preset_path("drums")
 KEYS = (35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 53, 57, 59, 60, 61, 62, 63)
 HATS = (42, 44, 46, 63)
 BRUSHES = (60, 61, 62)
+BANDS_PER_OCTAVE = 2
+PIECES = ("kick", "snare", "toms")
+MEASURED_KEYS = {"tune", "bend_cents", "scatter_db", "modes_hz", "modes_t60", "modes_db", "modes_growth", "modes_phase",
+                 "bands_db", "bands_growth", "bands_fast_ms", "bands_slow_ms", "bands_slow_share"}
+
+
+def check_measured(piece, m):
+    if set(m) != MEASURED_KEYS:
+        raise ValueError(f"{piece}.measured needs exactly {sorted(MEASURED_KEYS)}")
+    modes, bands = len(m["modes_hz"]), 16
+    for k, v in m.items():
+        size = modes if k.startswith("modes_") else bands if k.startswith("bands_") else None
+        numbers = v if isinstance(v, list) else [v]
+        if (size is None) == isinstance(v, list) or (size is not None and len(v) != size) or not all(type(x) in (int, float) and np.isfinite(x) for x in numbers):
+            raise ValueError(f"invalid {piece}.measured.{k}")
+    if modes == 0 or min(m["modes_hz"]) < 20 or max(m["modes_hz"]) > 2000 or min(m["modes_t60"]) <= 0 or max(m["modes_t60"]) > 5:
+        raise ValueError(f"invalid {piece}.measured modes")
+    if min(m["bands_fast_ms"]) <= 0 or min(m["bands_slow_ms"]) <= 0 or not 0 <= min(m["bands_slow_share"]) <= max(m["bands_slow_share"]) <= 1:
+        raise ValueError(f"invalid {piece}.measured noise decay")
+    if not .5 <= m["tune"] <= 2 or not 0 <= m["bend_cents"] <= 300 or not 0 <= m["scatter_db"] <= 6:
+        raise ValueError(f"invalid {piece}.measured tuning or scatter")
 
 
 def load_config(path=CONFIG):
@@ -28,12 +51,17 @@ def load_config(path=CONFIG):
     if c.get("instrument") != "drums":
         raise ValueError("preset instrument must be drums")
     template = read_preset(CONFIG)
-    if set(c) != set(template) or any(set(c[s]) != set(template[s]) for s in template if s != "instrument"):
+    if set(c) != set(template) or any(set(c[s])-({"measured"} if s in PIECES else set()) != set(template[s]) for s in template if s != "instrument"):
         raise ValueError("unexpected drum preset schema")
+    for s in PIECES:
+        if "measured" in c[s]:
+            check_measured(s, c[s]["measured"])
     for s in c:
         if s == "instrument":
             continue
         for k, v in c[s].items():
+            if k == "measured":
+                continue
             if not isinstance(v, (int, float)) or not math.isfinite(v) or v < 0:
                 raise ValueError(f"invalid {s}.{k}")
             if k.endswith("hz") and not 20 <= v <= 12000:
@@ -61,6 +89,49 @@ def drum_modes(b, radius=.15):
     return tambori_modes({"body": body}, radius)
 
 
+def band_masks(n, sr=48000):
+    """Centers and amplitude masks of half-octave bands over an n-point transform."""
+    hz = 88.4*2.0**(np.arange(16)/BANDS_PER_OCTAVE)
+    f = np.maximum(np.fft.rfftfreq(n, 1/sr), 1)
+    away = np.log2(f[None]/hz[:, None])*BANDS_PER_OCTAVE
+    return hz, np.where(np.abs(away) < 1, np.cos(np.pi/2*np.clip(away, -1, 1)), 0)
+
+
+def measured_stroke(m, strength, n, sr, rng, tune=1.0):
+    """A stroke on a drum measured by `drum_fit.py`; `strength` 1 is its hardest recorded stroke.
+
+    The head's modes start sharp by up to `bend_cents` and settle as the
+    lowest mode loses energy; noise in half-octave bands is the stick, the
+    batter head's dense high modes and, on a snare, the wires. `tune` scales
+    every mode, as tightening the head does.
+    """
+    s = 20*math.log10(max(strength, 1e-4))
+    t = np.arange(n)/sr
+    f, t60 = np.asarray(m["modes_hz"])*tune, np.asarray(m["modes_t60"])
+    fall = 2*math.log(1000)/t60[np.argmin(f)]
+    bend = (2**(m["bend_cents"]/1200)-1)*min(strength, 1.5)**2
+    warp = t + bend*(1-np.exp(-fall*t))/fall
+    db = np.asarray(m["modes_db"])+np.asarray(m["modes_growth"])*s+rng.normal(0, m["scatter_db"], len(f))
+    y = np.zeros(n)
+    for hz, ring, a, phase in zip(f, t60, 10**(db/20), m["modes_phase"]):
+        k = min(n, math.ceil(1.6*ring*sr))
+        y[:k] += a*np.exp(-math.log(1000)/ring*t[:k])*np.cos(2*np.pi*hz*warp[:k]+phase)
+    y[:min(n, 96)] *= np.arange(min(n, 96))/96
+    size = min(n, sr)
+    _, masks = band_masks(size, sr)
+    noise = np.fft.rfft(rng.normal(size=size))
+    for mask, a, growth, fast, slow, share in zip(masks, m["bands_db"], m["bands_growth"], m["bands_fast_ms"], m["bands_slow_ms"], m["bands_slow_share"]):
+        burst = np.fft.irfft(noise*mask, size)
+        burst /= math.sqrt((mask**2).sum()/len(mask))
+        shape = (1-share)*np.exp(-1e3*t[:size]/fast)+share*np.exp(-1e3*t[:size]/slow)
+        y[:size] += burst*np.sqrt(shape)*10**((a+growth*s)/20)
+    return y
+
+
+def rim_click(b, amp, n, sr):
+    return modal_signal(contact(n, sr, .18)*amp, [b["shell_hz"], b["shell_hz"]*2.31, b["shell_hz"]*3.78], [.065, .04, .02], [.6, .25, .1], sr)
+
+
 def _drum(row, c, rng):
     sr = c["engine"]["sample_rate"]
     p, v = row["pitch"], row["velocity"]/127
@@ -68,6 +139,12 @@ def _drum(row, c, rng):
     b = copy.deepcopy(c["kick"] if p in (35, 36) else c["snare"])
     if p in (41, 43, 45, 47, 48, 50):
         b.update(fundamental_hz=c["toms"]["low_hz"] if p in (41, 43, 45) else c["toms"]["high_hz"], bottom_ratio=1.1, air_hz=60., t60=c["toms"]["t60"], gain=c["toms"]["gain"])
+    piece = "kick" if p in (35, 36) else "toms" if p in (41, 43, 45, 47, 48, 50) else "snare" if p in (38, 40) else None
+    if piece and "measured" in c[piece]:
+        m = c[piece]["measured"]
+        tune = m["tune"]*(c["toms"]["high_hz"]/c["toms"]["low_hz"] if p in (47, 48, 50) else 1)
+        y = measured_stroke(m, v**1.4, round(c["engine"]["tail_seconds"]*sr), sr, rng, tune)*c[piece]["gain"]
+        return y if p != 40 else .85*y + .65*rim_click(b, v**1.4, len(y), sr)*b["gain"]
     kick = p in (35, 36)
     snare = p in (38, 39, 40, *BRUSHES)
     if kick:
@@ -99,7 +176,7 @@ def _drum(row, c, rng):
         lower = modal_signal(force*amp, f, t60, lower_w, sr)
         buzz = bordon_contact(lower, b["snare_threshold"], rng)
         y += b["snare_gain"]*modal_signal(buzz, [1900, 3300, 5700, 8100], [b["wire_t60"], b["wire_t60"]*.7, b["wire_t60"]*.5, b["wire_t60"]*.3], [.5, .35, .2, .12], sr)
-    rim = modal_signal(contact(n, sr, .18)*amp, [b["shell_hz"], b["shell_hz"]*2.31, b["shell_hz"]*3.78], [.065, .04, .02], [.6, .25, .1], sr)
+    rim = rim_click(b, amp, n, sr)
     if p == 37:
         y = rim*.7
     elif p in (39, 40):

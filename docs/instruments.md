@@ -31,8 +31,8 @@ The playing sheet under `references/` documents each instrument's controls and p
 | `mandolin` | 67 | `default` | On Era. Paired courses beat against each other; tone is provisional. |
 | `dobro` | 62 | `default` | Approved. Square-neck construction and steel-bar noise are unverified. |
 | `organ` | 60 | `default`, `clean`, `gospel`, `hollow`, `jazz`: drawbar registrations; `flute`: flute drawbars with no leakage, key click or Leslie | Fitted to family proxies, not a verified tonewheel organ. |
-| `pipe-organ` | 60 | `default`, with stops chosen by `registration` | On Era with `registration = "flutes"`; others unreviewed. |
-| `electric-piano` | 55 | `default`: tine piano; `bark`: pickup closer to the tine, a harder attack; `tremolo`: with amplitude tremolo | Fitted to family proxies, not a verified Rhodes. |
+| `pipe-organ` | 60 | `default`, with stops chosen by `registration`: `flutes`, two stopped ranks measured from a Renaissance organ; `principal`, `plenum`, `pedal`, set by design | Unreviewed. |
+| `electric-piano` | 55 | `default`: a 1977 Rhodes; `bark`: struck harder, with more bell; `tremolo`: with amplitude tremolo | Thirteen keys measured from recordings at up to five strengths. |
 | `flabiol` | 84 | `default`; `d`, `g`: just scales on D and G | On Era. Tuning is constructed; the jet is calibrated on a tin whistle, not a flabiol. |
 | `xeremia` | 60 | `default`; `d`, `g`: D4 and G4 chanters | On Era. Calibrated on Galician gaita recordings with constructed tuning; rests don't silence the chanter. |
 | `trumpet` | 70 | `default`: open B-flat trumpet fitted to one player's sustained notes (VSCO 2 CE); `anechoic`: fitted to Iowa anechoic notes, brighter at every dynamic; `flugelhorn`: wider and darker, hand-set; `harmon`: harmon-muted, mute fitted to VSCO 2 CE sustains | Unreviewed. Lip valve on an equivalent-cone bore; the mute is a radiation filter. |
@@ -44,7 +44,7 @@ The playing sheet under `references/` documents each instrument's controls and p
 | `tambori` | 36 | `default` | Approved, on Era. An unfitted physical tabor. |
 | `castanyoles` | 60 | `default`: fitted to orchestral castanets | Approved, on Era. Mallorcan construction is not established. |
 | `ximbomba` | 48 | `default`: fitted to a Mallorcan ximbomba; `austria`: an Austrian friction drum whose hand lifts between strokes | On Era (`default`). Local authenticity isn't established. |
-| `drums` | 36 | `default`: modelled kit; `open`: an undamped kick; `rock`: fitted to a recorded rock kit; `tucker`: mallets on an unmuffled kick, floor tom and loose snare, no cymbals, set from her drums on two Velvet Underground records | Brushes and cymbals approximate; no listening approval recorded. |
+| `drums` | 36 | `default`: modelled kit; `open`: a jazz kit with an open kick, its drums measured from recorded strokes; `rock`: fitted to a recorded rock kit; `tucker`: mallets on an unmuffled kick, floor tom and loose snare, no cymbals, each measured from recorded strokes and tuned near Maureen Tucker's drums | Brushes and cymbals approximate; no listening approval recorded. |
 | `tambourine` | 60 | `default`: brass jingles with dry friction and post-stroke hand arrest, plus a damped modal head, fitted to recordings | Not yet heard; checked by measurement against recordings. Shake, palm, roll and fingertip tap; the tap isn't fitted. |
 | `shaker` | 60 | `default`: a small bead shaker, fitted to recordings, whose pull lands softer and later than its push | Not yet heard; checked by measurement against recordings. Shake and roll only. |
 | `handclaps` | 60 | `default`: a small group, fitted to solo and group claps; `clappers` and `timing_ms` set the group | Not yet heard; checked by measurement against recordings. Quiet at default gain; one clap style. |
