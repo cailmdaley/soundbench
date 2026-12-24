@@ -283,7 +283,6 @@ relation = "Measurement/calibration; no waveform is bundled"
 name = "Drum kit"
 files = [
     "drums/default.toml",
-    "drums/open.toml",
     "drums/rock.toml",
 ]
 basis = "Physical kit with rock-kit recording calibration and style priors"
@@ -294,6 +293,21 @@ creator = "Lars Muldjord / DrumGizmo.org"
 title = "MuldjordKit 3, Tama Superstar"
 url = "https://www.drumgizmo.org/wiki/doku.php?id=kits:muldjordkit"
 recording_terms = "CC BY 4.0"
+relation = "Measurement/calibration; no waveform is bundled"
+
+[[sets]]
+name = "Drum kit, open"
+files = [
+    "drums/open.toml",
+]
+basis = "Kick, toms and snare rings with the modes, noise bands and growth measured from recorded strokes on one jazz kit played with sticks and a pedal (drum_fit.py). Every third stroke is held out; held-out strokes sit 4.1 dB (kick), 4.8 dB (toms) and 4.2 dB (snare) from the model per half-octave band over three time windows"
+limits = "The recorded kick is tuned to about 85 Hz; the preset slackens it by 0.70, to about 60 Hz, which is a choice, as is the loudness between the drums. The higher toms are the low tom retuned. Some of the room's early sound is in the noise levels. Hats and cymbals are the default kit's."
+
+[[sets.sources]]
+creator = "Versilian Studios LLC, with drummer Austin McMahon"
+title = "Virtuosity Drums, kick, low tom and snare"
+url = "https://github.com/sfzinstruments/virtuosity_drums"
+recording_terms = "CC0 1.0"
 relation = "Measurement/calibration; no waveform is bundled"
 
 [[sets]]

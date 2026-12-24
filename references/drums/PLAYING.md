@@ -15,7 +15,7 @@ seed = 1974
 ```
 
 The `default` preset is the short felt-muffled, ported funk kit.
-`open` has an unported, unmuffled, softer-beater kick with a longer decay.
+`open` is a jazz kit whose kick has no pillow and no port. Its kick (tuned near 60 Hz), toms and snare ring with the modes and noise measured from recorded strokes; its hats and cymbals are the default kit's.
 `rock` is the recording-fitted rock alternative; it isn't a validated funk or jazz kit.
 `tucker` is a bass drum and a floor tom played with mallets, tuned near 104 and 128 Hz, and a snare with its wires on, each ringing with the modes and noise measured from recorded strokes on a real drum. Play it with keys 36, 41/43/45 and 38, with no cymbals or hi-hat. Soft strokes are darker as well as quieter, and no two strokes are quite alike. Its bass drum speaks at 100–300 Hz with about −16 dB under 60 Hz; floor tom plus snare lift a backbeat about 20 dB over the bass drum alone in 200 Hz–4 kHz, so ease them for an even beat.
 Keep `pan = 0` to retain the internal image (hats left, ride/floor tom right, kick center).

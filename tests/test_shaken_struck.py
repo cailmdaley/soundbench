@@ -401,12 +401,12 @@ class RouteTests(unittest.TestCase):
         self.assertGreater(share(beat, 100, 300), -3)
         self.assertGreater(share(back, 125, 300), -3)
         self.assertGreater(level(back, 200, 4000)-level(beat, 200, 4000), 6)
-        # Negative controls: a slack bass drum and the open preset fail the 100-300 / 125-300 Hz gates.
+        # Negative controls: a slack bass drum and the default kit fail the 100-300 / 125-300 Hz gates.
         c_low = copy.deepcopy(c)
         c_low["kick"]["measured"]["tune"] = .7
         self.assertLess(share(stroke(c_low, 36), 100, 300), -8)
-        c_open = drums.load_config(drums.preset_path("drums", "open"))
-        self.assertLess(share(stroke(c_open, 36, 41, 38), 125, 300), -6)
+        c_default = drums.load_config(drums.preset_path("drums", "default"))
+        self.assertLess(share(stroke(c_default, 36, 41, 38), 125, 300), -6)
         # The wires sound at every strength, as they do on the recorded snare.
         for v in (56, 100):
             y = stroke(c, 38, v=v)
