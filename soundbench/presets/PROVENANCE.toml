@@ -104,8 +104,8 @@ files = [
     "electric-guitar/tremolo.toml",
     "electric-guitar/twelve-string.toml",
 ]
-basis = "Differentiable dry string/pickup fits to EGFxSet Clean Bridge and Neck notes; speaker `combo-10-presence` adapts the Guitar-TECHS P1 DI-to-amp transfer-function fit (tightened 7.2 kHz roll-off); `combo-10`/`open-back`, bright top-boost voicing, valve drive/sag, body modes in `ostrich`, optical tremolo, dispersive spring tank, ostrich tuning and twelve-string course pairing are physical/design priors"
-limits = "EGFxSet records a Fender Stratocaster; bright top-boost voicing, valve saturation, spring tank, hollow-body coupling, ostrich micro-detuning and twelve-string companion courses are physical/design priors, not authenticated historical gear."
+basis = "Differentiable dry string/pickup fits to EGFxSet Clean Bridge and Neck notes; speaker `combo-10-presence` adapts the Guitar-TECHS P1 DI-to-amp transfer-function fit (tightened 7.2 kHz roll-off); `combo-10`/`open-back`, bright top-boost voicing, valve drive/sag, body modes in `ostrich`, optical tremolo, dispersive spring tank and ostrich tuning are physical/design priors. In `twelve-string`, the detuning of each course and the balance between its two strings are measured on slow plucks of a recorded acoustic twelve-string"
+limits = "EGFxSet records a Fender Stratocaster; bright top-boost voicing, valve saturation, spring tank, hollow-body coupling, ostrich micro-detuning and the time between the two strings of a course are physical/design priors, not authenticated historical gear."
 
 [[sets.sources]]
 creator = "Hegel Pedroza, Gerardo Meza, and Iran R. Roman"
@@ -120,6 +120,13 @@ title = "Guitar-TECHS: An Electric Guitar Dataset Covering Techniques, Musical E
 url = "https://zenodo.org/records/14963133"
 recording_terms = "CC BY 4.0"
 relation = "DI-to-miked-amplifier cabinet and saturation calibration; no waveform is bundled"
+
+[[sets.sources]]
+creator = "Zesty17"
+title = "12 String Eb, Freesound 669114"
+url = "https://freesound.org/people/Zesty17/sounds/669114/"
+recording_terms = "CC0 1.0"
+relation = "Detuning and balance of the twelve-string's courses; no waveform is bundled"
 
 [[sets]]
 name = "Upright bass"
