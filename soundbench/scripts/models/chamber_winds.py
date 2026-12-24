@@ -273,13 +273,14 @@ def glide(lane, seconds, sr):
     return lfilter([alpha], [1, alpha-1], lane, zi=[lane[0]*(1-alpha)])[0]
 
 
-def across_break(one_way, breaks, sr, seconds=.003):
-    """The bore length each register change leaves behind, and its fading share of the sound."""
-    left, leaving = one_way.copy(), np.zeros(len(one_way))
+def across_break(segments, breaks, sr, seconds=.0015):
+    """The bore segments (rows) each register change leaves behind, and their fading share of the sound."""
+    n = segments.shape[1]
+    left, leaving = segments.copy(), np.zeros(n)
     fade = .5+.5*np.cos(np.pi*np.arange(round(seconds*sr))/round(seconds*sr))
     for at in breaks:
-        end = min(at+len(fade), len(one_way))
-        left[at:end], leaving[at:end] = one_way[at-1], fade[:end-at]
+        end = min(at+len(fade), n)
+        left[:, at:end], leaving[at:end] = segments[:, at-1:at], fade[:end-at]
     return left, leaving
 
 
@@ -381,7 +382,7 @@ def _reed_flow(zeta, dp):
 
 
 @njit(cache=True)
-def _clarinet(upper, lower, left, leaving, hole_hz, hole_loss, mouth, noise, sr, zeta, loss_b, loss_a, even_loss):
+def _clarinet(upper, lower, left_upper, left_lower, leaving, hole_hz, hole_loss, mouth, noise, sr, zeta, loss_b, loss_a, even_loss):
     """Beating reed on a cylinder in two segments joined at the register hole.
 
     `upper` and `lower` are one-way delays (samples) of the segments above and
@@ -394,9 +395,9 @@ def _clarinet(upper, lower, left, leaving, hole_hz, hole_loss, mouth, noise, sr,
     radiates. `even_loss` is a symmetric kernel, so it delays all frequencies
     alike and leaves the bore's resonances in line, as a maker's bore profile
     does: only then do the even harmonics of the low register stay weak.
-    While fingers move across the break the lower segment ends in two places at
-    once: a share `leaving` of the wave still turns back at the last fingering's
-    delay `left`.
+    While fingers move across the break the bore is two bores at once: a share
+    `leaving` of every wave still travels the last fingering's segments,
+    `left_upper` and `left_lower`.
     """
     size = 4096
     middle = len(even_loss)//2
@@ -409,7 +410,7 @@ def _clarinet(upper, lower, left, leaving, hole_hz, hole_loss, mouth, noise, sr,
         pos = i % size
         # Open end.
         w = leaving[i]
-        ends[pos] = _read(lo_out, pos, lower[i]) if w == 0 else (1-w)*_read(lo_out, pos, lower[i]) + w*_read(lo_out, pos, left[i])
+        ends[pos] = _read(lo_out, pos, lower[i]) if w == 0 else (1-w)*_read(lo_out, pos, lower[i]) + w*_read(lo_out, pos, left_lower[i])
         arriving = 0.0
         for k in range(len(even_loss)):
             arriving += even_loss[k]*ends[(pos-k) % size]
@@ -418,8 +419,8 @@ def _clarinet(upper, lower, left, leaving, hole_hz, hole_loss, mouth, noise, sr,
         lo_back[pos] = -r
         out[i] = ends[(pos-middle) % size] - r
         # Register hole: junction pressure is the high-passed sum of incoming waves.
-        a1 = _read(up_out, pos, upper[i])
-        a2 = _read(lo_back, pos, lower[i]) if w == 0 else (1-w)*_read(lo_back, pos, lower[i]) + w*_read(lo_back, pos, left[i])
+        a1 = _read(up_out, pos, upper[i]) if w == 0 else (1-w)*_read(up_out, pos, upper[i]) + w*_read(up_out, pos, left_upper[i])
+        a2 = _read(lo_back, pos, lower[i]) if w == 0 else (1-w)*_read(lo_back, pos, lower[i]) + w*_read(lo_back, pos, left_lower[i])
         zp = np.exp(-2*np.pi*hole_hz[i]/sr)
         zz = np.exp(-2*np.pi*hole_hz[i]*hole_loss/sr)
         hy = (1+zp)/(1+zz)*(a1+a2-zz*hx) + zp*hy
@@ -428,7 +429,7 @@ def _clarinet(upper, lower, left, leaving, hole_hz, hole_loss, mouth, noise, sr,
         lo_out[pos] = pj - a2
         up_back[pos] = pj - a1
         # Reed: solve dp + flow(dp) = gamma - 2*incoming by bisection.
-        incoming = _read(up_back, pos, upper[i])
+        incoming = _read(up_back, pos, upper[i]) if w == 0 else (1-w)*_read(up_back, pos, upper[i]) + w*_read(up_back, pos, left_upper[i])
         gamma = mouth[i]*(1+noise[i])
         target = gamma - 2*incoming
         lo, hi = -4.0, 4.0
@@ -528,10 +529,10 @@ def render(rows, seconds, c, instrument, controls=(), track_id=0, bends=()):
         one_way = sr/(4*bore_hz) - phase_delay(lb, la, note_hz, sr)/2 - len(even)//2/2
         # Open, the register hole sits at the sounding mode's pressure node nearest the reed.
         # Closed, its place makes no difference, so it stays near there for the next slur.
-        upper = glide(np.where(mode > 1, sr/(4*note_hz), np.minimum(.95*one_way, sr/1846)), .002, sr)
-        left, leaving = across_break(one_way, breaks, sr)
+        upper = np.where(mode > 1, sr/(4*note_hz), np.minimum(.95*one_way, sr/1846))
+        (left_upper, left_lower), leaving = across_break(np.array([upper, one_way-upper]), breaks, sr)
         hole = np.where(mode > 1, c["register_hz"], 0.0)
-        audio = _clarinet(upper, one_way-upper, left-upper, leaving, hole, c["register_loss"], p["breath"], c["noise"]*mouth_noise, sr, c["zeta"], lb, la, even)
+        audio = _clarinet(upper, one_way-upper, left_upper, left_lower, leaving, hole, c["register_loss"], p["breath"], c["noise"]*mouth_noise, sr, c["zeta"], lb, la, even)
         # Open holes radiate the reed's upper partials beyond the lattice cutoff.
         hp = sosfilt(butter(1, c["loss_hz"], btype="highpass", fs=sr, output="sos"), audio)
         audio = audio + c["radiation"]*hp

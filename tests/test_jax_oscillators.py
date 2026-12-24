@@ -93,7 +93,7 @@ def test_clarinet_and_flute_scan_parity_f64():
     lower = one_way - upper
     hole = np.where(mode > 1, c["register_hz"], 0.0)
 
-    cpu_cl = cw._clarinet(upper, lower, lower, np.zeros(len(lower)), hole, c["register_loss"], p["breath"], c["noise"] * mouth_noise, SR, c["zeta"], lb, la, np.ones(1))
+    cpu_cl = cw._clarinet(upper, lower, upper, lower, np.zeros(len(lower)), hole, c["register_loss"], p["breath"], c["noise"] * mouth_noise, SR, c["zeta"], lb, la, np.ones(1))
     jax_cl = np.asarray(
         jo.clarinet_scan(
             jnp.asarray(upper, jnp.float64), jnp.asarray(lower, jnp.float64),

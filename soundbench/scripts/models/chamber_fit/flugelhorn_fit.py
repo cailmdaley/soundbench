@@ -10,6 +10,10 @@ the velocity whose spectrum comes nearest the recorded trumpet.
 Only the horn itself moves (bell, bore, mouthpiece and body filters); lips, air
 and player stay the trumpet's. A mild pull toward the trumpet settles what the
 notes leave open.
+
+    # the preview of https://freesound.org/s/656169/, as wav
+    uv run python -m soundbench.scripts.models.chamber_fit.flugelhorn_fit \\
+        --recording references/audio/fit/flugelhorn/656169.wav --out build/flugelhorn-fit
 """
 
 from __future__ import annotations
