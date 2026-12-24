@@ -1,0 +1,32 @@
+# Soprano recorder in equal temperament, fitted by chamber_fit/recorder_fit.py to
+# VCSL's Baroque recorders (CC0). Low notes are as quiet beside high ones as recorded.
+inherits = "default"
+
+tuning_cents = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+pitch_range = [72, 98]
+output_gain = 1.04
+
+# A half-period bore, whose nearest rival note lies a twelfth up.
+delay_scale = 0.333333
+bore_correction = [-196.454, 0.09837]
+loss_pole = 0.431553
+jet_ratio = 1.33959
+pressure = 0.94332
+lowpass_hz = 6652.94
+tilt_hz = 864.557
+register_db = [[72, -19.2], [80, -5.2], [88, 5.2], [96, -2.4]]
+
+# Breath, and the start of a tongued note.
+noise = 0.0142513
+breath_noise = 0.00179725
+air_low_hz = 625.966
+air_high_hz = 5469.33
+chiff_noise = 0.0272966
+speak_s = 0.0284099
+
+# Unsteadiness of plain notes (soprano) and vibrato (alto).
+tremor_cents = 2.90401
+tremor_db = 0.804194
+vibrato_hz = 4.99573
+vibrato_cents = 6.22181
+vibrato_db = 0.641739

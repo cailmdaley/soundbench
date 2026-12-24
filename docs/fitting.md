@@ -53,6 +53,7 @@ Plucked strings can also be fitted on a CPU from their measured partials: `sound
 An organ rank is measured pipe by pipe from single-key recordings: `soundbench.scripts.models.pipe_organ_fit` writes it as a `[family]` table for `pipe-organ`.
 A free-reed organ is fitted from a chromatic run of keys: `soundbench.scripts.models.reed_organ_fit` writes its reeds, chest resonances, speech and bellows.
 A drum is measured from its strokes, soft to loud: `soundbench.scripts.models.drum_fit` writes its modes, noise bands and growth as a `[measured]` table for `drums`.
+The duct flute's `recorder` preset is fitted by `chamber_fit/recorder_fit.py`, which steers away from settings whose notes slide or jump at any pitch or loudness.
 Brass and clarinet are fitted by `chamber_fit/wind_fit.py`, which renders whole batches of candidate notes on the CPU.
 Piano calibration utilities are under `soundbench.scripts.models.piano_fit` and related modules; they expect an explicit local sample-package installation and don't bundle it.
 
