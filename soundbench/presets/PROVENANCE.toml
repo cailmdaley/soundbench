@@ -288,8 +288,15 @@ name = "Dobro"
 files = [
     "dobro/default.toml",
 ]
-basis = "Resonator-guitar proxy body fit"
-limits = "Square-neck construction, lap bar and bar-noise gestures are not established."
+basis = "Strings and body fitted to the partial levels and decays of 20 open-string plucks of a metal-bodied National guitar being tuned, together with four close-recorded notes of a lick on a second resonator guitar, which also set the pick. On the tuning recording held out, partial levels are within 5.4 dB rms."
+limits = "Neither recording is a square-neck guitar played with a lap bar: the bar and its noise are priors, and so are the stiffness of the two highest strings and the response to velocity. All strings share one damping."
+
+[[sets.sources]]
+creator = "Benboncan"
+title = "Steel Body Guitar Tuning 1, 2 and 3, Freesound 82662, 82683 and 82684"
+url = "https://freesound.org/people/Benboncan/sounds/82662/"
+recording_terms = "CC BY 4.0"
+relation = "Measurement/calibration; no waveform is bundled"
 
 [[sets.sources]]
 creator = "cemorse100"

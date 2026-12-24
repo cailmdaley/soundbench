@@ -29,7 +29,7 @@ The playing sheet under `references/` documents each instrument's controls and p
 | `viola` | 62 | `default`: fitted to Philharmonia viola arco and pizzicato notes (24-mode wooden corpus, fleshy pluck, post-bridge bow-ribbon smoothing); `drone`: steel strings, 2.05 kHz magnetic pickup and hollow-warm 12-inch valve combo for held open-string drones, grit on CC12 | The fiddle's model a fifth lower. No listening approval recorded. |
 | `cello` | 50 | `default`: fitted to Philharmonia arco and Iowa pizzicato notes (viscoelastic string damping, dynamic bow-ribbon rounding, 24-mode wooden corpus, full-compass GPU corridors) | The fiddle's model on cello strings. No listening approval recorded. |
 | `mandolin` | 67 | `default` | On Era. Paired courses beat against each other; strings, pick and body fitted to a recorded solo. |
-| `dobro` | 62 | `default` | Approved. Square-neck construction and steel-bar noise are unverified. |
+| `dobro` | 62 | `default` | Approved before its strings, body and pick were fitted to two recorded resonator guitars; steel-bar noise is unverified. |
 | `organ` | 60 | `default`, `clean`, `gospel`, `hollow`, `jazz`: drawbar registrations; `flute`: flute drawbars with no leakage, key click or Leslie | The slow Leslie, wheel wobble and leakage, contacts and drive are fitted to recordings of single keys of real Hammonds. |
 | `pipe-organ` | 60 | `default`, with stops chosen by `registration`: `flutes`, two stopped ranks measured from a Renaissance organ; `principal`, `plenum`, `pedal`, set by design | Unreviewed. |
 | `electric-piano` | 55 | `default`: a 1977 Rhodes; `bark`: struck harder, with more bell; `tremolo`: with amplitude tremolo | Thirteen keys measured from recordings at up to five strengths. |

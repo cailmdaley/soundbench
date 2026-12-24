@@ -8,7 +8,9 @@ partials' levels, then corrected against the engine's own notes measured in
 the same way.
 
 A recorded note is a dict of `partials.measure`'s results with its `pitch`,
-`string` (0 for the highest) and `seconds`.
+`string` (0 for the highest) and `seconds`. Where recordings differ in who
+picked, `player` numbers them: each has a pick of its own, and the preset gets
+the last one's.
 """
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
@@ -34,19 +36,23 @@ class Picked(fit.Instrument):
     first_modes: tuple = (95, 5500)   # Hz, where the search starts the lowest and the highest
     lowest_mode: float = 75
     alike: float = .5        # how strongly the strings are held to one brightness
+    alone: bool = True       # whether each string has notes enough for a damping of its own, or all share one
+    players: int = 1
     window: int = WINDOW
     every: int = 1           # of so many notes, one is rendered for comparison
 
     def __post_init__(self):
         super().__post_init__()
-        m, n = self.modes, len(self.open_midi)-1
+        m, n, k = self.modes, len(self.open_midi)-1, self.players
         # Each mode is searched by its frequency, its Q and its weight. Q stays in a wooden body's range.
-        self.low = np.r_[np.full(m, np.log(self.lowest_mode)), np.full(m, np.log(4)), np.full(m, -7.), -7., np.log(.05), np.log(800), np.full(n, np.log(.2))]
-        self.high = np.r_[np.full(m, np.log(7000)), np.full(m, np.log(40)), np.full(m, 3.), 1., np.log(3), np.log(15000), np.full(n, np.log(6))]
+        self.low = np.r_[np.full(m, np.log(self.lowest_mode)), np.full(m, np.log(4)), np.full(m, -7.), -7., np.full(k, np.log(.05)), np.full(k, np.log(800)), np.full(n, np.log(.2))]
+        self.high = np.r_[np.full(m, np.log(7000)), np.full(m, np.log(40)), np.full(m, 3.), 1., np.full(k, np.log(3)), np.full(k, np.log(15000)), np.full(n, np.log(6))]
 
 
 def damping(notes, kind):
     """Decay times, held level below each string's lowest note, where there is nothing to hear."""
+    if not kind.alone:
+        notes = [dict(r, string=s) for r in notes for s in range(len(kind.open_midi))]
     table = np.array(fit.fit_damping(notes, kind))
     for s, pitch in enumerate(kind.open_midi):
         low = np.array(kind.knots) < fit.hertz(pitch)
@@ -64,6 +70,7 @@ class Levels:
         self.count, self.note = len(notes), spread(np.arange(len(notes)))
         self.f, self.level = (np.concatenate([r[k] for r in notes]) for k in ("freqs", "level"))
         self.string = spread([r["string"] for r in notes])
+        self.player = spread([r.get("player", 0) for r in notes])
         rate = np.empty(len(self.f))
         for s in range(len(kind.open_midi)):
             on = self.string == s
@@ -80,13 +87,13 @@ class Levels:
 
     def gap(self, p):
         """Recorded level less the model's, with each note's own gain taken out."""
-        r = self.level-response(p, self.f, self.string)-self.comb[np.arange(len(self.f)), self.place[self.note]]
+        r = self.level-response(p, self.f, self.string, self.player)-self.comb[np.arange(len(self.f)), self.place[self.note]]
         total = np.bincount(self.note, self.weight)
         return r-(np.bincount(self.note, self.weight*r)/total)[self.note]
 
     def settle(self, p):
         """Where each note was picked, and how far to trust each partial."""
-        base = (self.level-response(p, self.f, self.string))[:, None]-self.comb
+        base = (self.level-response(p, self.f, self.string, self.player))[:, None]-self.comb
         base -= (np.add.reduceat(base*self.weight[:, None], self.starts)/np.add.reduceat(self.weight, self.starts)[:, None])[self.note]
         cost = np.add.reduceat(np.minimum(np.abs(base), 12), self.starts)
         self.place = np.argmin(cost, 1)
@@ -94,7 +101,7 @@ class Levels:
 
     def usual(self, p):
         """The one place on the string, as a share of its open length, that suits all the notes best."""
-        base = self.level-response(p, self.f, self.string)
+        base = self.level-response(p, self.f, self.string, self.player)
         def error(share):
             r = base-20*np.log10(np.abs(1-self.kind.comb*np.exp(-2j*np.pi*self.number*np.minimum(share*2**(self.fret/12), .45)[self.note])))
             return np.mean(np.minimum(np.abs(r-(np.bincount(self.note, r)/np.bincount(self.note))[self.note]), 20))
@@ -115,33 +122,34 @@ def body(p, f):
     return p["direct"]+(p["weight"]*gain/(1-2*radius*np.cos(angle)*z+radius**2*z**2)).sum(1)
 
 
-def response(p, f, string):
+def response(p, f, string, player):
     """Pick, string and body in dB, all but the pick's place."""
     z = np.exp(-2j*np.pi*GRID/SR)
-    pole = math.exp(-2/(SR*p["pick_ms"]/1000))
-    heard = 20*np.log10(np.abs(body(p, GRID)*(1-pole)/(1-pole*z))+1e-9)
+    heard = 20*np.log10(np.abs(body(p, GRID))+1e-9)
     out = np.empty(len(f))
-    for s in range(len(p["corner"])):
-        alpha = 1-math.exp(-2*math.pi*min(p["lowpass_hz"]*p["corner"][s], 20000)/SR)
-        on = string == s
-        out[on] = np.interp(np.log(f[on]), np.log(GRID), heard+20*np.log10(np.abs(alpha/(1-(1-alpha)*z))))
+    for who, (width, corner) in enumerate(zip(p["pick_ms"], p["lowpass_hz"])):
+        pole = math.exp(-2/(SR*width/1000))
+        for s in range(len(p["corner"])):
+            alpha = 1-math.exp(-2*math.pi*min(corner*p["corner"][s], 20000)/SR)
+            on = (string == s) & (player == who)
+            out[on] = np.interp(np.log(f[on]), np.log(GRID), heard+20*np.log10(np.abs((1-pole)/(1-pole*z)*alpha/(1-(1-alpha)*z))))
     return out
 
 
 def unpack(x, kind):
-    m = kind.modes
+    m, k = kind.modes, kind.players
     hz = np.exp(x[:m])
     return dict(hz=hz, t60=np.exp(x[m:2*m])*math.log(1000)/(math.pi*hz), weight=np.exp(x[2*m:3*m]), direct=math.exp(x[3*m]),
-                pick_ms=math.exp(x[3*m+1]), lowpass_hz=math.exp(x[3*m+2]), corner=np.r_[1., np.exp(x[3*m+3:])])
+                pick_ms=np.exp(x[3*m+1:3*m+1+k]), lowpass_hz=np.exp(x[3*m+1+k:3*m+1+2*k]), corner=np.r_[1., np.exp(x[3*m+1+2*k:])])
 
 
 def fit_body(train, seed=0, rounds=6):
     kind = train.kind
-    m, n = kind.modes, len(kind.open_midi)-1
+    m, n, k = kind.modes, len(kind.open_midi)-1, kind.players
     rng = np.random.default_rng(seed)
     hz = np.log(np.geomspace(*kind.first_modes, m))+rng.normal(0, .08, m)*(seed > 0)
-    x = np.r_[hz, np.full(m, np.log(14)), -.9*(hz-hz[0]), -4., np.log(.3), np.log(6000), np.zeros(n)]
-    keep = np.r_[np.zeros(m), np.full(m, 2.), np.full(m, .4), .1, .3, .3, np.full(n, kind.alike)]
+    x = np.r_[hz, np.full(m, np.log(14)), -.9*(hz-hz[0]), -4., np.full(k, np.log(.3)), np.full(k, np.log(6000)), np.zeros(n)]
+    keep = np.r_[np.zeros(m), np.full(m, 2.), np.full(m, .4), .1, np.full(2*k, .3), np.full(n, kind.alike)]
     start = x.copy()
     for turn in range(rounds):
         train.settle(unpack(x, kind))
@@ -173,11 +181,11 @@ def calibrate(notes, p, strings, where, kind, rounds=3):
     for _ in range(rounds):
         table = dict(strings, decay_t60=strings["decay_t60"].round(3).tolist())
         with ProcessPoolExecutor() as pool:
-            played = list(pool.map(engine, notes, [preset(p, table, where, kind)]*len(notes), [kind]*len(notes), chunksize=8))
+            played = list(pool.map(engine, notes, [preset(p, table, where, kind, r.get("player", 0)) for r in notes], [kind]*len(notes), chunksize=8))
         off = np.full((count, len(knots)), np.nan)
         for s in range(len(kind.open_midi)):
             for k, (low, high) in enumerate(zip(edges, np.r_[edges[1:], 12000])):
-                rates = [np.concatenate([np.log(m["rate"][(m["freqs"] >= low) & (m["freqs"] < high)]) for m, r in zip(group, notes) if r["string"] == s])
+                rates = [np.concatenate([np.log(m["rate"][(m["freqs"] >= low) & (m["freqs"] < high)]) for m, r in zip(group, notes) if r["string"] == s or not kind.alone])
                          for group in (played, notes)]
                 if min(map(len, rates)) > 8:
                     off[s, k] = np.median(rates[0])-np.median(rates[1])
@@ -193,7 +201,7 @@ def missing(notes, p, strings, where, kind):
     """How much louder each recorded partial is than the engine's, as a smooth curve over frequency."""
     notes = notes[::kind.every]
     with ProcessPoolExecutor() as pool:
-        played = list(pool.map(engine, notes, [preset(p, strings, where, kind)]*len(notes), [kind]*len(notes), chunksize=8))
+        played = list(pool.map(engine, notes, [preset(p, strings, where, kind, r.get("player", 0)) for r in notes], [kind]*len(notes), chunksize=8))
     freqs, gaps = [], []
     for r, m in zip(notes, played):
         _, i, j = np.intersect1d(r["number"], m["number"], return_indices=True)
@@ -208,13 +216,13 @@ def missing(notes, p, strings, where, kind):
     return lambda f: np.interp(np.log(f), centers, curve)
 
 
-def preset(p, strings, where, kind):
+def preset(p, strings, where, kind, player=-1):
     order = np.argsort(p["hz"])
     r = lambda v, n=4: [round(float(u), n) for u in v]
     return dict(
-        strings=dict(inharmonicity=strings["inharmonicity"], decay_hz=strings["decay_hz"], decay_t60=strings["decay_t60"],
+        strings=dict(open_midi=list(kind.open_midi), inharmonicity=strings["inharmonicity"], decay_hz=strings["decay_hz"], decay_t60=strings["decay_t60"],
                      t60=[row[0] for row in strings["decay_t60"]], polarization_cents=list(kind.cents)),
-        excitation=dict(position=round(where, 3), position_from="nut", pluck_comb=kind.comb, pick_ms=round(p["pick_ms"], 4), lowpass_hz=round(p["lowpass_hz"], 1),
+        excitation=dict(position=round(where, 3), position_from="nut", pluck_comb=kind.comb, pick_ms=round(float(p["pick_ms"][player]), 4), lowpass_hz=round(float(p["lowpass_hz"][player]), 1),
                         string_corner=r(p["corner"], 3)),
         body=dict(frequency_hz=r(p["hz"][order], 1), t60_seconds=r(p["t60"][order]), weights=r(p["weight"][order])),
         bridge=dict(direct=round(p["direct"], 5)))
@@ -223,9 +231,11 @@ def preset(p, strings, where, kind):
 def fit_all(train, sets, kind, seeds=3):
     """(preset, body, report) from the notes to train on; `sets` names the groups of notes held out."""
     print(f"{len(train)} notes to train;", {k: len(v) for k, v in sets.items()}, "held out", flush=True)
-    # Stiffness grows by a sixth of an octave's ratio at every fret.
-    strings = dict(decay_hz=kind.knots, inharmonicity=[
-        float(f"{np.median([r['stiffness']*2**(-(r['pitch']-low)/6) for r in train if r['string'] == s]):.3g}") for s, low in enumerate(kind.open_midi)])
+    # Stiffness grows by a sixth of an octave's ratio at every fret. A string with no notes takes its neighbors'.
+    measured = {s: np.median([r["stiffness"]*2**(-(r["pitch"]-kind.open_midi[s])/6) for r in train if r["string"] == s])
+                for s in sorted({r["string"] for r in train})}
+    stiffness = np.exp(np.interp(range(len(kind.open_midi)), list(measured), np.log(np.maximum(list(measured.values()), 1e-6))))
+    strings = dict(decay_hz=kind.knots, inharmonicity=[float(f"{v:.3g}") for v in stiffness])
     strings["decay_t60"] = damping(train, kind)
 
     def body_of(notes, more=lambda f: 0.):
