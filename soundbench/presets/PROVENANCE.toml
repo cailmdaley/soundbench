@@ -607,14 +607,21 @@ name = "Glockenspiel"
 files = [
     "glockenspiel/default.toml",
 ]
-basis = "Modal steel-bar model; partial ratios, levels and decays, and the mallet click, fitted across the compass to plastic-mallet notes"
-limits = "Fitted at one dynamic (ff) with plastic mallets; the mallet contact and velocity response are design priors. The click's onset noise in the top octave stays 10–20 dB above the recordings'."
+basis = "Modal steel-bar model; partial ratios, levels and decays, and the mallet click, fitted across the compass to plastic-mallet notes. The mallet's contact time and level against velocity are fitted to soft, medium and loud strokes of a second glockenspiel at six pitches"
+limits = "The partials come from one instrument struck near the middle of the bar, where the partial near three times the fundamental is weak; the second instrument, struck off the middle, has it as strong as the fundamental. Partials of the softer strokes scatter by about 11 dB around the fitted contact law. The click's onset noise in the top octave stays 10–20 dB above the recordings'."
 
 [[sets.sources]]
 creator = "Lawrence Fritts; University of Iowa MIS"
 title = "Bells (glockenspiel), plastic mallet, ff (MIS Pitches, 2014)"
 url = "https://theremin.music.uiowa.edu/sound%20files/MIS%20Pitches%20-%202014/Percussion/Bells/bells.plastic.ff.stereo.zip"
 recording_terms = "MIS page grants use in projects without restrictions; not asserted CC0"
+relation = "Measurement/calibration; no waveform is bundled"
+
+[[sets.sources]]
+creator = "Versilian Studios"
+title = "Versilian Community Sample Library (VCSL), Glockenspiel"
+url = "https://github.com/sgossner/VCSL/tree/master/Idiophones/Struck%20Idiophones/Glockenspiel"
+recording_terms = "CC0 1.0"
 relation = "Measurement/calibration; no waveform is bundled"
 
 [[sets]]

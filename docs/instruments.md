@@ -48,7 +48,7 @@ The playing sheet under `references/` documents each instrument's controls and p
 | `tambourine` | 60 | `default`: brass jingles with dry friction and post-stroke hand arrest, plus a damped modal head, fitted to recordings | Not yet heard; checked by measurement against recordings. Shake, palm, roll and fingertip tap; the tap isn't fitted. |
 | `shaker` | 60 | `default`: a small bead shaker, fitted to recordings, whose pull lands softer and later than its push | Not yet heard; checked by measurement against recordings. Shake and roll only. |
 | `handclaps` | 60 | `default`: a small group, fitted to solo and group claps; `clappers` and `timing_ms` set the group | Not yet heard; checked by measurement against recordings. Quiet at default gain; one clap style. |
-| `glockenspiel` | 84 | `default`: hard plastic mallets, fitted to recorded notes | Not yet heard; checked by measurement against recordings. MIDI 72–112; no dampers; one mallet at one fitted dynamic. |
+| `glockenspiel` | 84 | `default`: hard plastic mallets, fitted to recorded notes | Not yet heard; checked by measurement against recordings. MIDI 72–112; no dampers; one plastic mallet, whose softer strokes are duller as well as quieter. |
 | `celesta` | 72 | `default`: fitted to a sampled celesta | Not yet heard; checked by measurement against recordings. MIDI 60–108; dampers with CC64 sustain. |
 | `tr808`, `tr808-bass` | 36 | `default`, with per-voice knobs (see the drum-machine sheet) | On Era. Circuit-inspired with fitted hit parameters. |
 | `tr909` | 36 | `default` | Built from the circuit description more than fitted; no listening approval recorded. |

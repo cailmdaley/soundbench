@@ -22,7 +22,7 @@ Each bar carries a small tuning error of its own, the same every time it is stru
 
 | Gesture | MIDI request | Behavior |
 | --- | --- | --- |
-| Soft / normal / bright stroke | Velocities about 30–60 / 60–95 / 95–127 | Continuous: a harder stroke is louder and brighter, because the mallet leaves the bar sooner and excites more of its upper partials; above about C7 the partials already lie past the contact's reach, and a harder stroke is mostly just louder; the click brightens too. |
+| Soft / normal / bright stroke | Velocities about 30–60 / 60–95 / 95–127 | Continuous: a harder stroke is louder and brighter, because the mallet leaves the bar sooner and excites more of its upper partials, as measured on recorded strokes: at velocity 32 little sounds above 3.5 kHz, at 72 little above 8 kHz; the click brightens too. |
 | Release | Note-off | None: a glockenspiel has no dampers, and every note rings its full natural decay whatever its length. |
 | Repeated note | Same key again | Adds a new strike to the bar's ring; it doesn't stop the earlier one. |
 
@@ -36,7 +36,7 @@ A low final note can be cut before it has died away: lengthen its note (the leng
 ## Balance and limits
 
 Not yet heard by a human; checked only by measurement against recordings.
-The stem is mono, with fixed gain and no normalization: an eighth-note figure at velocity 90 sits near −24 LUFS, and velocity 127 peaks near −14 dBFS.
+The stem is mono, with fixed gain and no normalization: an eighth-note figure at velocity 90 sits near −26 LUFS, and velocity 127 peaks near −12 dBFS.
 The mallet click in the top octave (above about MIDI 100) is still louder than the recordings'.
 The preset is fitted to plastic-mallet notes at one loud dynamic; softer strokes follow the mallet's contact model, not recordings.
 There is one mallet: no brass or rubber mallets, dead strokes, hand-damped notes or rolls (write repeated notes instead).
