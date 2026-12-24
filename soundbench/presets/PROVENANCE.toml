@@ -417,13 +417,12 @@ recording_terms = "CC BY 4.0"
 relation = "Measurement/calibration; no waveform is bundled"
 
 [[sets]]
-name = "Console, combo & parlor reed organs"
+name = "Console & combo organs"
 files = [
     "organ/band.toml",
     "organ/combo.toml",
-    "organ/harmonium.toml",
 ]
-basis = "Multi-rank layered voice architecture with stereo dispersive allpass chorus, 4x-oversampled asymmetric tube amp with B+ rectifier sag and output-transformer low-end bloom, and passive acoustic cabinets (800 Hz LR4 directional Leslie 122 birch rotary cabinet for band; 12\"/15\" open-back tube combo amp with tight spring tank for combo; mahogany parlor reed-chest cavity with breathing bellows sag for harmonium). Octave-band weight, stereo S/M width, correlation, directional horn modulation, and harmonic density calibrated against Wikimedia Commons recordings."
+basis = "Multi-rank layered voice architecture with stereo dispersive allpass chorus, 4x-oversampled asymmetric tube amp with B+ rectifier sag and output-transformer low-end bloom, and passive acoustic cabinets (800 Hz LR4 directional Leslie 122 birch rotary cabinet for band; 12\"/15\" open-back tube combo amp with tight spring tank for combo). Octave-band weight, stereo S/M width, correlation, directional horn modulation, and harmonic density calibrated against Wikimedia Commons recordings."
 limits = "Calibrated to octave-band weight, stereo width, and modulation profiles of public recordings rather than isolated per-key hardware measurements; no recorded impulse responses enter synthesis."
 
 [[sets.sources]]
@@ -440,12 +439,25 @@ url = "https://commons.wikimedia.org/wiki/File:Vox_Continental.ogg"
 recording_terms = "CC BY-SA 4.0 / CC BY-SA 3.0"
 relation = "Spectral tilt and vibrato calibration for organ/combo; no waveform is bundled"
 
+[[sets]]
+name = "Harmonium"
+files = ["organ/harmonium.toml"]
+basis = "Every parameter of the two free-reed ranks (spectral slope, reach, tuning scatter, onset, pressure sag, release), the chest resonances and the bellows is fitted by reed_organ_fit.py to one harmonium recorded chromatically over 39 keys (MIDI 48-86). Every fourth key is held out: partial levels are within 3.6 dB rms on those and 4.2 dB on the fitted ones. A second harmonium, recorded without equalization, has the same octave-band slope above 500 Hz within 4 dB."
+limits = "One instrument at one bellows level, equalized by its recordist. Stereo width, cabinet reflections, swell, chest sag and key clicks are priors; no recorded impulse response enters synthesis."
+
 [[sets.sources]]
-creator = "Wikimedia Commons contributors"
-title = "César Franck-Harmonium-5e pièce en do.ogg, Harmonium (C Major).wav, and C1 cis1 harmonium.ogg"
-url = "https://commons.wikimedia.org/wiki/File:C%C3%A9sar_Franck-Harmonium-5e_pi%C3%A8ce_en_do.ogg"
-recording_terms = "Public Domain / CC BY-SA 4.0 / CC BY-SA 3.0"
-relation = "Spectral tilt and wooden reed-chest formant calibration for organ/harmonium; no waveform is bundled"
+creator = "donyaquick, Euterpea Studio, Yale University"
+title = "Harmonium Samples - All Keys and Drones, Freesound 330410"
+url = "https://freesound.org/people/donyaquick/sounds/330410/"
+recording_terms = "CC0 1.0"
+relation = "Measurement/calibration; no waveform is bundled"
+
+[[sets.sources]]
+creator = "sankalp"
+title = "Harmonium ascend-descend, Freesound 152804"
+url = "https://freesound.org/people/sankalp/sounds/152804/"
+recording_terms = "CC BY 4.0"
+relation = "Comparison of overall spectral slope; no waveform is bundled"
 
 [[sets]]
 name = "Electric piano"

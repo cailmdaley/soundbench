@@ -583,8 +583,9 @@ def _render_reed_voice(notes, seconds, cfg, controls):
 
     # Cumulative phase-time integral: d(tau)/dt = 2^(cents(t)/1200)
     cents_mod = vib_cents * cc1_scale * vib_lfo
-    if pitch_sag_cents > 0.0:
-        # Free reeds flatten subtly when bellows pressure drops or surges under load
+    if pitch_sag_cents != 0.0:
+        # Positive: the pitch sags with the pressure, as on an instrument whose supply droops.
+        # Negative: a free reed blown harder swings wider and sounds flatter.
         cents_mod = cents_mod - pitch_sag_cents * (1.0 - np.clip(pressure, 0.2, 1.2))
     freq_mult = np.power(2.0, cents_mod / 1200.0)
     tau_full = np.cumsum(freq_mult) / SR
@@ -605,6 +606,7 @@ def _render_reed_voice(notes, seconds, cfg, controls):
     tuning_scatter = float(v.get('tuning_scatter_cents', 0.0))
     ripple_db = float(v.get('ripple_db', 0.0))
     stereo_width = float(v.get('stereo_width', 0.24))
+    attack_key_power = float(v.get('attack_key_power', {'harmonium': 0.35, 'band': 0.20}.get(kind, 0.0)))
     harm_attack_lag = float(v.get('harmonic_attack_lag', 0.0 if kind == 'combo' else 0.35))
     key_tilt = float(v.get('key_tilt', 0.0))
     click_gain = float(cfg['contacts']['click_gain'])
@@ -629,12 +631,7 @@ def _render_reed_voice(notes, seconds, cfg, controls):
 
         f_key = 440.0 * (2.0 ** ((pitch - 69.0) / 12.0))
         # Pitch-dependent speech inertia for free reeds & acoustic console pipes/reeds
-        if kind == 'harmonium':
-            key_atk = attack_s * ((261.63 / max(f_key, 45.0)) ** 0.35)
-        elif kind == 'band':
-            key_atk = attack_s * ((261.63 / max(f_key, 55.0)) ** 0.20)
-        else:
-            key_atk = attack_s
+        key_atk = attack_s * ((261.63 / max(f_key, 45.0 if kind == 'harmonium' else 55.0)) ** attack_key_power)
         rel_env = np.where(rel_t > (off - start) / SR,
                            np.exp(-np.maximum(rel_t - (off - start) / SR, 0.0) / release_s),
                            1.0)
@@ -662,8 +659,9 @@ def _render_reed_voice(notes, seconds, cfg, controls):
                 rk_pitch += 12
             rs = np.random.default_rng([seed, 9101, ri, int(round(rk_pitch))])
             detune = float(rk.get('detune_cents', 0.0))
-            if tuning_scatter > 0.0:
-                detune += float(rs.normal(0.0, tuning_scatter))
+            rank_scatter = float(rk.get('tuning_scatter_cents', tuning_scatter))
+            if rank_scatter > 0.0:
+                detune += float(rs.normal(0.0, rank_scatter))
             f0 = 440.0 * (2.0 ** ((rk_pitch - 69.0 + detune / 100.0) / 12.0))
             if f0 > SR * 0.42:
                 continue
@@ -759,7 +757,7 @@ def _render_reed_voice(notes, seconds, cfg, controls):
     if breath_gain > 0.0:
         gate = smooth((key_count > 0.0).astype(np.float64), 0.045)
         rn_b = np.random.default_rng([seed, 7719])
-        bp_b = butter(2, [200.0, 1300.0], 'bandpass', fs=SR, output='sos')
+        bp_b = butter(2, [float(v.get('breath_lo_hz', 200.0)), float(v.get('breath_hi_hz', 1300.0))], 'bandpass', fs=SR, output='sos')
         for ch in range(2):
             wind = sosfilt(bp_b, rn_b.standard_normal(n))
             wind /= max(float(np.std(wind)), 1e-12)

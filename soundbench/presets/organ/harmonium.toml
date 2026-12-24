@@ -1,18 +1,18 @@
-# Deep mahogany parlor reed harmonium (16' Bourdon + triple-reed 8' Diapason/Celeste
-# + breathing wind-chest sag + resonant wooden swell-chamber cabinet air).
+# Two-reed harmonium: a 16' and an 8' free reed on every key, fitted to a recording of all
+# thirty-nine keys of one instrument (soundbench/scripts/models/reed_organ_fit.py).
 inherits = "default"
 
 [engine]
-output_gain = 0.70
+output_gain = 0.395
 tail_seconds = 1.5
 
 [drawbars]
-registration = "638500000"
+registration = "808000000"
 
 [contacts]
 click_gain = 0.0034
 click_decay_s = 0.0085
-release_s = 0.076
+release_s = 0.01288
 
 [preamp]
 drive = 0.0
@@ -22,127 +22,71 @@ enabled = false
 
 [voice]
 kind = "harmonium"
-attack_s = 0.036
-release_s = 0.078
+# A reed takes a fixed share of its own slowness to speak, and its harmonics follow its fundamental.
+attack_s = 0.04009
+attack_key_power = 0.5048
+harmonic_attack_lag = 0.5707
+release_s = 0.01288
 vibrato_hz = 0.0
 vibrato_cents = 0.0
 vibrato_am = 0.0
-bellows_hz = 0.42
-bellows_depth = 0.10
+# The feeder's push on the pressure; a harder-blown free reed sounds flatter.
+bellows_hz = 0.4364
+bellows_depth = 0.1051
+pitch_sag_cents = -7.053
 chest_sag = 0.020
-pitch_sag_cents = 3.4
 swell_dark_hz = 1200.0
-tuning_scatter_cents = 2.0
-ripple_db = 1.5
+ripple_db = 3.522
 stereo_width = 0.36
-harmonic_attack_lag = 0.42
-key_tilt = -0.08
+key_tilt = 0.4915
 click_lo_hz = 210.0
 click_hi_hz = 860.0
-breath_gain = 0.0028
-highpass_hz = 42.0
-lowpass_hz = 4400.0
-lowpass_order = 2
+# Wind through the pallets, broadband and about 40 dB under a held note.
+breath_gain = 0.0022
+breath_lo_hz = 200.0
+breath_hi_hz = 6000.0
+highpass_hz = 134.8
+lowpass_hz = 18000.0
+lowpass_order = 1
 note_scale = 0.12
-formant_hz = [260.0, 920.0, 1750.0]
-formant_q = [0.85, 0.85, 0.90]
-formant_db = [-1.4, 2.2, 0.8]
+formant_hz = []
+formant_q = []
+formant_db = []
 
-# 16' Deep Bourdon sub-reed (mahogany floor gravity)
+# 16' reed
 [[voice.ranks]]
 semitones = -12.0
-detune_cents = -1.6
-gain = 1.12
-rolloff = 1.38
-even_scale = 0.85
-cutoff_hz = 1150.0
-attack_mult = 1.40
+detune_cents = -2.988
+tuning_scatter_cents = 5.382
+gain = 1.0
+rolloff = 1.148
+even_scale = 0.8771
+cutoff_hz = 9000.0
+max_harmonics = 64
+attack_mult = 1.419
 drawbar = 0
 
-# 5-1/3' Soft Wooden Chest Sub-Fifth
-[[voice.ranks]]
-semitones = 7.0
-detune_cents = 1.4
-gain = 0.28
-rolloff = 1.55
-even_scale = 0.82
-cutoff_hz = 1150.0
-attack_mult = 1.25
-drawbar = 1
-
-# 8' Principal Free Reed (warm parlor heart)
+# 8' reed
 [[voice.ranks]]
 semitones = 0.0
 detune_cents = 0.0
-gain = 0.96
-rolloff = 0.88
-even_scale = 1.08
-cutoff_hz = 2950.0
+tuning_scatter_cents = 3.161
+gain = 1.089
+rolloff = 0.5198
+even_scale = 0.8771
+cutoff_hz = 2765.0
+max_harmonics = 32
 attack_mult = 1.0
 drawbar = 2
 
-# 8' Voix Celeste Paired Reed A (+5.8 cents slow organic beating)
-[[voice.ranks]]
-semitones = 0.0
-detune_cents = 5.8
-gain = 0.76
-rolloff = 0.92
-even_scale = 1.14
-cutoff_hz = 2650.0
-attack_mult = 1.20
-drawbar = 2
-
-# 8' Warm Musette / Flute Paired Reed B (-4.6 cents chorus fullness)
-[[voice.ranks]]
-semitones = 0.0
-detune_cents = -4.6
-gain = 0.56
-rolloff = 1.14
-even_scale = 0.98
-cutoff_hz = 2100.0
-attack_mult = 1.30
-drawbar = 2
-
-# 4' Warm Wooden Clarion / Flute Reed
-[[voice.ranks]]
-semitones = 12.0
-detune_cents = 2.4
-gain = 0.56
-rolloff = 0.98
-even_scale = 1.06
-cutoff_hz = 3100.0
-attack_mult = 1.15
-drawbar = 3
-
-[chorus]
-wet = 0.30
-depth = 0.34
-rate_hz = 0.52
-allpass_coefficient = -0.62
-taps = 12
-cc1_scales = false
-
-[valve]
-enabled = true
-pre_bass_db = 0.0
-pre_bass_hz = 110.0
-input_gain = 1.35
-drive = 1.15
-asymmetry = 0.12
-sag = 0.18
-sag_threshold = 0.26
-sag_attack_ms = 18.0
-sag_release_ms = 180.0
-transformer_bass_db = 2.4
-transformer_bass_hz = 90.0
-
+# The chest that holds the reeds: its resonances and top end come from the fit, its reflections are a prior.
 [cabinet]
 kind = "wood_chest"
-highpass_hz = 38.0
-chest_hz = [108.0, 920.0, 1850.0]
-chest_q = [0.85, 0.85, 0.88]
-chest_db = [3.2, 1.0, 0.4]
-lowpass_hz = 3250.0
+highpass_hz = 20.0
+chest_hz = [674.1, 2431.7]
+chest_q = [0.721, 0.600]
+chest_db = [5.75, 5.97]
+lowpass_hz = 6277.0
 er_mix = 0.48
 er_lp_hz = 2250.0
 er_size = 0.96
