@@ -17,6 +17,7 @@ import tomllib
 import numpy as np
 from scipy.optimize import minimize_scalar
 from scipy.signal import butter, lfilter, sosfilt
+from soundbench.scripts.models import stiff_string
 from soundbench.scripts.models.amplifier import amplify, SPEAKER_PRESETS, SR as AMP_SR
 from soundbench.scripts.models.banjo import _render, _output_guard, _rich_coefficients
 from soundbench.scripts.models.string_loss import design_loss, PITCHES
@@ -100,6 +101,10 @@ def load_config(path=CONFIG):
         raise ValueError("invalid waveguide parameters")
     if any(not 0 <= v <= 1e-3 for v in s["inharmonicity"]):
         raise ValueError("invalid inharmonicity")
+    if "stiffness" in s and (np.shape(s["stiffness"]) != (6,) or min(s["stiffness"]) < 0 or max(s["stiffness"]) > 0.01):
+        raise ValueError("invalid strings.stiffness")
+    if not 0 <= x.get("pluck_comb", 1.0) <= 1:
+        raise ValueError("excitation.pluck_comb must be 0..1")
     if "dispersion_stages" in s:
         st = np.asarray(s["dispersion_stages"], dtype=float)
         if st.shape != (6, 3) or np.any(st < -0.98) or np.any(st > 0.0):
@@ -409,7 +414,13 @@ def render(events, seconds, owners=1, config=None, *,
     n_channels = 12 if twelve else 6
     spread = s["course_position_spread"] if twelve else 0.0
 
-    pulses = np.zeros((len(rows), 512))
+    # A string with a stated stiffness is plucked and picked up by place, not by delay.
+    stiffness = s.get("stiffness")
+    open_hz = 440.0 * 2.0 ** ((un_capoed_opens - 69.0) / 12.0)
+    reach = 512 if stiffness is None else stiff_string.pluck_reach(min(open_hz))
+    if stiffness is not None and twelve:
+        raise ValueError("strings.stiffness describes six single strings, not courses")
+    pulses = np.zeros((len(rows), reach))
     slides = np.zeros((owners, n_samples))
     pick_clicks = np.zeros((owners * n_channels, n_samples))
     nominal_positions = rows[:, 8].copy() if len(rows) else np.zeros(0)
@@ -443,7 +454,10 @@ def render(events, seconds, owners=1, config=None, *,
         alpha = 1.0 - math.exp(-2.0 * math.pi * cutoff / SR)
         amplitude = (row[5] / 127.0) ** x["velocity_exponent"]
         amplitude *= 0.32 if row[1] == 3 else 0.48 if row[1] == 4 else 1.0
-        pulses[i] = amplitude * lfilter([alpha], [1.0, -(1.0 - alpha)], pulse)
+        pulse = amplitude * lfilter([alpha], [1.0, -(1.0 - alpha)], pulse)
+        if stiffness is not None:
+            pulse = stiff_string.pluck(pulse, row[8], x.get("pluck_comb", 1.0), open_hz[st], stiffness[st], reach)
+        pulses[i] = pulse
         if row[1] == 0 and x["pick_noise"] > 0:
             length = 144
             burst = lfilter([1, -1], [1, -0.7], rng.normal(size=length)) * np.exp(-np.arange(length) / 28.0)
@@ -463,7 +477,7 @@ def render(events, seconds, owners=1, config=None, *,
 
     def _expand_polarization(base_rows, base_pulses, lane_offset, chan_offset, scale=1.0):
         if len(base_rows) == 0:
-            return np.zeros((0, 11)), np.zeros((0, 512))
+            return np.zeros((0, 11)), np.zeros((0, reach))
         prim = base_rows.copy()
         prim[:, 3] = prim[:, 3] * n_channels + chan_offset + prim[:, 2]
         prim[:, 2] += lane_offset
@@ -549,6 +563,7 @@ def render(events, seconds, owners=1, config=None, *,
         contact=round(x["contact_ms"] * SR / 1000.0),
         contact_keep=x["restrike_keep"],
         fractional_pluck=bool(x.get("fractional_pluck", True)),
+        reflected=stiffness is not None,
     )
     raw_strings += pick_clicks
 
@@ -560,6 +575,9 @@ def render(events, seconds, owners=1, config=None, *,
         for ch in range(n_channels):
             y = raw_strings[own * n_channels + ch]
             body_drive[own] += y
+            if stiffness is not None:
+                out[own] += stiff_string.pickups(y, p, open_hz[ch], stiffness[ch]) / w_norm
+                continue
             period = SR / (440.0 * 2.0 ** ((pickup_opens[ch] - 69.0) / 12.0))
             picked = np.zeros_like(y)
             for pos, ap, wt in zip(p["position"], p["aperture"], p["weight"]):

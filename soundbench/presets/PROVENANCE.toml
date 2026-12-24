@@ -88,12 +88,11 @@ name = "Electric guitar"
 files = [
     "electric-guitar/bright.toml",
     "electric-guitar/default.toml",
-    "electric-guitar/hollow.toml",
     "electric-guitar/ostrich.toml",
     "electric-guitar/tremolo.toml",
     "electric-guitar/twelve-string.toml",
 ]
-basis = "Differentiable dry string/pickup fits to EGFxSet Clean Bridge and Neck notes; speaker `combo-10-presence` adapts the Guitar-TECHS P1 DI-to-amp transfer-function fit (tightened 7.2 kHz roll-off); `combo-10`/`combo-12`/`open-back`, bright top-boost voicing, valve drive/sag, hollow-body modes, optical tremolo, dispersive spring tank, ostrich tuning and twelve-string course pairing are physical/design priors"
+basis = "Differentiable dry string/pickup fits to EGFxSet Clean Bridge and Neck notes; speaker `combo-10-presence` adapts the Guitar-TECHS P1 DI-to-amp transfer-function fit (tightened 7.2 kHz roll-off); `combo-10`/`open-back`, bright top-boost voicing, valve drive/sag, body modes in `ostrich`, optical tremolo, dispersive spring tank, ostrich tuning and twelve-string course pairing are physical/design priors"
 limits = "EGFxSet records a Fender Stratocaster; bright top-boost voicing, valve saturation, spring tank, hollow-body coupling, ostrich micro-detuning and twelve-string companion courses are physical/design priors, not authenticated historical gear."
 
 [[sets.sources]]
@@ -139,6 +138,21 @@ title = "Meatbass"
 url = "https://github.com/sfzinstruments/karoryfer.meatbass"
 recording_terms = "CC0 1.0"
 relation = "Measurement/calibration; no waveform is bundled"
+
+[[sets]]
+name = "Electric guitar, hollow-body"
+files = [
+    "electric-guitar/hollow.toml",
+]
+basis = "String stiffness, damping, pick, bridge pickup and circuit fitted to the partials of 430 direct Gretsch Anniversary notes, with seven pitches held out; the valve amp and speaker are settings"
+limits = "The held-out partials match to 5.1 dB rms, against 2 to 3 dB between repeated notes. The strings beside a played one do not ring along."
+
+[[sets.sources]]
+creator = "D. Smolken / Karoryfer Lecolds, recorded by Brian Wood"
+title = "Black And Green Guitars"
+url = "https://github.com/sfzinstruments/karoryfer.black-and-green-guitars"
+recording_terms = "CC0 1.0"
+relation = "Partial levels, decay and stiffness fitted; no waveform is bundled"
 
 [[sets]]
 name = "Electric bass"
