@@ -588,7 +588,7 @@ files = [
     "trumpet/default.toml",
     "trumpet/flugelhorn.toml",
 ]
-basis = "One physical lip-valve and bore model with each instrument's own pedal notes and valves or slide. Trumpet, French horn and tenor trombone are fitted (Sobol sweep and CMA-ES on the renderer's kernel) to the steady harmonic levels, relative loudness and speech of one player's sustained notes, with whole pitches held out: level-weighted rms error per harmonic on held-out notes is 5.3 dB (trumpet), 6.3 dB (French horn) and 5.2 dB (trombone). Tongue and breath noise are set against the recordings' attacks and noise between harmonics. The flugelhorn is hand-set from the fitted trumpet."
+basis = "One physical lip-valve and bore model with each instrument's own pedal notes and valves or slide. Trumpet, French horn and tenor trombone are fitted (Sobol sweep and CMA-ES on the renderer's kernel) to the steady harmonic levels, relative loudness and speech of one player's sustained notes, with whole pitches held out: level-weighted rms error per harmonic on held-out notes is 5.3 dB (trumpet), 6.2 dB (French horn) and 5.1 dB (trombone). Tongue and breath noise are set against the recordings' attacks and noise between harmonics. The flugelhorn is hand-set from the fitted trumpet."
 limits = "One player and one instrument each, in one room; the microphones' response is part of the fit. The trumpet has soft and loud notes only. French horn levels below 135 Hz were left out of the fit. Trombone notes above F4 are extrapolated. The flugelhorn is not fitted to recordings of a flugelhorn."
 
 [[sets.sources]]
