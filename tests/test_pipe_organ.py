@@ -72,6 +72,30 @@ class PipeOrgan(unittest.TestCase):
         level = lambda h: spec[(freq > h*f0*.97) & (freq < h*f0*1.03)].max()
         self.assertGreater(level(3), 3*level(2))
 
+    def test_measured_rank_keeps_its_recorded_harmonics_and_breath(self):
+        cfg = copy.deepcopy(pipe_organ.load_config()); cfg['active'] = 'rank-alone'
+        cfg['registration']['rank-alone'] = {'range': [36, 96], 'stop': [{'family': 'stopped8', 'footage': 8, 'db': 0.0}]}
+        fam = cfg['family']['stopped8']; fam['ripple_db'] = 0.0; cfg['engine']['tuning_scatter_cents'] = 0.0
+        y = pipe_organ.render([note(48, off=5)], 5.2, cfg, [])[48000:48000*4+48000].mean(axis=1)
+        power = abs(np.fft.rfft(y*np.hanning(len(y))))**2; freq = np.fft.rfftfreq(len(y), 1/SR); power /= power.sum()
+        f0 = 440*2**((48-69)/12)
+        db = lambda f, half: 10*np.log10(power[abs(freq-f) < half].sum())
+        want = pipe_organ.at_knots(f0, fam, 'harmonics_db')
+        for h in (1, 3, 5):
+            self.assertAlmostEqual(db(h*f0, 2), want[h-1], delta=1.5)
+        # Between the partials the breath stands at its measured density.
+        self.assertAlmostEqual(db(1.5*f0, 8)-10*np.log10(16), fam['breath_db'][fam['breath_ratio'].index(1.5)], delta=3)
+
+    def test_measured_family_is_validated(self):
+        for key, value in (('breath_db', [-50.0]), ('knots_hz', [200.0, 100.0]), ('cutoff_hz', 900.0)):
+            cfg = copy.deepcopy(pipe_organ.load_config()); cfg['family']['stopped8'][key] = value
+            import tomli_w
+            with tempfile.TemporaryDirectory() as d:
+                path = Path(d)/'bad.toml'
+                path.write_text(tomli_w.dumps({k: v for k, v in cfg.items() if k != 'active'}))
+                with self.assertRaises(ValueError):
+                    pipe_organ.load_config(path)
+
     def test_swell_box_closes_gain_and_top_end(self):
         n = [note(72, t=.05, off=1.0)]
         open_ = render(n, 'principal', 1.5); shut = render(n, 'principal', 1.5, [(0., 11, 0)])

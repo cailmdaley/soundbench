@@ -395,9 +395,15 @@ name = "Pipe organ"
 files = [
     "pipe-organ/default.toml",
 ]
-basis = "Physical/design registration prior; no recorded organ samples"
-sources = []
-limits = ""
+basis = "The `flutes` registration's two ranks are measured: 27 pipes each of the stopped 8' and stopped 4' of a Renaissance organ, giving harmonic levels, loudness along the rank, breath noise, speech and release as smooth trends over the compass. Predicting every fourth pipe from the others leaves 7.4 dB rms (8') and 6.2 dB (4') over the first eight harmonics, close to the scatter between neighboring pipes. The principal, plenum and pedal registrations are a physical/design prior."
+limits = "The recordings' room is part of each pipe's level and spectrum. Breath noise is read from pipes above 300 Hz, because a room hum covers it below. The 4' stands 6 dB under the 8' by choice; the recorded ranks are equally loud. No principal, reed or mixture is measured."
+
+[[sets.sources]]
+creator = "Versilian Studios"
+title = "Versilian Community Sample Library (VCSL), Renaissance Organ: 8' and 4'"
+url = "https://github.com/sgossner/VCSL/tree/master/Aerophones/Edge-blown%20Aerophones/Renaissance%20Organ"
+recording_terms = "CC0 1.0"
+relation = "Measurement/calibration; no waveform is bundled"
 
 [[sets]]
 name = "Mallorcan winds"

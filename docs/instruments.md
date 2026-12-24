@@ -31,7 +31,7 @@ The playing sheet under `references/` documents each instrument's controls and p
 | `mandolin` | 67 | `default` | On Era. Paired courses beat against each other; tone is provisional. |
 | `dobro` | 62 | `default` | Approved. Square-neck construction and steel-bar noise are unverified. |
 | `organ` | 60 | `default`, `clean`, `gospel`, `hollow`, `jazz`: drawbar registrations; `flute`: flute drawbars with no leakage, key click or Leslie | Fitted to family proxies, not a verified tonewheel organ. |
-| `pipe-organ` | 60 | `default`, with stops chosen by `registration` | On Era with `registration = "flutes"`; others unreviewed. |
+| `pipe-organ` | 60 | `default`, with stops chosen by `registration`: `flutes`, two stopped ranks measured from a Renaissance organ; `principal`, `plenum`, `pedal`, set by design | Unreviewed. |
 | `electric-piano` | 55 | `default`: tine piano; `bark`: pickup closer to the tine, a harder attack; `tremolo`: with amplitude tremolo | Fitted to family proxies, not a verified Rhodes. |
 | `flabiol` | 84 | `default`; `d`, `g`: just scales on D and G | On Era. Tuning is constructed; the jet is calibrated on a tin whistle, not a flabiol. |
 | `xeremia` | 60 | `default`; `d`, `g`: D4 and G4 chanters | On Era. Calibrated on Galician gaita recordings with constructed tuning; rests don't silence the chanter. |

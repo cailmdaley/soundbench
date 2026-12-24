@@ -6,6 +6,9 @@ pipe is the same pipe every time it speaks; the noise (chiff, wind) varies by
 note onset. Velocity is ignored, as on a real organ; dynamics are registration
 and, through CC11, a swell box (gain and top end together). Notes render one at
 a time into float32 buffers.
+
+A family either follows a spectral law or carries the measured trends of a real
+rank (`pipe_organ_fit.py`): harmonic levels, loudness, breath, speech and release.
 """
 import math
 import numpy as np
@@ -16,6 +19,9 @@ from soundbench.scripts.paths import preset_path
 CONFIG = preset_path('pipe-organ')
 FAMILY_KEYS = {'power', 'cutoff_hz', 'even', 'ripple_db', 'attack_s', 'release_s',
                'chiff_harmonic', 'chiff_db', 'chiff_ms', 'break_hz'}
+# A family measured from a real rank gives its spectra at `knots_hz` instead of a law.
+MEASURED_KEYS = {'knots_hz', 'harmonics_db', 'breath_ratio', 'breath_db', 'level_db', 'ripple_db', 'attack_s',
+                 'attack_power', 'release_s', 'release_power', 'break_hz'}
 
 
 def load_config(path=CONFIG):
@@ -32,8 +38,18 @@ def load_config(path=CONFIG):
             if not all(0.1 <= f <= 32 for f in footages(stop)):
                 raise ValueError(f'registration {name!r}: footage out of range')
     for fam in cfg['family'].values():
-        if set(fam) - FAMILY_KEYS:
+        measured = 'knots_hz' in fam
+        if set(fam) - (MEASURED_KEYS if measured else FAMILY_KEYS):
             raise ValueError('unknown pipe family parameter')
+        if measured:
+            n = len(fam['knots_hz'])
+            if n < 2 or np.any(np.diff(fam['knots_hz']) <= 0):
+                raise ValueError('a measured family needs rising knots')
+            h, b = np.array(fam['harmonics_db'], float), np.array(fam['breath_db'], float)
+            if not (h.ndim == 2 and len(h) == n and b.shape == (len(fam['breath_ratio']),) and len(fam['level_db']) == n
+                    and np.isfinite(h).all() and np.isfinite(b).all() and h.max() <= 0 and b.max() <= -20
+                    and np.abs(fam['level_db']).max() <= 20 and 0 <= fam['attack_power'] <= 1.5):
+                raise ValueError('implausible measured pipe family')
         if not .005 <= fam['attack_s'] <= .3 or not .02 <= fam['release_s'] <= .5:
             raise ValueError('implausible pipe speech or release time')
     if cfg['engine']['registration'] not in cfg['registration']:
@@ -50,8 +66,19 @@ def pitch_hz(pitch, cfg):
     return cfg['engine']['a4_hz']*2**((pitch-69)/12)
 
 
+def at_knots(f0, fam, key):
+    table = np.array(fam[key], float).reshape(len(fam['knots_hz']), -1)
+    return np.array([np.interp(math.log(f0), np.log(fam['knots_hz']), c) for c in table.T])
+
+
 def spectrum(f0, fam, rng):
     """Harmonic numbers and unit-RMS amplitudes of one pipe."""
+    if 'knots_hz' in fam:
+        db = at_knots(f0, fam, 'harmonics_db')
+        ripple = rng.normal(0, fam['ripple_db']/2, len(db)); ripple[0] = 0
+        h = np.arange(1, len(db)+1); a = 10**((db+ripple)/20)
+        h, a = h[h*f0 < SR*.45], a[h*f0 < SR*.45]
+        return h, a/math.sqrt(np.sum(a**2)/2)
     top = min(SR*.45, 12*fam['cutoff_hz'])
     h = np.arange(1, max(1, min(80, int(top/f0)))+1)
     a = h**-fam['power']/np.sqrt(1+(h*f0/fam['cutoff_hz'])**4)
@@ -68,6 +95,10 @@ def band_noise(rng, n, centre, sr=SR):
     return x/(np.std(x)+1e-12)
 
 
+def release_tau(f0, fam):
+    return fam['release_s']*(130/max(f0, 30))**fam.get('release_power', 0)
+
+
 def attack_tau(tau0, h):
     return tau0*(1+.35*math.sqrt(h-1))
 
@@ -77,8 +108,31 @@ def ramp_samples(tau0, hmax):
     return int(12*attack_tau(tau0, hmax)*SR)
 
 
+def breath(f0, fam, n, rng):
+    """Air noise as the pipe colors it: loudest around its own resonances. Per unit-RMS tone."""
+    size = 2**math.ceil(math.log2(n+4096)); f = np.fft.rfftfreq(size, 1/SR)
+    db = np.interp(np.log(np.maximum(f, 1)), np.log(np.array(fam['breath_ratio'])*f0), fam['breath_db'])
+    # Bin power of white noise of unit variance is 2/SR per hertz, one-sided.
+    gain = 10**(db/20)*math.sqrt(SR/2)*np.minimum(1, (f/40)**2)
+    return np.fft.irfft(np.fft.rfft(rng.standard_normal(size))*gain, size)[:n]
+
+
+def measured_pipe(f0, on, total, fam, rs, rn):
+    """One pipe of a measured rank: its harmonics and its breath speak together."""
+    t = np.arange(total)/SR
+    harmonics, amps = spectrum(f0, fam, rs)
+    phases = rs.uniform(0, 2*np.pi, len(harmonics))
+    y = sum(a*np.sin(2*np.pi*f0*h*t+ph) for h, a, ph in zip(harmonics, amps, phases))
+    y = y+breath(f0, fam, total, rn)
+    tau = fam['attack_s']*(130/max(f0, 30))**fam['attack_power']
+    y *= (1-np.exp(-t/tau))*10**(at_knots(f0, fam, 'level_db')[0]/20)
+    return y*np.exp(-np.maximum(np.arange(total)-on, 0)/(release_tau(f0, fam)*SR))
+
+
 def pipe(f0, on, total, fam, cfg, rs, rn):
     """One pipe sounding for `on` samples inside a buffer of `total` samples."""
+    if 'knots_hz' in fam:
+        return measured_pipe(f0, on, total, fam, rs, rn)
     t = np.arange(total)/SR
     harmonics, amps = spectrum(f0, fam, rs)
     phases = rs.uniform(0, 2*np.pi, len(harmonics))
@@ -145,7 +199,7 @@ def render(notes, seconds, config=None, controls=()):
         for si, ri, fam, f0, level in sounding_pipes(pitch, reg['stop'], cfg):
             rs = np.random.default_rng([seed, si, ri, pitch])
             f0 *= 2**(rs.normal(0, cents)/1200)
-            end = min(n, off+round(8*fam['release_s']*SR))
+            end = min(n, off+round(8*release_tau(f0, fam)*SR))
             if end <= start:
                 continue
             rn = np.random.default_rng([seed, si, ri, pitch, start])
