@@ -37,6 +37,7 @@ tilt = 0.215
 width = 0.002339
 release_ms = [3.246, 0.5791, 0.1033, 0.01843]
 release_lean = -0.3216
+width_lean = 0.0
 reach = [1.167, 1.053, 0.9497, 0.8566]
 touch_ms = 8
 touch_t60 = 0.02

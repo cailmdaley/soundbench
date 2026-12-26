@@ -9,7 +9,7 @@ Presets cannot coexist inside one render; split tracks across models or separate
 guitar = { model = "electric-guitar", gain_db = 0, pan = 0.2 }
 
 [electric_guitar_model]
-preset = "default"               # clean jangle (as-fitted); or "bright", "hollow", "tremolo", "ostrich", "twelve-string"
+preset = "default"               # clean jangle (as-fitted); or "bright", "hollow", "hollow-waveguide", "tremolo", "ostrich", "twelve-string"
 # output_gain = 1.0              # optional absolute engine gain override, not dB
 # tuning = "standard"            # standard, drop-d, dadgad, open-d, open-g, ostrich-d, or six MIDI opens
 # capo = 0                       # 0..12; score still uses sounding pitches
@@ -31,7 +31,8 @@ guitar = 1                       # optional track pin, 1 = highest string
 |---|---|---|---|
 | `default` | Bridge-leaning single coil, fitted to EGFxSet Clean Bridge; open bright tone | Clean small valve combo (`combo-10-presence` speaker adapting the Guitar-TECHS P1 4.4 kHz presence peak), stays clean on soft picking | Clean jangle (as-fitted) for arpeggios and eighth-note rhythm strums |
 | `bright` | Same bridge pickup as `default` | Small valve combo with Vox/Fender top-boost bright voicing (`bright = 0.78`) | Mix-ready bright jangle with 3–6 kHz chime matching classic combo records |
-| `hollow` | Bridge pickup of a Gretsch Anniversary, fitted to direct recordings; darkens a lot as velocity falls | Warmer valve push (`combo-12` speaker) with soft even-harmonic edge when hit hard | Warm hollow-body rhythm and quiet duet lines |
+| `hollow` | Bridge pickup of a Gretsch Anniversary, fitted to direct recordings; darkens a lot as velocity falls, and no two plucks are alike (the engine's seed repeats a take) | Warmer valve push (`combo-12` speaker) with soft even-harmonic edge when hit hard | Warm hollow-body rhythm and quiet duet lines |
+| `hollow-waveguide` | The same guitar with a plain string, where every pluck of a note is alike; renders fastest | As `hollow` | As `hollow` |
 | `tremolo` | Clean bridge/middle pickup with mild bite | Open-back combo + optical amplitude tremolo (~4.6 Hz) + dispersive 3-spring reverb | Singing single-note lead lines |
 | `ostrich` | All six strings tuned to D across octaves (`[62, 62, 50, 50, 38, 38]`) with ±2–3 cent chorus detune | Clean-to-warm valve combo | Hypnotic Velvet Underground drone strumming and single-finger barre riffs |
 | `twelve-string` | Paired courses (unison E/B, octave-up G/D/A/E) with staggered pick crossing | Clean bright combo | Shimmering 12-string arpeggios and chord strums |

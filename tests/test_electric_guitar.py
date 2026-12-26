@@ -142,7 +142,7 @@ class ElectricGuitarTests(unittest.TestCase):
     def setUpClass(cls):
         cls.presets = {
             name: load_config(preset_path("electric-guitar", name))
-            for name in ("default", "bright", "hollow", "tremolo", "ostrich", "twelve-string")
+            for name in ("default", "bright", "hollow", "hollow-waveguide", "tremolo", "ostrich", "twelve-string")
         }
         render([], 0.001, config=cls.presets["default"])
 
@@ -159,7 +159,7 @@ class ElectricGuitarTests(unittest.TestCase):
     def test_string_fit_formula_matches_the_engine(self):
         from soundbench.scripts.models.string_fit import fit, guitar
         from soundbench.scripts.models.string_fit.partials import measure
-        c = copy.deepcopy(self.presets["hollow"])
+        c = copy.deepcopy(self.presets["hollow-waveguide"])
         c["excitation"]["jitter"] = 0.0
         x, p = c["excitation"], c["pickup"]
         knobs = dict(position=x["position"], pluck_comb=x["pluck_comb"], pluck_ms=x["pick_ms"], lowpass_hz=1.0,
