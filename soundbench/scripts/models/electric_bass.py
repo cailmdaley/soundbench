@@ -1,4 +1,7 @@
-"""Four waveguide strings, magnetic spatial taps, and a bass amp/cab.
+"""Four plucked strings, magnetic spatial taps, and a bass amp/cab.
+
+A preset with a [frets] table gets strings that swing in two planes and strike
+their frets (models.fretted_string). Any other preset gets waveguide strings.
 
 The string loop and contractive frequency-dependent losses are shared with
 models.guitar. Pickup taps are a traveling-wave approximation, not a full
@@ -13,13 +16,14 @@ import numpy as np
 from numba import njit
 from scipy.signal import butter, lfilter, resample_poly, sosfilt
 from soundbench.scripts.models.banjo import _render, _output_guard
-from soundbench.scripts.models import stiff_string
+from soundbench.scripts.models import fretted_string, stiff_string
 from soundbench.scripts.models.string_loss import design_loss, PITCHES
 from soundbench.scripts.paths import preset_path, read_preset
 
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG = preset_path('electric-bass')
 SR = 48000
+STROKE = {3: .28, 4: .4, 6: .16}      # hammer-ons, pull-offs and ghost notes against a full pluck
 
 
 def _aperture_smooth(y, aperture_samples):
@@ -108,9 +112,9 @@ def _pickup_circuit(y, p, sr=SR):
 def load_config(path=CONFIG):
     c = read_preset(path)
     required = {'engine', 'strings', 'excitation', 'pickup', 'amp'}
-    allowed = required | {'body'}
+    allowed = required | {'body', 'frets', 'pluck'}
     if not required <= set(c) or not set(c) <= allowed:
-        raise ValueError('expected engine, strings, excitation, pickup, amp (and optional body)')
+        raise ValueError('expected engine, strings, excitation, pickup, amp (and optional body, frets and pluck)')
     for tname, table in c.items():
         for k, v in table.items():
             if tname == 'excitation' and k == 'fractional_pluck' and isinstance(v, bool):
@@ -135,7 +139,15 @@ def load_config(path=CONFIG):
         st = np.asarray(s['dispersion_stages'], dtype=float)
         if st.shape != (4, 3) or np.any(st < -0.98) or np.any(st > 0.0):
             raise ValueError('invalid dispersion_stages')
-    if not 0 < x['position'] < .5 or not 0 <= x['jitter'] < .2 or not 0 < x['finger_ms'] <= 8 or not 0 < x['pick_ms'] <= 5 or not 20 <= x['lowpass_hz'] < SR/2 or x['velocity_exponent'] <= 0 or not 0 <= x['noise'] <= .1:
+    if ('frets' in c) != ('pluck' in c):
+        raise ValueError('frets and pluck come together')
+    if 'frets' in c:
+        fretted_string.check(c)
+        if 'body' in c and c['body'].get('mix', 0.) > 0:
+            raise ValueError('strings that strike their frets drive no body')
+    elif not 0 < x['finger_ms'] <= 8 or not 0 < x['pick_ms'] <= 5 or not 20 <= x['lowpass_hz'] < SR/2:
+        raise ValueError('invalid excitation')
+    if not 0 < x['position'] < .5 or not 0 <= x['jitter'] < .2 or x['velocity_exponent'] <= 0 or not 0 <= x['noise'] <= .1:
         raise ValueError('invalid excitation')
     if x.get('velocity_corner_exponent', 0.0) < 0:
         raise ValueError('invalid velocity_corner_exponent')
@@ -295,23 +307,23 @@ def render(events, seconds, owners=1, config=None):
             r[8] = (r[8] or x['position'])*rng.uniform(1-x['jitter'],1+x['jitter'])
             if not 0 < r[8] < .5:
                 raise ValueError('pluck position must be 0..0.5 exclusive')
-            width = x['pick_ms'] if r[9] else x['finger_ms']
-            pole = math.exp(-2/(SR*width/1000))
-            amp = (r[5]/127)**x['velocity_exponent']
-            amp *= .28 if kind == 3 else .4 if kind == 4 else .16 if kind == 6 else 1.
-            cutoff = x['lowpass_hz']*(1.8 if r[9] else 1.)
-            if v_corner_exp > 0.0:
-                cutoff *= (max(r[5], 1.0)/127.0)**v_corner_exp
-            alpha = 1-math.exp(-2*math.pi*min(cutoff,20000)/SR)
-            pulse = amp*lfilter([alpha],[1,-(1-alpha)], (1-pole)*pole**np.arange(512))
-            if stiffness is not None:
-                pulse = stiff_string.pluck(pulse, r[8], x.get('pluck_comb', 1.), opens_hz[lane], stiffness[lane], reach)
+            amp = (r[5]/127)**x['velocity_exponent']*STROKE.get(kind, 1.)
+            if 'frets' not in c:
+                width = x['pick_ms'] if r[9] else x['finger_ms']
+                pole = math.exp(-2/(SR*width/1000))
+                cutoff = x['lowpass_hz']*(1.8 if r[9] else 1.)
+                if v_corner_exp > 0.0:
+                    cutoff *= (max(r[5], 1.0)/127.0)**v_corner_exp
+                alpha = 1-math.exp(-2*math.pi*min(cutoff,20000)/SR)
+                pulse = amp*lfilter([alpha],[1,-(1-alpha)], (1-pole)*pole**np.arange(512))
+                if stiffness is not None:
+                    pulse = stiff_string.pluck(pulse, r[8], x.get('pluck_comb', 1.), opens_hz[lane], stiffness[lane], reach)
             length = 960 if kind == 6 else 192
             burst = lfilter([1,-1],[1,-.75],rng.normal(size=length))*np.exp(-np.arange(length)/(160 if kind == 6 else 35))
             burst /= max(np.sqrt(np.sum(burst**2)),1e-12)
             on = int(r[0]); end = min(noises.shape[1],on+length)
             if end > on:
-                noises[owner,on:end] += burst[:end-on]*x['noise']*amp*(5 if kind == 6 else 1)
+                noises[owner,on:end] += burst[:end-on]*x['noise']*amp*(5 if kind == 6 else 'frets' not in c)
             if thumps is not None and kind in (0, 7):
                 tlen = min(round(thump_ms * 6.0 * SR / 1000.0), thumps.shape[1] - on)
                 if tlen > 0:
@@ -329,44 +341,47 @@ def render(events, seconds, owners=1, config=None):
         elif r[1] == 1:
             r[9] = s['release_t60']
         expanded.append(r); pulses.append(pulse)
-    rows = np.array(expanded,float).reshape(-1,11)
-    pulses = np.array(pulses,float).reshape(-1,reach)
-    order = np.argsort(rows[:,0],kind='stable'); rows,pulses = rows[order],pulses[order]
-    stages = np.asarray(s['dispersion_stages'], dtype=float) if 'dispersion_stages' in s else np.zeros((4,3))
-    frac_pluck = bool(x.get('fractional_pluck', False))
-    audio = _render(rows,pulses,round(seconds*SR),owners*4,SR,np.array(s['open_midi'],float),
-        np.full(4,4.),np.zeros(4),np.full(4,s['dispersion']),s['release_t60'],s['choke_t60'],
-        1-math.exp(-1/(s['pitch_smoothing_ms']*SR/1000)),0.,0.,
-        np.zeros(0),np.zeros(0),np.zeros(0),np.zeros(0),0.,1.,1.,1e-18,
-        _bank(json.dumps(s,sort_keys=True)),stages,fractional_pluck=frac_pluck,reflected=stiffness is not None)
-    audio += noises
-    out = np.zeros((owners,audio.shape[1]))
     p = c['pickup']
-    ap_mode = p.get('aperture_mode', 'boxcar')
-    furthest = max(p['position'])
-    for owner in range(owners):
-        for lane in range(4):
-            y = audio[owner*4+lane]
-            period = SR/(440*2**((s['open_midi'][lane]-69)/12))
-            if stiffness is not None:
-                out[owner] += stiff_string.pickups(y, p, opens_hz[lane], stiffness[lane])/sum(p['weight'])
-                continue
-            pickup = np.zeros_like(y)
-            for position, aperture, weight in zip(p['position'],p['aperture'],p['weight']):
-                # Fixed bridge distance means a fixed time separation on each
-                # string; its comb moves in harmonic number with the fret.
-                delay = position*period
-                diff = y - _delayed(y, delay)
-                # A wave passes a pickup as long before the bridge as after it,
-                # so two pickups hear every standing wave at the same moment.
-                if position < furthest:
-                    diff = _delayed(diff, (furthest*period-delay)/2)
-                if ap_mode == 'gaussian':
-                    pickup += weight*_aperture_smooth(diff, aperture*period)
-                else:
-                    width = max(1,round(aperture*period))
-                    pickup += weight*lfilter(np.ones(width)/width,[1],diff)
-            out[owner] += pickup/sum(p['weight'])
+    if 'frets' in c:
+        out = fretted_string.render(rows, noises.shape[1], owners, c, STROKE)+noises.reshape(owners, 4, -1).sum(1)
+    else:
+        rows = np.array(expanded,float).reshape(-1,11)
+        pulses = np.array(pulses,float).reshape(-1,reach)
+        order = np.argsort(rows[:,0],kind='stable'); rows,pulses = rows[order],pulses[order]
+        stages = np.asarray(s['dispersion_stages'], dtype=float) if 'dispersion_stages' in s else np.zeros((4,3))
+        frac_pluck = bool(x.get('fractional_pluck', False))
+        audio = _render(rows,pulses,round(seconds*SR),owners*4,SR,np.array(s['open_midi'],float),
+            np.full(4,4.),np.zeros(4),np.full(4,s['dispersion']),s['release_t60'],s['choke_t60'],
+            1-math.exp(-1/(s['pitch_smoothing_ms']*SR/1000)),0.,0.,
+            np.zeros(0),np.zeros(0),np.zeros(0),np.zeros(0),0.,1.,1.,1e-18,
+            _bank(json.dumps(s,sort_keys=True)),stages,fractional_pluck=frac_pluck,reflected=stiffness is not None)
+        audio += noises
+        out = np.zeros((owners,audio.shape[1]))
+        ap_mode = p.get('aperture_mode', 'boxcar')
+        furthest = max(p['position'])
+        for owner in range(owners):
+            for lane in range(4):
+                y = audio[owner*4+lane]
+                period = SR/(440*2**((s['open_midi'][lane]-69)/12))
+                if stiffness is not None:
+                    out[owner] += stiff_string.pickups(y, p, opens_hz[lane], stiffness[lane])/sum(p['weight'])
+                    continue
+                pickup = np.zeros_like(y)
+                for position, aperture, weight in zip(p['position'],p['aperture'],p['weight']):
+                    # Fixed bridge distance means a fixed time separation on each
+                    # string; its comb moves in harmonic number with the fret.
+                    delay = position*period
+                    diff = y - _delayed(y, delay)
+                    # A wave passes a pickup as long before the bridge as after it,
+                    # so two pickups hear every standing wave at the same moment.
+                    if position < furthest:
+                        diff = _delayed(diff, (furthest*period-delay)/2)
+                    if ap_mode == 'gaussian':
+                        pickup += weight*_aperture_smooth(diff, aperture*period)
+                    else:
+                        width = max(1,round(aperture*period))
+                        pickup += weight*lfilter(np.ones(width)/width,[1],diff)
+                out[owner] += pickup/sum(p['weight'])
     if 'resonant_hz' in p:
         out = _pickup_circuit(out, p, SR)
     if 'body' in c and c['body'].get('mix', 0.0) > 0.0:

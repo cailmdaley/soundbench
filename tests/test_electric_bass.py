@@ -13,8 +13,10 @@ import numpy as np
 from scipy.signal import find_peaks
 import mido
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'))
+from soundbench.scripts.models.fretted_string import SPREADS
 from soundbench.scripts.models.electric_bass import load_config, render, note, assign_string, SR
 from soundbench.scripts.render_electric_bass import schedule
+from soundbench.scripts.paths import preset_path
 from soundbench.scripts.instrumentation import resolve_instruments
 
 
@@ -33,6 +35,7 @@ class BassTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.c=load_config()
+        cls.waveguide=load_config(preset_path('electric-bass','waveguide'))
         render([],0.001,config=cls.c)
 
     def test_tuning(self):
@@ -63,12 +66,17 @@ class BassTests(unittest.TestCase):
         self.assertLess(late/early,.001)
 
     def test_velocity_continuity(self):
-        levels=[]
-        for v in range(40,121,4):
-            y=render(note(0,.25,40,v,3,0),.4,config=self.c)[0]
-            levels.append(np.sqrt(np.mean(y*y)))
-        self.assertTrue(np.all(np.diff(levels)>0))
-        self.assertLess(np.max(np.diff(20*np.log10(levels))),1.3)
+        plucked=copy.deepcopy(self.c)
+        plucked['pluck'].update({k:0. for k in SPREADS})
+        for c,fall,rise in ((plucked,1.,2.),(self.waveguide,0.,1.3)):
+            levels=[]
+            for v in range(40,121,4):
+                y=render(note(0,.25,40,v,3,0),.4,config=c)[0]
+                levels.append(20*np.log10(np.sqrt(np.mean(y*y))))
+            # A string that strikes its frets gives back a little of what a harder pluck adds.
+            self.assertGreater(np.min(np.diff(levels)),-fall)
+            self.assertLess(np.max(np.diff(levels)),rise)
+            self.assertGreater(levels[-1]-levels[0],2)
 
     def test_ghost_and_palm_decay(self):
         levels=[]
@@ -167,7 +175,7 @@ class BassTests(unittest.TestCase):
     def test_string_fit_formula_matches_the_engine(self):
         from soundbench.scripts.models.string_fit import bass, fit
         from soundbench.scripts.models.string_fit.partials import measure
-        c = copy.deepcopy(self.c)
+        c = copy.deepcopy(self.waveguide)
         x, p = c['excitation'], c['pickup']
         x.update(jitter=0., noise=0.)
         c['amp'].update(drive=0, cab_hz=19000, compressor_ratio=1)
@@ -186,7 +194,7 @@ class BassTests(unittest.TestCase):
                 self.assertLess(np.median(abs(gap-np.median(gap))), 1.5)
 
     def test_two_pickups_hear_a_standing_wave_together(self):
-        c = copy.deepcopy(self.c)
+        c = copy.deepcopy(self.waveguide)
         for table, key in (('strings', 'stiffness'), ('excitation', 'pluck_comb')):
             c[table].pop(key)
         c['excitation'].update(jitter=0., noise=0.)

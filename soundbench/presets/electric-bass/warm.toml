@@ -1,13 +1,18 @@
-# The same bass as a player darkens it: neck pickup alone, tone knob off, the
-# flesh of the finger, and a small driven amp.
+# The same bass as a player darkens it: plucked over the neck pickup with the
+# flesh of the finger, that pickup alone, tone knob off, and a small driven amp.
 inherits = "default"
 
 [engine]
-output_gain = 4.5155
+output_gain = 4.743
+
+[pluck]
+width = 0.004678
+release_ms = [6.492, 1.158, 0.2066, 0.03686]
+slant = 0.0
+level = 1.244
 
 [excitation]
-finger_ms = 3.91
-lowpass_hz = 4970.0
+position = 0.13
 
 [pickup]
 weight = [0.0, 1.0]
@@ -17,3 +22,4 @@ tone = 0.0
 drive = 12.9
 cab_hz = 1190.0
 compressor_ratio = 1.0
+highpass_hz = 30.0

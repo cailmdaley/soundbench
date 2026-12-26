@@ -1,42 +1,70 @@
 # A Squier Jazz Bass with roundwound strings, fingered, both pickups full up.
-# Strings, finger and pickups are fitted to direct recordings; the amp is a
-# clean stage of our own.
+# Strings, frets, finger and pickups are fitted to direct recordings; the amp is
+# a clean stage of our own.
 [engine]
 sample_rate = 48000
 seed = 817
 tail_seconds = 0.8
-output_gain = 0.7469
+output_gain = 0.7289
 
 [strings]
 open_midi = [43, 38, 33, 28]
 max_fret = 24
 dispersion = -0.01
-decay_hz = [40, 100, 200, 400, 800, 1600, 3200, 6400, 24000.0]
-decay_t60 = [[40, 36.73, 17.73, 8.57, 4.15, 1.96, 0.955, 0.662, 0.459], [36.18, 18.81, 9.77, 5, 2.57, 1.32, 0.79, 0.517, 0.339], [33.25, 17.64, 9.35, 4.97, 2.62, 1.24, 0.587, 0.277, 0.131], [12.96, 12.11, 10.11, 7.09, 3.41, 1.47, 0.619, 0.26, 0.109]]
+decay_hz = [40.0, 100.0, 200.0, 400.0, 800.0, 1600.0, 3200.0, 6400.0, 24000.0]
+decay_t60 = [[53.11, 45.62, 17.9, 6.921, 2.656, 1.038, 0.5494, 0.4017, 0.2785], [48.04, 23.36, 9.862, 4.697, 2.392, 1.092, 0.7099, 0.49, 0.3213], [44.15, 21.91, 9.438, 4.709, 2.491, 1.053, 0.5412, 0.2694, 0.1274], [17.21, 15.04, 10.21, 6.007, 2.458, 0.8968, 0.4102, 0.1817, 0.07618]]
 release_t60 = 0.08
 choke_t60 = 0.025
 pitch_smoothing_ms = 2
 stiffness = [2.93e-05, 3.6e-05, 5.43e-05, 7.76e-05]
-dispersion_stages = [[-0.617, -0.617, -0.617], [-0.7599, -0.7599, -0.7599], [-0.8513, -0.8513, -0.8513], [-0.8908, -0.8908, -0.8908]]
+
+[frets]
+action_mm = 1.007
+nut_mm = 0.5162
+relief_mm = 0.0
+rise_mm = [4.714e-06, 0.001145, -0.001051, -0.003413, -0.001742, -0.0038, 0.0002305, 0.005136, -0.001886, -0.002378, 0.001877, 0.001368, 0.000404, -0.003566, -0.0001121, 0.002664, -0.005151, -0.001754, -0.007286, -0.004942]
+softness = 0.06449
+detune_hz = 0.08157
+stretch = 2.104e-06
+dead_spots = 0.08371
+aside = 0.1934
+
+[pluck]
+velocity = [28.7, 61.5, 94.2, 127]
+swing_mm = [0.6, 0.62, 0.7, 1.05]
+angle = [0.4641, 0.4255, 0.3868, 0.3482]
+tilt = 0.215
+width = 0.002339
+release_ms = [3.246, 0.5791, 0.1033, 0.01843]
+release_lean = -0.3216
+reach = [1.167, 1.053, 0.9497, 0.8566]
+touch_ms = 8
+touch_t60 = 0.02
+pull_ms = 2.805
+pick_width = 0.0007796
+pick_ms = 0.005688
+level = 2.319
+slant = -0.133
+lean = -0.317
+place_spread = 0.1395
+angle_spread = 0.1344
+swing_spread = 0.1763
+release_spread = 0.1574
 
 [excitation]
-position = 0.13
+position = 0.0429
 jitter = 0.02
-finger_ms = 1.389
-pick_ms = 0.65
-lowpass_hz = 11997.9
 velocity_exponent = 0.3263
 noise = 0.01
-pluck_comb = 0
-velocity_corner_exponent = 2.67
 
 [pickup]
-position = [0.0758, 0.1811]
-aperture = [0.004, 0.004]
-weight = [1.411, 1]
-aperture_mode = "gaussian"
-resonant_hz = 4280
-resonant_q = 4
+position = [0.07756, 0.1832]
+aperture = [0.01805, 0.01805]
+weight = [1.5, 1]
+sideways = 0.07285
+magnet_mm = 21.2
+resonant_hz = 4812.5
+resonant_q = 1.668
 tone = 1
 
 [amp]
@@ -47,3 +75,4 @@ compressor_threshold_db = -18
 compressor_ratio = 2
 attack_ms = 8
 release_ms = 100
+highpass_hz = 105.0
