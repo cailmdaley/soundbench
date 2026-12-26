@@ -160,7 +160,10 @@ class ElectricGuitarTests(unittest.TestCase):
         from soundbench.scripts.models.string_fit import fit, guitar
         from soundbench.scripts.models.string_fit.partials import measure
         c = copy.deepcopy(self.presets["hollow"])
-        c["excitation"]["jitter"] = 0.0
+        del c["frets"], c["pluck"], c["pickup"]["highpass_hz"]
+        c["pickup"].update(aperture=[0.05], resonant_hz=6000.0, resonant_q=1.8)
+        c["excitation"].update(jitter=0.0, position=0.19, position_strings=[0.19]*6, pick_ms_strings=[3.4]*6, pluck_comb=0.34, pick_ms=3.4,
+                               velocity_exponent=1.3, velocity_corner_exponent=1.75, lowpass_hz_strings=[950.0, 1600.0, 2700.0, 2600.0, 3700.0, 5700.0])
         x, p = c["excitation"], c["pickup"]
         knobs = dict(position=x["position"], pluck_comb=x["pluck_comb"], pluck_ms=x["pick_ms"], lowpass_hz=1.0,
                      velocity_exponent=x["velocity_exponent"], velocity_corner_exponent=x["velocity_corner_exponent"],

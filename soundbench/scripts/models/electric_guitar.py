@@ -1,7 +1,9 @@
 """Six-string (or paired twelve-string) electric guitar with magnetic pickups,
 passive tone control, optional hollow-body resonance and shared valve amp chain.
 
-The traveling-wave string kernel is shared with banjo/guitar; electric_guitar owns
+A preset with a [frets] table gets strings that swing in two planes and strike
+their frets when they swing that far (models.fretted_string). Any other preset gets waveguide strings,
+whose kernel is shared with banjo/guitar. electric_guitar owns
 magnetic pickup spatial sensing, RLC coil resonance, passive tone loading,
 hollow-body coloration, twelve-string course pairing, ostrich/alternate tunings
 and integration with models.amplifier. No samples enter synthesis.
@@ -17,7 +19,7 @@ import tomllib
 import numpy as np
 from scipy.optimize import minimize_scalar
 from scipy.signal import butter, lfilter, sosfilt
-from soundbench.scripts.models import stiff_string
+from soundbench.scripts.models import fretted_string, stiff_string
 from soundbench.scripts.models.amplifier import amplify, SPEAKER_PRESETS, SR as AMP_SR
 from soundbench.scripts.models.banjo import _render, _output_guard, _rich_coefficients
 from soundbench.scripts.models.string_loss import design_loss, PITCHES
@@ -26,6 +28,7 @@ from soundbench.scripts.paths import PRESETS, data_path, preset_path, read_prese
 SR = 48000
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG = PRESETS / "electric-guitar" / "default.toml"
+STROKE = {3: 0.32, 4: 0.48}      # hammer-ons and pull-offs against a full pluck
 TUNINGS = {
     "standard": [64, 59, 55, 50, 45, 40],
     "drop-d": [64, 59, 55, 50, 45, 38],
@@ -72,11 +75,11 @@ def load_config(path=CONFIG):
     c.setdefault("amp", {"bypass": False})
 
     expected = {"engine", "strings", "excitation", "body", "bridge", "pickup", "amp"}
-    if set(c) != expected:
-        raise ValueError(f"expected tables {sorted(expected)}, got {sorted(c)}")
+    if set(c) - {"frets", "pluck"} != expected or ("frets" in c) != ("pluck" in c):
+        raise ValueError(f"expected tables {sorted(expected)} and optionally frets with pluck, got {sorted(c)}")
     e, s, x, b, bridge, p, a = (c[k] for k in ("engine", "strings", "excitation", "body", "bridge", "pickup", "amp"))
 
-    for name, table in (("engine", e), ("strings", s), ("excitation", x), ("body", b), ("bridge", bridge), ("pickup", p)):
+    for name, table in (("engine", e), ("strings", s), ("excitation", x), ("body", b), ("bridge", bridge), ("pickup", p), ("frets", c.get("frets", {})), ("pluck", c.get("pluck", {}))):
         for k, v in table.items():
             if name == "excitation" and k == "fractional_pluck" and isinstance(v, bool):
                 continue
@@ -141,6 +144,14 @@ def load_config(path=CONFIG):
         raise ValueError("invalid pickup geometry or weights")
     if not 400.0 <= p["resonant_hz"] <= 14000.0 or not 0.4 <= p["resonant_q"] <= 6.0 or not 0.0 <= p["tone"] <= 1.0 or not 100.0 <= p["tone_min_hz"] <= 4000.0:
         raise ValueError("invalid pickup RLC or tone parameters")
+    if "frets" in c:
+        fretted_string.check(c)
+        if s["course_mix"] > 1e-6 or b["mix"] > 1e-9:
+            raise ValueError("strings that strike their frets are six single ones and drive no body")
+    elif "highpass_hz" in p:
+        raise ValueError("pickup.highpass_hz needs a [frets] table")
+    if not 0 <= p.get("highpass_hz", 0) <= 200:
+        raise ValueError("invalid pickup.highpass_hz")
     allowed_amp = {
         "preset", "bypass", "input_gain", "drive", "asymmetry", "sag",
         "sag_threshold", "sag_attack_ms", "sag_release_ms", "tone", "bright", "speaker",
@@ -335,138 +346,30 @@ def _hollow_body(force_2d, body_cfg, sr=SR):
     return mix * out
 
 
-def render(events, seconds, owners=1, config=None, *,
-           bypass_amp=False, tone=None, drive=None, input_gain=None, bright=None,
-           tremolo_depth=None, tremolo_rate_hz=None, spring_mix=None):
-    """Render 11-column guitar events through waveguides, magnetic pickups and amp.
-
-    Returns `[owners, samples]` float64 audio at 48 kHz.
-    Kinds: 0 pluck, 1 release, 2 pitch ramp, 3 hammer, 4 pull, 5 damp.
-    On attacks, column 8 is pluck position override; column 9 is hardness
-    (0 preset/pick, 1 flesh/thumb, 2 bright/hard pick).
-    """
-    c = config or load_config()
-    if not math.isfinite(seconds) or seconds < 0 or not isinstance(owners, int) or owners < 1:
-        raise ValueError("invalid duration or owner count")
-    rows = np.asarray(events, dtype=float).reshape(-1, 11)
-    if not np.all(np.isfinite(rows)):
-        raise ValueError("events must be finite")
-    for row in rows:
-        if (row[0] < 0 or row[1] not in range(6) or row[2] not in range(6) or row[3] not in range(owners)
-                or not 0 <= row[5] <= 127 or row[10] < 0 or row[10] != round(row[10]) or row[6] < 0
-                or row[7] not in (0, 1)
-                or (row[9] not in (0, 1, 2) if row[1] != 5 else not (row[9] == 0 or 0.005 <= row[9] <= 2))):
-            raise ValueError("invalid event")
-        if row[1] == 1 and row[8] not in (0, 1, 2):
-            raise ValueError("release policy must be normal, let ring, or force")
-        if row[1] in (0, 2, 3, 4):
-            assign_string(row[4], c, int(row[2]) + 1)
-
-    rows = rows[np.argsort(rows[:, 0], kind="stable")].copy()
-    s, x, b, bridge, p, e = (c[k] for k in ("strings", "excitation", "body", "bridge", "pickup", "engine"))
-    n_samples = round(seconds * SR)
-    if n_samples == 0:
-        return np.zeros((owners, 0), dtype=np.float64)
-    detune = np.asarray(s["string_detune_cents"], dtype=float) / 100.0
-    opens_base = np.asarray(s["open_midi"], dtype=float) + detune
-    # Capo shortens speaking length without changing string wave speed, so the magnetic
-    # pickup delay always tracks the un-capoed scale-length open pitch.
-    un_capoed_opens = opens_base - float(s.get("capo", 0))
-
-    # Preprocess releases and automatic refret damping on pitch changes.
-    current, choked, kept, moves, held = {}, set(), [], {}, {}
-    for row in rows:
-        token = int(row[10])
-        if row[1] == 2:
-            moves[int(row[0]), token] = abs(row[4] - current.get(token, row[4]))
-        string = int(row[2])
-        if row[1] == 0 and string in held:
-            start, old, own = held[string]
-            if abs(current[old] - row[4]) > 0.01:
-                kept.append(np.array([max(start + 1, row[0] - round(s["refret_ms"] * SR / 1000)), 5, string, own,
-                                      0, 0, 0, 0, 0, s["refret_t60"], old]))
-        if row[1] in (0, 3, 4):
-            held[string] = (row[0], token, row[3])
-        if row[1] in (0, 2, 3, 4):
-            current[token] = row[4]
-        elif row[1] == 5:
-            choked.add(token)
-        elif row[1] == 1:
-            pit = current.get(token, s["open_midi"][string] + 1)
-            is_open = abs(pit - s["open_midi"][string]) < 0.01
-            if token in choked or (is_open and row[8] != 2):
-                continue
-            f = 440.0 * 2.0 ** ((pit - 69.0) / 12.0)
-            row[9] = np.interp(np.log(f), np.log(s["release_hz"]), s["release_t60"])
-        kept.append(row)
-    rows = np.asarray(kept, dtype=float).reshape(-1, 11)
-
-    # Apply per-string micro-detune to event pitches (subtle chorus on ostrich/real strings).
+def _fretted(rows, positions, n_samples, owners, opens, c):
+    """(owners, samples) from the pickups over strings that strike their frets."""
+    rows = rows.copy()
     if len(rows):
-        pitch_mask = np.isin(rows[:, 1], (0, 2, 3, 4))
-        rows[pitch_mask, 4] += detune[rows[pitch_mask, 2].astype(int)]
+        rows[:, 8] = np.where(np.isin(rows[:, 1], (0, 3, 4)), positions, 0)
+        attack = np.isin(rows[:, 1], (0, 3, 4))
+        rows[attack, 9] = np.choose(rows[attack, 9].astype(int), (0, fretted_string.SOFT, fretted_string.HARD))
+        choke = (rows[:, 1] == 5) & (rows[:, 9] == 0)
+        rows[choke, 9] = c["strings"]["choke_seconds"]
+    out = fretted_string.render(rows, n_samples, owners, {**c, "strings": {**c["strings"], "open_midi": list(opens)}}, STROKE)
+    cut = c["pickup"].get("highpass_hz", 0)
+    return sosfilt(butter(2, cut, "highpass", fs=SR, output="sos"), out, axis=-1) if cut else out
 
-    pos_strings = x.get("position_strings", [x["position"]] * 6)
-    pick_strings = x.get("pick_ms_strings", [x["pick_ms"]] * 6)
-    lp_strings = x.get("lowpass_hz_strings", [x["lowpass_hz"]] * 6)
 
+def _waveguides(rows, pulses, nominal_positions, pick_clicks, n_samples, owners, opens_base, un_capoed_opens, c):
+    """(owners, samples) from the pickups over waveguide strings, and what the strings give the body."""
+    s, x, bridge, p, e = (c[k] for k in ("strings", "excitation", "bridge", "pickup", "engine"))
     twelve = s["course_mix"] > 1e-6
     n_channels = 12 if twelve else 6
     spread = s["course_position_spread"] if twelve else 0.0
-
-    # A string with a stated stiffness is plucked and picked up by place, not by delay.
+    pos_strings = x.get("position_strings", [x["position"]] * 6)
     stiffness = s.get("stiffness")
     open_hz = 440.0 * 2.0 ** ((un_capoed_opens - 69.0) / 12.0)
-    reach = 512 if stiffness is None else stiff_string.pluck_reach(min(open_hz))
-    if stiffness is not None and twelve:
-        raise ValueError("strings.stiffness describes six single strings, not courses")
-    pulses = np.zeros((len(rows), reach))
-    slides = np.zeros((owners, n_samples))
-    pick_clicks = np.zeros((owners * n_channels, n_samples))
-    nominal_positions = rows[:, 8].copy() if len(rows) else np.zeros(0)
-
-    for i, row in enumerate(rows):
-        st = int(row[2])
-        own = int(row[3])
-        if row[1] == 2 and moves.get((int(row[0]), int(row[10])), 0) >= 2 and x["slide_noise"] > 0:
-            rng = np.random.default_rng(np.random.SeedSequence([e["seed"], int(row[10]), int(row[0])]))
-            if rng.random() < 0.35:
-                length = min(2400, max(144, int(row[6])))
-                burst = lfilter([1, -1], [1, -0.8], rng.normal(size=length)) * np.sin(np.pi * np.arange(length) / length) ** 2
-                burst /= max(np.sqrt(np.sum(burst * burst)), 1e-12)
-                onset = int(row[0])
-                end = min(n_samples, onset + length)
-                if end > onset:
-                    slides[own, onset:end] += burst[:end - onset] * x["slide_noise"]
-        if row[1] not in (0, 3, 4):
-            continue
-        rng = np.random.default_rng(np.random.SeedSequence([e["seed"], int(row[10]), st, own]))
-        base_pos = row[8] if row[8] > 0 else pos_strings[st]
-        row[8] = (base_pos - spread / 2.0) * rng.uniform(1.0 - x["jitter"], 1.0 + x["jitter"])
-        if not 0 < row[8] < 0.5:
-            raise ValueError("pluck position must be between 0 and 0.5")
-        hardness = int(row[9])
-        width = pick_strings[st] * (2.1 if hardness == 1 else 0.72 if hardness == 2 else 1.0)
-        pole = math.exp(-2.0 / (SR * width / 1000.0))
-        pulse = (1.0 - pole) * pole ** np.arange(512)
-        cutoff = lp_strings[st] * (0.55 if hardness == 1 else 1.35 if hardness == 2 else 1.0)
-        cutoff = min(20000.0, cutoff * max(row[5] / 127.0, 0.01) ** x["velocity_corner_exponent"])
-        alpha = 1.0 - math.exp(-2.0 * math.pi * cutoff / SR)
-        amplitude = (row[5] / 127.0) ** x["velocity_exponent"]
-        amplitude *= 0.32 if row[1] == 3 else 0.48 if row[1] == 4 else 1.0
-        pulse = amplitude * lfilter([alpha], [1.0, -(1.0 - alpha)], pulse)
-        if stiffness is not None:
-            pulse = stiff_string.pluck(pulse, row[8], x.get("pluck_comb", 1.0), open_hz[st], stiffness[st], reach)
-        pulses[i] = pulse
-        if row[1] == 0 and x["pick_noise"] > 0:
-            length = 144
-            burst = lfilter([1, -1], [1, -0.7], rng.normal(size=length)) * np.exp(-np.arange(length) / 28.0)
-            burst /= max(np.sqrt(np.sum(burst * burst)), 1e-12)
-            onset = int(row[0])
-            end = min(n_samples, onset + length)
-            if end > onset:
-                pick_clicks[own * n_channels + st, onset:end] += burst[:end - onset] * x["pick_noise"] * amplitude
-
+    reach = pulses.shape[1]
     # Build waveguide lanes:
     # 6-string: 6 primary + 6 secondary polarization = 12 lanes; channels = owners * 6
     # 12-string: 6 main (2 pol) + 6 companion (2 pol) = 24 lanes; channels = owners * 12
@@ -590,6 +493,147 @@ def render(events, seconds, owners=1, config=None, *,
                     comb = _fractional_delay(comb, (max(p["position"]) - pos) * period / 2)
                 picked += wt * _aperture_smooth(comb, ap * period)
             out[own] += picked / w_norm
+    return out, body_drive
+
+
+def render(events, seconds, owners=1, config=None, *,
+           bypass_amp=False, tone=None, drive=None, input_gain=None, bright=None,
+           tremolo_depth=None, tremolo_rate_hz=None, spring_mix=None):
+    """Render 11-column guitar events through waveguides, magnetic pickups and amp.
+
+    Returns `[owners, samples]` float64 audio at 48 kHz.
+    Kinds: 0 pluck, 1 release, 2 pitch ramp, 3 hammer, 4 pull, 5 damp.
+    On attacks, column 8 is pluck position override; column 9 is hardness
+    (0 preset/pick, 1 flesh/thumb, 2 bright/hard pick).
+    """
+    c = config or load_config()
+    if not math.isfinite(seconds) or seconds < 0 or not isinstance(owners, int) or owners < 1:
+        raise ValueError("invalid duration or owner count")
+    rows = np.asarray(events, dtype=float).reshape(-1, 11)
+    if not np.all(np.isfinite(rows)):
+        raise ValueError("events must be finite")
+    for row in rows:
+        if (row[0] < 0 or row[1] not in range(6) or row[2] not in range(6) or row[3] not in range(owners)
+                or not 0 <= row[5] <= 127 or row[10] < 0 or row[10] != round(row[10]) or row[6] < 0
+                or row[7] not in (0, 1)
+                or (row[9] not in (0, 1, 2) if row[1] != 5 else not (row[9] == 0 or 0.005 <= row[9] <= 2))):
+            raise ValueError("invalid event")
+        if row[1] == 1 and row[8] not in (0, 1, 2):
+            raise ValueError("release policy must be normal, let ring, or force")
+        if row[1] in (0, 2, 3, 4):
+            assign_string(row[4], c, int(row[2]) + 1)
+
+    rows = rows[np.argsort(rows[:, 0], kind="stable")].copy()
+    s, x, b, bridge, p, e = (c[k] for k in ("strings", "excitation", "body", "bridge", "pickup", "engine"))
+    n_samples = round(seconds * SR)
+    if n_samples == 0:
+        return np.zeros((owners, 0), dtype=np.float64)
+    detune = np.asarray(s["string_detune_cents"], dtype=float) / 100.0
+    opens_base = np.asarray(s["open_midi"], dtype=float) + detune
+    # Capo shortens speaking length without changing string wave speed, so the magnetic
+    # pickup delay always tracks the un-capoed scale-length open pitch.
+    un_capoed_opens = opens_base - float(s.get("capo", 0))
+
+    # Preprocess releases and automatic refret damping on pitch changes.
+    current, choked, kept, moves, held = {}, set(), [], {}, {}
+    for row in rows:
+        token = int(row[10])
+        if row[1] == 2:
+            moves[int(row[0]), token] = abs(row[4] - current.get(token, row[4]))
+        string = int(row[2])
+        if row[1] == 0 and string in held:
+            start, old, own = held[string]
+            if abs(current[old] - row[4]) > 0.01:
+                kept.append(np.array([max(start + 1, row[0] - round(s["refret_ms"] * SR / 1000)), 5, string, own,
+                                      0, 0, 0, 0, 0, s["refret_t60"], old]))
+        if row[1] in (0, 3, 4):
+            held[string] = (row[0], token, row[3])
+        if row[1] in (0, 2, 3, 4):
+            current[token] = row[4]
+        elif row[1] == 5:
+            choked.add(token)
+        elif row[1] == 1:
+            pit = current.get(token, s["open_midi"][string] + 1)
+            is_open = abs(pit - s["open_midi"][string]) < 0.01
+            if token in choked or (is_open and row[8] != 2):
+                continue
+            f = 440.0 * 2.0 ** ((pit - 69.0) / 12.0)
+            row[9] = np.interp(np.log(f), np.log(s["release_hz"]), s["release_t60"])
+        kept.append(row)
+    rows = np.asarray(kept, dtype=float).reshape(-1, 11)
+
+    # Apply per-string micro-detune to event pitches (subtle chorus on ostrich/real strings).
+    if len(rows):
+        pitch_mask = np.isin(rows[:, 1], (0, 2, 3, 4))
+        rows[pitch_mask, 4] += detune[rows[pitch_mask, 2].astype(int)]
+
+    pos_strings = x.get("position_strings", [x["position"]] * 6)
+    pick_strings = x.get("pick_ms_strings", [x["pick_ms"]] * 6)
+    lp_strings = x.get("lowpass_hz_strings", [x["lowpass_hz"]] * 6)
+
+    twelve = s["course_mix"] > 1e-6
+    n_channels = 12 if twelve else 6
+    spread = s["course_position_spread"] if twelve else 0.0
+
+    # A string with a stated stiffness is plucked and picked up by place, not by delay.
+    stiffness = s.get("stiffness")
+    open_hz = 440.0 * 2.0 ** ((un_capoed_opens - 69.0) / 12.0)
+    reach = 512 if stiffness is None else stiff_string.pluck_reach(min(open_hz))
+    if stiffness is not None and twelve:
+        raise ValueError("strings.stiffness describes six single strings, not courses")
+    pulses = np.zeros((len(rows), reach))
+    slides = np.zeros((owners, n_samples))
+    pick_clicks = np.zeros((owners * n_channels, n_samples))
+    nominal_positions = rows[:, 8].copy() if len(rows) else np.zeros(0)
+
+    fretted = "frets" in c
+    for i, row in enumerate(rows):
+        st = int(row[2])
+        own = int(row[3])
+        if row[1] == 2 and moves.get((int(row[0]), int(row[10])), 0) >= 2 and x["slide_noise"] > 0:
+            rng = np.random.default_rng(np.random.SeedSequence([e["seed"], int(row[10]), int(row[0])]))
+            if rng.random() < 0.35:
+                length = min(2400, max(144, int(row[6])))
+                burst = lfilter([1, -1], [1, -0.8], rng.normal(size=length)) * np.sin(np.pi * np.arange(length) / length) ** 2
+                burst /= max(np.sqrt(np.sum(burst * burst)), 1e-12)
+                onset = int(row[0])
+                end = min(n_samples, onset + length)
+                if end > onset:
+                    slides[own, onset:end] += burst[:end - onset] * x["slide_noise"]
+        if row[1] not in (0, 3, 4):
+            continue
+        rng = np.random.default_rng(np.random.SeedSequence([e["seed"], int(row[10]), st, own]))
+        base_pos = row[8] if row[8] > 0 else pos_strings[st]
+        row[8] = (base_pos - spread / 2.0) * rng.uniform(1.0 - x["jitter"], 1.0 + x["jitter"])
+        if not 0 < row[8] < 0.5:
+            raise ValueError("pluck position must be between 0 and 0.5")
+        hardness = int(row[9])
+        width = pick_strings[st] * (2.1 if hardness == 1 else 0.72 if hardness == 2 else 1.0)
+        pole = math.exp(-2.0 / (SR * width / 1000.0))
+        pulse = (1.0 - pole) * pole ** np.arange(512)
+        cutoff = lp_strings[st] * (0.55 if hardness == 1 else 1.35 if hardness == 2 else 1.0)
+        cutoff = min(20000.0, cutoff * max(row[5] / 127.0, 0.01) ** x["velocity_corner_exponent"])
+        alpha = 1.0 - math.exp(-2.0 * math.pi * cutoff / SR)
+        amplitude = (row[5] / 127.0) ** x["velocity_exponent"]
+        amplitude *= STROKE.get(int(row[1]), 1.0)
+        pulse = amplitude * lfilter([alpha], [1.0, -(1.0 - alpha)], pulse)
+        if stiffness is not None and not fretted:
+            pulse = stiff_string.pluck(pulse, row[8], x.get("pluck_comb", 1.0), open_hz[st], stiffness[st], reach)
+        pulses[i, :len(pulse)] = pulse
+        if row[1] == 0 and x["pick_noise"] > 0:
+            length = 144
+            burst = lfilter([1, -1], [1, -0.7], rng.normal(size=length)) * np.exp(-np.arange(length) / 28.0)
+            burst /= max(np.sqrt(np.sum(burst * burst)), 1e-12)
+            onset = int(row[0])
+            end = min(n_samples, onset + length)
+            if end > onset:
+                pick_clicks[own * n_channels + st, onset:end] += burst[:end - onset] * x["pick_noise"] * amplitude
+
+    if fretted:
+        out = _fretted(rows, nominal_positions, n_samples, owners, un_capoed_opens, c) + pick_clicks.reshape(owners, n_channels, -1).sum(1)
+        body_drive = np.zeros_like(out)
+    else:
+        out, body_drive = _waveguides(rows, pulses, nominal_positions, pick_clicks, n_samples, owners, opens_base, un_capoed_opens, c)
 
     # Optional hollow-body top/cavity resonance coloration
     if b["mix"] > 1e-9:

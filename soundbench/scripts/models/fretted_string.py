@@ -20,7 +20,7 @@ BLOCK = 32            # samples between updates of a string whose length is chan
 LEAST = .02           # mm by which a playable string clears every fret beyond the finger
 FRET_KEYS = {'action_mm', 'nut_mm', 'relief_mm', 'rise_mm', 'softness', 'detune_hz', 'stretch', 'dead_spots', 'aside'}
 SPREADS = ('place_spread', 'angle_spread', 'swing_spread', 'release_spread')
-PLUCK_KEYS = {'velocity', 'swing_mm', 'angle', 'tilt', 'width', 'release_ms', 'touch_ms', 'touch_t60', 'pull_ms', 'pick_width', 'pick_ms', 'level', 'slant', 'lean', 'reach', 'release_lean'} | set(SPREADS)
+PLUCK_KEYS = {'velocity', 'swing_mm', 'angle', 'tilt', 'width', 'release_ms', 'touch_ms', 'touch_t60', 'pull_ms', 'pick_width', 'pick_ms', 'level', 'slant', 'lean', 'reach', 'release_lean', 'width_lean'} | set(SPREADS)
 PICKUP_KEYS = {'sideways', 'magnet_mm'}
 HARD, SOFT = 1, 2       # a pluck's touch: 0 is the preset's own, 1 its pick, 2 the flesh of the finger or thumb
 FAR = 1e9              # stands for the clearance over a fret too far below the string to have been looked at
@@ -298,8 +298,15 @@ def check(c):
         raise ValueError('invalid pluck swings')
     if min(k[n] for n in ('width', 'touch_ms', 'touch_t60', 'pull_ms', 'pick_width', 'pick_ms', 'level')) <= 0 or p['magnet_mm'] <= 0:
         raise ValueError('invalid pluck or pickup')
-    if not all(0 <= k[n] <= 1.5 for n in SPREADS) or not all(-.5 <= k[n] <= .5 for n in ('slant', 'lean')) or not -1.5 <= k['release_lean'] <= .5:
+    if not all(0 <= k[n] <= 1.5 for n in SPREADS) or not all(-.5 <= k[n] <= .5 for n in ('slant', 'lean')) or not -1.5 <= k['release_lean'] <= .5 or not -1 <= k['width_lean'] <= 1:
         raise ValueError('invalid pluck spread')
+
+
+def _along(velocity, table, values):
+    """values at a velocity, on straight lines through the table and on past its last entry."""
+    if velocity > table[-1] and len(table) > 1:
+        return values[-1]+(values[-1]-values[-2])*(velocity-table[-1])/(table[-1]-table[-2])
+    return np.interp(velocity, table, values)
 
 
 def _schedule(rows, c, stroke, opens, partials):
@@ -328,11 +335,11 @@ def _schedule(rows, c, stroke, opens, partials):
         by_place, by_angle, by_swing, by_release = np.random.default_rng([c['engine']['seed'], int(token), lane]).normal(size=4)
         dead = math.exp(f['dead_spots']*np.random.default_rng([c['engine']['seed'], lane, round(fret)]).normal())
         # The hand lies across the strings at a slant, so each is plucked at its own distance from
-        # the bridge, and leans on some more than on others.
-        along = lambda values: np.interp(velocity, k['velocity'], values)
+        # the bridge, and leans on some more than on others. A thick string bends less sharply than a thin one.
+        along = lambda values: _along(velocity, k['velocity'], values)
         place = min((position or x['position']*along(k['reach'])*math.exp(k['slant']*(len(opens)-1-lane)))*math.exp(by_place*k['place_spread']), .45*length)
         swing = math.exp(along(np.log(k['swing_mm']))+by_swing*k['swing_spread']+k['lean']*(len(opens)-1-lane))*min(1., max(velocity, 1)/k['velocity'][0])*stroke.get(kind, 1.)
-        width = k['pick_width'] if hardness == HARD else k['width']*(2 if hardness == SOFT else 1)
+        width = k['pick_width'] if hardness == HARD else k['width']*math.exp(k['width_lean']*(len(opens)-1-lane))*(2 if hardness == SOFT else 1)
         release = (k['pick_ms'] if hardness == HARD else (2 if hardness == SOFT else 1)*math.exp(along(np.log(k['release_ms']))+k['release_lean']*(len(opens)-1-lane)))*math.exp(by_release*k['release_spread'])
         shape = pluck(place, length, swing, along(k['angle'])+by_angle*k['angle_spread']-k['tilt'], width, release,
                       440*2**((pitch-69)/12), s['stiffness'][lane]*2**(fret/6), partials)

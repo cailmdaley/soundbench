@@ -163,15 +163,15 @@ name = "Electric guitar, hollow-body"
 files = [
     "electric-guitar/hollow.toml",
 ]
-basis = "String stiffness, damping, pick, bridge pickup and circuit fitted to the partials of 430 direct Gretsch Anniversary notes, with seven pitches held out; the valve amp and speaker are settings"
-limits = "The held-out partials match to 5.1 dB rms, against 2 to 3 dB between repeated notes. The strings beside a played one do not ring along."
+basis = "String stiffness, damping, pick, bridge pickup and circuit fitted to the partials of 430 direct Gretsch Anniversary notes, with seven pitches held out. In hollow the strings swing in two planes, and they, the pick and the spread from pluck to pluck are then fitted to the recordings' loudness by band and time, with the hiss of each recording heard under the model. The valve amp and speaker are settings"
+limits = "Summed over the held-out notes, loudness by band and time is 19% off the recordings' (26% for a plain string whose plucks are all alike); note by note the two are about as close. The wound strings are too bright from 1.5 to 4 kHz when picked at medium strength. The strings beside a played one do not ring along."
 
 [[sets.sources]]
 creator = "D. Smolken / Karoryfer Lecolds, recorded by Brian Wood"
 title = "Black And Green Guitars"
 url = "https://github.com/sfzinstruments/karoryfer.black-and-green-guitars"
 recording_terms = "CC0 1.0"
-relation = "Partial levels, decay and stiffness fitted; no waveform is bundled"
+relation = "Partial levels, decay, stiffness and loudness by band and time fitted; no waveform is bundled"
 
 [[sets]]
 name = "Electric bass"
