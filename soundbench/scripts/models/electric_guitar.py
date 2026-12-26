@@ -2,7 +2,7 @@
 passive tone control, optional hollow-body resonance and shared valve amp chain.
 
 A preset with a [frets] table gets strings that swing in two planes and strike
-their frets (models.fretted_string). Any other preset gets waveguide strings,
+their frets when they swing that far (models.fretted_string). Any other preset gets waveguide strings,
 whose kernel is shared with banjo/guitar. electric_guitar owns
 magnetic pickup spatial sensing, RLC coil resonance, passive tone loading,
 hollow-body coloration, twelve-string course pairing, ostrich/alternate tunings
@@ -148,6 +148,8 @@ def load_config(path=CONFIG):
         fretted_string.check(c)
         if s["course_mix"] > 1e-6 or b["mix"] > 1e-9:
             raise ValueError("strings that strike their frets are six single ones and drive no body")
+    elif "highpass_hz" in p:
+        raise ValueError("pickup.highpass_hz needs a [frets] table")
     if not 0 <= p.get("highpass_hz", 0) <= 200:
         raise ValueError("invalid pickup.highpass_hz")
     allowed_amp = {
@@ -615,9 +617,9 @@ def render(events, seconds, owners=1, config=None, *,
         amplitude = (row[5] / 127.0) ** x["velocity_exponent"]
         amplitude *= STROKE.get(int(row[1]), 1.0)
         pulse = amplitude * lfilter([alpha], [1.0, -(1.0 - alpha)], pulse)
-        if stiffness is not None:
+        if stiffness is not None and not fretted:
             pulse = stiff_string.pluck(pulse, row[8], x.get("pluck_comb", 1.0), open_hz[st], stiffness[st], reach)
-        pulses[i] = pulse
+        pulses[i, :len(pulse)] = pulse
         if row[1] == 0 and x["pick_noise"] > 0:
             length = 144
             burst = lfilter([1, -1], [1, -0.7], rng.normal(size=length)) * np.exp(-np.arange(length) / 28.0)

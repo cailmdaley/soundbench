@@ -11,8 +11,9 @@ makes every pluck the same and fits what the notes sound like (string_fit.hearin
 distance to each note, plus how the balance of all of them together differs). The
 second lets the plucks vary and fits only by how much. It scores a note as the mean
 distance of the model's plucks to the recording less half their distance to one
-another, which is least when the plucks are spread around the player's as widely as
-the player's own are, and pulls the spread toward the one measured between takes.
+another, so plucks that surround the player's beat one that lands between them. It also
+pays for a spread other than the one measured between takes, or a model that is off
+would spread its plucks to hide it.
 
 Notes on the instrument's held-out pitches never enter a fit; the report scores them.
 """
@@ -30,6 +31,7 @@ from soundbench.scripts.models.string_fit import bass, guitar, hearing
 from soundbench.scripts.models.string_fit.partials import load
 from soundbench.scripts.paths import preset_path
 
+SPREAD = .5                      # weight of plucks varying more or less than the player's takes do
 BALANCE = .3                     # weight of the balance of all notes together against each note's own distance
 SPREADS = {"rough": (.002, .06, True), "dead_spots": (.02, .7, True), "place_spread": (.01, .6, True), "angle_spread": (.02, 1.2, True),
            "swing_spread": (.01, .5, True), "release_spread": (.02, 1.2, True)}
@@ -70,14 +72,15 @@ class Instrument:
         return y, hearing.level(y)
 
 
-def targets(notes, folder):
-    """{(pitch, string, force): (level, blocks, hiss, distances of each take to the others)}, takes averaged."""
+def targets(notes, folder, held=()):
+    """{(pitch, string, force): (level, blocks, hiss, distances of each take to the others)}, takes averaged. Notes on the `held` pitches do not decide the session's level or hiss."""
     groups = {}
     for n in notes:
         path = next(Path(folder).rglob(n["path"]))
         groups.setdefault((n["pitch"], n["string"], n["force"]), []).append(hearing.onset(load(path)))
-    every = [y for takes in groups.values() for y in takes]
-    middle, hiss = np.mean([hearing.level(y) for y in every]), iter(hearing.hiss(every))
+    every = [(note[0] not in held, y) for note, takes in groups.items() for y in takes]
+    middle = np.mean([hearing.level(y) for fitted, y in every if fitted])
+    hiss = iter(hearing.hiss([y for _, y in every], [fitted for fitted, _ in every]))
     out = {}
     for note, takes in groups.items():
         levels = [hearing.level(y)-middle for y in takes]
@@ -147,9 +150,9 @@ def score(instrument, preset, wanted, tokens, level=None):
 _WORK = None
 
 
-def _begin(*work):
+def _begin(name, preset, wanted):
     global _WORK
-    _WORK = work
+    _WORK = Instrument(name), preset, wanted
 
 
 def _loss(job):
@@ -158,7 +161,7 @@ def _loss(job):
     s = score(instrument, moved(preset, knobs), wanted, tokens)[0]
     value = s["near"]+BALANCE*s["balance"]
     if spread is not None:
-        value += -.5*s["apart"]+.2*abs(s["apart"]-spread)
+        value += -.5*s["apart"]+SPREAD*abs(s["apart"]-spread)
     return value if np.isfinite(value) else 200.
 
 
@@ -182,7 +185,7 @@ def search(name, preset, wanted, space, plucks, spread, generations, width, seed
         return 1. if space[n][2] or n == "taps" else 0.
     start = np.array([np.log(max(at(n), space[n][0])) if lg else at(n) for n, lg in zip(names, logs)])
     tokens, population, began = range(1, plucks+1), 24 if spread is None else 12, time.time()
-    with ProcessPoolExecutor(initializer=_begin, initargs=(Instrument(name), preset, wanted)) as pool:
+    with ProcessPoolExecutor(initializer=_begin, initargs=(name, preset, wanted)) as pool:
         batch = lambda xs: np.array(list(pool.map(_loss, [(knobs(x), tokens, spread) for x in xs])))
 
         def told(generation, best, _):
@@ -241,7 +244,7 @@ def main():
     instrument = Instrument(args.instrument)
     path = Path(args.start) if args.start.endswith(".toml") else preset_path(args.instrument, args.start)
     preset = instrument.module.load_config(path)
-    wanted = targets(instrument.adapter.recorded(args.recordings), args.recordings)
+    wanted = targets(instrument.adapter.recorded(args.recordings), args.recordings, instrument.held)
     training = {n: t for n, t in wanted.items() if n[0] not in instrument.held}
     takes = [d for t in training.values() for d in t[3]]
     # A pitch recorded only once at each strength says nothing about spread; 18 is a fingered bass's from fret to fret.

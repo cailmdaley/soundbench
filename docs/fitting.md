@@ -52,6 +52,7 @@ Shared JAX GPU fitting primitives live in `soundbench.scripts.models.jax_fit` (r
 Plucked strings can also be fitted on a CPU from their measured partials: `soundbench.scripts.models.string_fit` reads pitch, stiffness, level and decay from each recorded note, then fits the string, finger and pickups (`string_fit/bass.py`, `guitar.py`, `acoustic.py`, `mandolin.py` and `dobro.py` are the electric-bass, hollow-body, steel-string, mandolin and resonator adapters, and `courses.py` measures how a twelve-string's courses are tuned and balanced).
 An electric bass or guitar whose strings strike their frets is then fitted to the sound of its notes rather than to their partials: `soundbench.scripts.models.string_fit.fretted` plays each candidate through the instrument, compares loudness by band and time (`string_fit/hearing.py`), and fits how much one pluck differs from the next in a second stage.
 It hears the model under the hiss of each recording, so a noisy tail does not read as missing highs.
+`hearing.likeness` measures what loudness leaves out: how alike neighboring cycles are in each octave.
 An organ rank is measured pipe by pipe from single-key recordings: `soundbench.scripts.models.pipe_organ_fit` writes it as a `[family]` table for `pipe-organ`.
 A free-reed organ is fitted from a chromatic run of keys: `soundbench.scripts.models.reed_organ_fit` writes its reeds, chest resonances, speech and bellows.
 The Hammond's Leslie is fitted to one held key by `soundbench.scripts.models.leslie_fit`.

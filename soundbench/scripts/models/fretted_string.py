@@ -302,6 +302,13 @@ def check(c):
         raise ValueError('invalid pluck spread')
 
 
+def _along(velocity, table, values):
+    """values at a velocity, on straight lines through the table and on past its last entry."""
+    if velocity > table[-1] and len(table) > 1:
+        return values[-1]+(values[-1]-values[-2])*(velocity-table[-1])/(table[-1]-table[-2])
+    return np.interp(velocity, table, values)
+
+
 def _schedule(rows, c, stroke, opens, partials):
     """Rows and starting shapes for `play` from an instrument's 11-column events, already in order.
 
@@ -329,7 +336,7 @@ def _schedule(rows, c, stroke, opens, partials):
         dead = math.exp(f['dead_spots']*np.random.default_rng([c['engine']['seed'], lane, round(fret)]).normal())
         # The hand lies across the strings at a slant, so each is plucked at its own distance from
         # the bridge, and leans on some more than on others. A thick string bends less sharply than a thin one.
-        along = lambda values: np.interp(velocity, k['velocity'], values)
+        along = lambda values: _along(velocity, k['velocity'], values)
         place = min((position or x['position']*along(k['reach'])*math.exp(k['slant']*(len(opens)-1-lane)))*math.exp(by_place*k['place_spread']), .45*length)
         swing = math.exp(along(np.log(k['swing_mm']))+by_swing*k['swing_spread']+k['lean']*(len(opens)-1-lane))*min(1., max(velocity, 1)/k['velocity'][0])*stroke.get(kind, 1.)
         width = k['pick_width'] if hardness == HARD else k['width']*math.exp(k['width_lean']*(len(opens)-1-lane))*(2 if hardness == SOFT else 1)

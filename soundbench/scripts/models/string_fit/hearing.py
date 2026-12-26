@@ -75,12 +75,13 @@ def loudness(p):
     return (p+THRESHOLD[:, None])**.25-THRESHOLD[:, None]**.25
 
 
-def hiss(notes):
+def hiss(notes, session=None):
     """(notes, bands) power of the noise that runs under each note, in the note's own units.
 
     It is what is left late in a note where a band is quietest. A band that still rings
     then is told by the other notes of the session: its noise is at most 10 dB above
-    that of the quietest tenth of them.
+    that of the quietest tenth of them, and a note too short to have such a stretch gets
+    their median. session: which notes tell that, all by default.
     """
     floors = np.full((len(notes), len(CENTERS)), np.inf)
     for i, y in enumerate(notes):
@@ -88,10 +89,11 @@ def hiss(notes):
         if len(late) == round(SECONDS*SR):
             p, gain = power(late)
             floors[i] = np.percentile(p[:, 20:300].reshape(len(p), -1, 10).mean(2), 10, axis=1)/gain
-    long = np.isfinite(floors[:, 0])
+    long = np.isfinite(floors[:, 0]) & (True if session is None else np.array(session, bool))
     if not long.any():
         return np.zeros_like(floors)
-    return np.minimum(floors, 10*np.percentile(floors[long], 10, axis=0))
+    capped = np.minimum(floors, 10*np.percentile(floors[long], 10, axis=0))
+    return np.where(np.isfinite(floors), capped, np.median(capped[long], 0))
 
 
 def onset(y, before=.005):

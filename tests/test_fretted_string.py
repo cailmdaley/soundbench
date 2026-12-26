@@ -116,6 +116,14 @@ class FrettedGuitarTests(unittest.TestCase):
         y = electric_guitar.render(rows, 1., config=self.c, bypass_amp=True)[0]
         self.assertLess(band(y, 60, 6000, .5, .8), band(y, 60, 6000, .05, .3)-60)
 
+    def test_the_hardest_strokes_still_get_louder_and_the_hard_pick_is_brighter(self):
+        c = copy.deepcopy(self.c)
+        c['pluck'].update({k: 0. for k in fs.SPREADS})
+        play = lambda v, h=0: electric_guitar.render(electric_guitar.note(0, .9, 62, v, 2, 0, hardness=h), 1., config=c, bypass_amp=True)[0]
+        self.assertGreater(band(play(127), 100, 6000, .05, .5), band(play(118), 100, 6000, .05, .5)+.5)
+        bright = [band(y, 1500, 8000, .02, .3)-band(y, 100, 1000, .02, .3) for y in (play(100), play(100, 2))]
+        self.assertGreater(bright[1], bright[0])
+
     def test_courses_keep_the_waveguide(self):
         with self.assertRaises(ValueError):
             c = copy.deepcopy(self.c)

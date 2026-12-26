@@ -1,6 +1,6 @@
 # The bass of the default preset with a plain string: no frets, one plane, every
-# pluck alike. It renders fastest, and it is the start for fitting another bass
-# from its partials alone (scripts/models/string_fit/bass.py).
+# pluck alike. It is the start for fitting another bass from its partials alone
+# (scripts/models/string_fit/bass.py).
 [engine]
 sample_rate = 48000
 seed = 817
