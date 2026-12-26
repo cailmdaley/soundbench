@@ -179,9 +179,10 @@ files = [
     "electric-bass/default.toml",
     "electric-bass/round.toml",
     "electric-bass/warm.toml",
+    "electric-bass/waveguide.toml",
 ]
-basis = "String stiffness, damping, finger and pickups fitted to the partials of direct Jazz Bass recordings, with four pitches held out; the pickup choice, tone, touch and amp of each preset are settings"
-limits = "The held-out partials match to 6.5 dB rms, against about 4 dB of scatter between the recordings themselves. String noise above 5 kHz is weaker than on the recordings."
+basis = "String stiffness, damping, finger and pickups fitted to the partials of direct Jazz Bass recordings, with four pitches held out. In default, round and warm the frets, the finger and the spread from pluck to pluck are then fitted to the recordings' loudness by band and time. The pickup choice, tone, touch and amp of each preset are settings"
+limits = "Summed over the held-out notes, loudness by band and time is 28% off the recordings' (39% for the plain string of waveguide). A soft low F sharp is brighter than its recording. Above 1.5 kHz the recordings change more from cycle to cycle than the model."
 
 [[sets.sources]]
 title = "Growlybass"

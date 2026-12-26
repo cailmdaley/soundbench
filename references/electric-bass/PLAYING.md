@@ -8,7 +8,7 @@ The model is a four-string electric bass, with explicit note lengths and no samp
 bass = { model = "electric-bass", gain_db = 0, pan = 0 }
 
 [electric_bass_model]
-preset = "flatwound"                  # "default", "warm", "round", or "flatwound" (fitted hollow-body)
+preset = "flatwound"                  # "default", "warm", "round", "waveguide", or "flatwound" (fitted hollow-body)
 ```
 
 ## Notes and gestures
@@ -53,6 +53,9 @@ Pin a string for consistent pickup color or legato.
 This is one shared physical instrument across its tracks; competing notes on the same string replace one another.
 Palm mute and ghosts are signal-model approximations, not measured bridge/hand impedances.
 `default`, `round` and `warm` are one fitted Jazz Bass with roundwound strings. They differ in the pickup choice, tone knob, touch and amp, which are settings rather than fits.
+Their strings strike the frets when plucked hard, so a hard note gets brighter and rougher more than louder: 5 to 8 dB from the softest to the hardest.
+No two plucks are alike; the engine's seed repeats a take.
+`waveguide` is the same bass with a plain string, where every pluck of a note is alike.
 
 ## Generator API
 
@@ -60,5 +63,5 @@ Palm mute and ghosts are signal-model approximations, not measured bridge/hand i
 `note(on, off, pitch, velocity, string, token, kind=0, hardness=0, owner=0)` takes seconds and a one-based string.
 Kinds are 0 pluck, 3 hammer, 4 pull, 6 ghost, 7 palm-muted pluck; hardness is 0 finger or 1 pick.
 Use a unique nonnegative integer token for each note.
-The 11-column shared-waveguide event format also supports kind 2 pitch ramps and kind 5 token-addressed chokes.
+The 11-column event format also supports kind 2 pitch ramps and kind 5 token-addressed chokes.
 `uv run python -m soundbench.scripts.electric_bass_lab probes --out <dir>` renders an example of every gesture.

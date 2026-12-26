@@ -17,6 +17,7 @@ from pathlib import Path
 import re
 import numpy as np
 from soundbench.scripts.models import electric_bass as eb
+from soundbench.scripts.paths import preset_path
 from soundbench.scripts.models.string_fit import fit
 from soundbench.scripts.models.string_fit.partials import NOTES, load, measure
 
@@ -59,7 +60,7 @@ def recorded(folder):
 def preset(p, strings):
     r = lambda v: round(float(v), 4)
     return dict(
-        inherits="default",
+        inherits="waveguide",
         strings={k: strings[k] for k in ("decay_hz", "decay_t60", "stiffness", "dispersion", "dispersion_stages")},
         excitation=dict(position=r(p["position"]), pluck_comb=r(p["pluck_comb"]), finger_ms=r(p["pluck_ms"]),
                         lowpass_hz=round(p["lowpass_hz"], 1), velocity_exponent=r(p["velocity_exponent"]),
@@ -77,7 +78,7 @@ def main():
     ap.add_argument("--starts", type=int, default=8)
     ap.add_argument("--generations", type=int, default=250)
     args = ap.parse_args()
-    p, strings, report = fit.fit(recorded(args.recordings), eb.load_config()["strings"], KIND, args.starts, args.generations)
+    p, strings, report = fit.fit(recorded(args.recordings), eb.load_config(preset_path("electric-bass", "waveguide"))["strings"], KIND, args.starts, args.generations)
     fit.save(args.out, preset(p, strings), p, report)
 
 

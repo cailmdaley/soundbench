@@ -2,7 +2,7 @@
 inherits = "default"
 
 [engine]
-output_gain = 0.8946
+output_gain = 0.8523
 
 [amp]
 drive = 1.0
