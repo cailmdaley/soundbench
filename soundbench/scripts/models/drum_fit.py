@@ -59,14 +59,14 @@ def level(x):
     return 20*np.log10(np.sqrt((x[:SR//10]**2).mean())+1e-12)
 
 
-def poles(strokes, order):
+def poles(strokes, order, low_sr=LOW_SR, top_hz=1000, fastest=80):
     """Frequencies and decay rates shared by all strokes, by ESPRIT."""
     size = 260
     rows = [np.lib.stride_tricks.sliding_window_view(x, size) for x in strokes]
     u = svd(np.concatenate(rows).T @ np.concatenate(rows), full_matrices=False)[0][:, :order]
     z = eigvals(np.linalg.lstsq(u[:-1], u[1:], rcond=None)[0])
-    f, rate = np.angle(z)*LOW_SR/(2*np.pi), -np.log(np.abs(z))*LOW_SR
-    keep = (f > 25) & (f < 1000) & (rate > 2) & (rate < 80)
+    f, rate = np.angle(z)*low_sr/(2*np.pi), -np.log(np.abs(z))*low_sr
+    keep = (f > 25) & (f < top_hz) & (rate > 2) & (rate < fastest)
     return f[keep], rate[keep]
 
 
@@ -85,19 +85,19 @@ def amplitudes(b, x):
     return np.linalg.solve(gram+RIDGE*np.trace(gram)/len(gram)*np.eye(len(gram)), b.T @ x)
 
 
-def fit_modes(strokes, strengths, count):
-    low = [resample_poly(x, 1, SR//LOW_SR)[:int(WINDOW_S*LOW_SR)] for x in strokes]
+def fit_modes(strokes, strengths, count, low_sr=LOW_SR, top_hz=1000, fastest=80, window=WINDOW_S):
+    low = [resample_poly(x, 1, SR//low_sr)[:int(window*low_sr)] for x in strokes]
     low = [x/np.sqrt((x**2).mean()) for x in low]
-    skip = int(.004*LOW_SR)
-    t = np.arange(len(low[0]))[skip:]/LOW_SR
-    f, rate = poles([x[skip:] for x in low], 2*count+8)
+    skip = int(.004*low_sr)
+    t = np.arange(len(low[0]))[skip:]/low_sr
+    f, rate = poles([x[skip:] for x in low], 2*count+8, low_sr, top_hz, fastest)
     solve = lambda f, r, b, x: amplitudes(basis(f, r, b, t), x[skip:])
     energy = np.mean([np.hypot(*np.split(solve(f, rate, 0, x), 2))**2/rate for x in low], axis=0)
     pick = np.argsort(-energy)[:count]
     f, rate = f[pick], rate[pick]
 
     def unpack(p):
-        return f*np.exp(p[:len(f)]*.02), np.exp(np.clip(np.log(rate)+p[len(f):2*len(f)], math.log(2.5), math.log(80))), abs(p[-1])*.05
+        return f*np.exp(p[:len(f)]*.02), np.exp(np.clip(np.log(rate)+p[len(f):2*len(f)], math.log(2.5), math.log(fastest))), abs(p[-1])*.05
 
     def residual(p):
         ff, rr, bend = unpack(p)
@@ -113,13 +113,13 @@ def fit_modes(strokes, strengths, count):
     return ff[order], rr[order], bend
 
 
-def separate(x, f, rate, bend, s):
+def separate(x, f, rate, bend, s, low_sr=LOW_SR, window=WINDOW_S):
     """Mode amplitudes and phases of a stroke, and what they leave."""
     n = int(WINDOW_S*SR)
-    low = resample_poly(x, 1, SR//LOW_SR)
-    t = np.arange(int(WINDOW_S*LOW_SR))/LOW_SR
+    low = resample_poly(x, 1, SR//low_sr)
+    t = np.arange(int(window*low_sr))/low_sr
     b = basis(f, rate, bend*10**(s/10), t)
-    skip = int(.004*LOW_SR)
+    skip = int(.004*low_sr)
     c, d = np.split(amplitudes(b[skip:], low[skip:len(t)]), 2)
     full = basis(f, rate, bend*10**(s/10), np.arange(n)/SR) @ np.r_[c, d]
     rest = x[:n]-full*np.minimum(np.arange(n)/96, 1)
@@ -159,12 +159,14 @@ def trend(s, y, f):
     return top, slope, float((y-top-np.outer(s, slope)).std())
 
 
-def fit(strokes, count=MODES):
+def fit(strokes, count=MODES, low_sr=LOW_SR, top_hz=1000, fastest=80, window=WINDOW_S):
+    """A `measured_stroke` table. Modes are found below `top_hz` in strokes sampled at
+    `low_sr` over `window` seconds, with amplitudes falling at most `fastest` nepers/s."""
     levels = np.array([level(x) for x in strokes])
     s = levels-levels.max()
     unit = [x/10**(l/20) for x, l in zip(strokes, levels)]
-    f, rate, bend = fit_modes(unit, s, count)
-    amplitude, phase, rest = zip(*[separate(x, f, rate, bend, k) for x, k in zip(unit, s)])
+    f, rate, bend = fit_modes(unit, s, count, low_sr, top_hz, fastest, window)
+    amplitude, phase, rest = zip(*[separate(x, f, rate, bend, k, low_sr, window) for x, k in zip(unit, s)])
     modes = 20*np.log10(np.array(amplitude)+1e-6)+s[:, None]
     n = len(rest[0])
     hz, masks = band_masks(n)

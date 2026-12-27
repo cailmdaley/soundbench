@@ -3,7 +3,7 @@
 # requires-python = ">=3.12"
 # dependencies = ["mido>=1.3,<2", "numpy>=1.26", "numba>=0.61", "scipy>=1.11"]
 # ///
-"""Render tambourine, shaker, handclaps, glockenspiel or celesta jobs from a model manifest."""
+"""Render tambourine, shaker, handclaps, hand-percussion, glockenspiel or celesta jobs from a model manifest."""
 from __future__ import annotations
 import argparse
 from collections import defaultdict, deque
@@ -18,11 +18,11 @@ import numpy as np
 
 from soundbench.scripts.paths import preset_bytes, preset_label, preset_path
 from soundbench.scripts.instrumentation import resolve_instruments
-from soundbench.scripts.models import bars, shaken
+from soundbench.scripts.models import bars, hand_percussion, shaken
 from soundbench.scripts.perform import TempoMap
 from soundbench.scripts.render_model import write_wav
 
-ENGINES = {"tambourine": shaken, "shaker": shaken, "handclaps": shaken, "glockenspiel": bars, "celesta": bars}
+ENGINES = {"tambourine": shaken, "shaker": shaken, "handclaps": shaken, "hand-percussion": hand_percussion, "glockenspiel": bars, "celesta": bars}
 
 
 def gestures(midi, index):
@@ -89,7 +89,7 @@ def main():
         if ENGINES[model] is bars:
             audio = bars.render(rows, seconds, c, pedal, track_id=job["index"])
         else:
-            audio = shaken.render(rows, seconds, c, track_id=job["index"])
+            audio = ENGINES[model].render(rows, seconds, c, track_id=job["index"])
         peak = float(np.max(np.abs(audio), initial=0))
         if peak >= 1 or not np.all(np.isfinite(audio)):
             raise ValueError(f"{model} stem clips or is nonfinite (peak {peak}); reduce output_gain")

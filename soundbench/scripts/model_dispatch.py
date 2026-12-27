@@ -48,6 +48,7 @@ RENDERERS = {
     "tambourine": (ROOT / "scripts/render_shaken_struck.py", "tambourine"),
     "shaker": (ROOT / "scripts/render_shaken_struck.py", "shaker"),
     "handclaps": (ROOT / "scripts/render_shaken_struck.py", "handclaps"),
+    "hand-percussion": (ROOT / "scripts/render_shaken_struck.py", "hand-percussion"),
     "glockenspiel": (ROOT / "scripts/render_shaken_struck.py", "glockenspiel"),
     "celesta": (ROOT / "scripts/render_shaken_struck.py", "celesta"),
 }

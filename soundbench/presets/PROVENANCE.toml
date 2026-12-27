@@ -776,3 +776,48 @@ title = "VSCO 2 Community Edition: trumpet, harmon mute sustain"
 url = "https://github.com/sgossner/VSCO-2-CE"
 recording_terms = "CC0 1.0"
 relation = "Measurement/calibration of the harmon preset's mute; no waveform is bundled"
+
+[[sets]]
+name = "Hand percussion"
+files = [
+    "hand-percussion/default.toml",
+]
+basis = "Each stroke's modes, noise bands and growth measured from recorded single strokes (hand_percussion_fit.py). Held-out strokes sit 3.3 to 8.1 dB from the model per half-octave band over three time windows on the six skins with five or more recordings"
+limits = "Claves, bells, guiro and muffled congas rest on two to four strokes with none held out. The slap is a retuned bongo stroke. Scrape speed and weight are set by design around one recorded scrape."
+
+[[sets.sources]]
+creator = "Versilian Studios"
+title = "Versilian Community Sample Library (VCSL): Bongos, Conga"
+url = "https://github.com/sgossner/VCSL/tree/master/Membranophones/Struck%20Membranophones"
+recording_terms = "CC0 1.0"
+relation = "Measurement/calibration; no waveform is bundled"
+
+[[sets.sources]]
+creator = "Versilian Studios"
+title = "Versilian Community Sample Library (VCSL): Claves, Cowbells, Guiro"
+url = "https://github.com/sgossner/VCSL/tree/master/Idiophones/Struck%20Idiophones"
+recording_terms = "CC0 1.0"
+relation = "Measurement/calibration; no waveform is bundled"
+
+[[sets]]
+name = "Maraca and cabasa"
+files = [
+    "shaker/maraca.toml",
+    "shaker/cabasa.toml",
+]
+basis = "The shaker's particle model with resonances measured from, and dynamics fitted to, recorded single maraca shakes and cabasa rubs, one take of each held out"
+limits = "Single shakes and rubs; one maraca and one cabasa."
+
+[[sets.sources]]
+creator = "Versilian Studios"
+title = "VSCO 2 Community Edition: maraca"
+url = "https://github.com/sgossner/VSCO-2-CE"
+recording_terms = "CC0 1.0"
+relation = "Measurement/calibration; no waveform is bundled"
+
+[[sets.sources]]
+creator = "Versilian Studios"
+title = "Versilian Community Sample Library (VCSL): Cabasa"
+url = "https://github.com/sgossner/VCSL/tree/master/Idiophones/Struck%20Idiophones/Cabasa"
+recording_terms = "CC0 1.0"
+relation = "Measurement/calibration; no waveform is bundled"
