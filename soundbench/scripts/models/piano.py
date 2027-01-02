@@ -14,7 +14,7 @@ from pathlib import Path
 
 import numpy as np
 from numba import njit
-from scipy.fft import irfft as _irfft, rfft as _rfft
+from scipy.fft import irfft as _irfft, next_fast_len as _next_fast_len, rfft as _rfft
 from scipy.signal import butter, sosfilt, sosfreqz
 from .piano_bridge import coupled_poles, weight_initial_excitation
 from soundbench.scripts.paths import data_path, preset_path, read_preset
@@ -639,7 +639,7 @@ def _body_audio_mono(pitch, velocity, seconds, config, start, frequencies, activ
     # Preserve the residual's exclusion of narrow sinusoidal carrier bands.
     # Without these notches, broad noise could bias apparent fundamental pitch.
     pad=sr
-    fft_n=work_n+2*pad
+    fft_n=_next_fast_len(work_n+2*pad, real=True)
     padded = np.zeros(fft_n, dtype=np.float64)
     padded[pad:pad+work_n] = result
     spectrum=_rfft(padded, overwrite_x=True)
