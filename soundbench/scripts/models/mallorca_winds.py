@@ -286,7 +286,6 @@ def _flute(freq, pressure, loud, noise, sr, pole, jet_ratio, delay_scale):
     lp = prev = dc = breath = gain = 0.0
     prev_f = -1.0
     delay = 3.0
-    two_pi_inv_sr = 2.0 * math.pi / sr
     one_minus_pole = 1.0 - pole
     for i in range(len(out)):
         # Slew controls, not bore history: slurs retain the stored acoustic wave.
@@ -295,7 +294,7 @@ def _flute(freq, pressure, loud, noise, sr, pole, jet_ratio, delay_scale):
         f = freq[i]
         if f != prev_f:
             prev_f = f
-            w = two_pi_inv_sr * f
+            w = 2.0 * math.pi * f / sr
             phase_delay = math.atan2(pole*math.sin(w), 1.0-pole*math.cos(w)) / w
             delay = 1.5*sr/f*delay_scale - phase_delay - 1.0
             if delay < 3.0:
@@ -396,13 +395,11 @@ def _reed(freq, pressure, noise, sr, pole, cone, delay_scale, turbulence, radiat
     # Fingers take a few milliseconds to cover or lift a hole.
     finger = 1.0 - math.exp(-1.0 / (0.004 * sr))
     smooth = 1.0 - math.exp(-2.0 * math.pi * 4000.0 / sr)
-    two_pi_inv_sr = 2.0 * math.pi / sr
     one_minus_pole = 1.0 - pole
     cone_mul = 1.0 if cone else 0.5
     cone_off = 1.0 if cone else -0.33
     cone_sign = 0.97 if cone else -0.97
     dc_pole = 0.995 if cone else 0.9999
-    out_scale = 0.3 / (1.0 + 0.1 * radiation)
     prev_f = -1.0
     delay = 3.0
     for i in range(len(out)):
@@ -410,7 +407,7 @@ def _reed(freq, pressure, noise, sr, pole, cone, delay_scale, turbulence, radiat
         f += finger*(freq[i]-f)
         if f != prev_f:
             prev_f = f
-            w = two_pi_inv_sr * f
+            w = 2.0 * math.pi * f / sr
             phase_delay = math.atan2(pole*math.sin(w), 1.0-pole*math.cos(w)) / w
             delay = sr/f*cone_mul*delay_scale - phase_delay - cone_off
             if delay < 3.0:
@@ -424,7 +421,7 @@ def _reed(freq, pressure, noise, sr, pole, cone, delay_scale, turbulence, radiat
         af = abs(flow)
         if af > 0.25:
             af = 0.25
-        gamma = .65*breath*(1.0+noise[i]+turbulence[i]*af*(1.0/0.19))
+        gamma = .65*breath*(1.0+noise[i]+turbulence[i]*af/.19)
         # Solve dp + flow(dp) = gamma - 2*incoming for outgoing pressure.
         # The closure flow law's negative slope above dp=1/3 supplies gain.
         wave = reed_wave(gamma, incoming)
@@ -438,7 +435,7 @@ def _reed(freq, pressure, noise, sr, pole, cone, delay_scale, turbulence, radiat
         # Holes radiate the reed's 2–4 kHz edge; the transmitted wave is
         # smoothed above 4 kHz, where a gaita's energy is hiss.
         hp += smooth*((returned-lp)-hp)
-        out[i] = (returned+radiation*hp)*out_scale
+        out[i] = .3*(returned+radiation*hp)/(1.0+.1*radiation)
     return out
 
 

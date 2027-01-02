@@ -269,9 +269,6 @@ def _render(events, pulses, samples, owners_count, sr, opens, t60, mix, dispersi
     filters = np.zeros((lanes, 65))
     history = np.zeros((lanes, 130))
     stage_x, stage_y = np.zeros((lanes, 3)), np.zeros((lanes, 3))
-    has_stages = np.zeros(lanes, np.bool_)
-    for s in range(lanes):
-        has_stages[s] = (stages[s, 0] != 0.0) or (stages[s, 1] != 0.0) or (stages[s, 2] != 0.0)
     delay = np.zeros((lanes, size))
     injection = np.zeros((lanes, size))
     ap_y = np.zeros(lanes)
@@ -301,7 +298,6 @@ def _render(events, pulses, samples, owners_count, sr, opens, t60, mix, dispersi
     waves = np.zeros(lanes)
     head_previous = 0.0
     event_index = 0
-    inv_lanes = 1.0 / lanes
     pos = 0
     hpos = 64
     for n in range(samples):
@@ -425,13 +421,12 @@ def _render(events, pulses, samples, owners_count, sr, opens, t60, mix, dispersi
             d = disp_s * y + disp_x[s] - disp_s * disp_y[s]
             disp_x[s], disp_y[s] = y, d
             if rich:
-                if has_stages[s]:
-                    for stage in range(3):
-                        st_c = stages[s, stage]
-                        filtered = st_c * d + stage_x[s, stage] - st_c * stage_y[s, stage]
-                        stage_x[s, stage] = d if abs(d) >= threshold else 0.0
-                        stage_y[s, stage] = filtered if abs(filtered) >= threshold else 0.0
-                        d = stage_y[s, stage]
+                for stage in range(3):
+                    st_c = stages[s, stage]
+                    filtered = st_c * d + stage_x[s, stage] - st_c * stage_y[s, stage]
+                    stage_x[s, stage] = d if abs(d) >= threshold else 0.0
+                    stage_y[s, stage] = filtered if abs(filtered) >= threshold else 0.0
+                    d = stage_y[s, stage]
                 hd = d if abs(d) >= threshold else 0.0
                 history[s, hpos] = hd
                 history[s, hpos + 65] = hd
@@ -452,16 +447,17 @@ def _render(events, pulses, samples, owners_count, sr, opens, t60, mix, dispersi
             if abs(loss_prev[s]) < threshold:
                 loss_prev[s] = 0.0
             waves[s] = v
-            common += v * inv_lanes
+            common += v / lanes
         for o in range(owners_count):
             forces[o] = 0.0
-        direct_keep = 1.0 - coupling - feedback
         for s in range(lanes):
             drive = injection[s, pos]
             injection[s, pos] = 0.0
-            v = direct_keep * waves[s] + coupling * common + feedback * head_previous + drive
+            v = (1.0 - coupling - feedback) * waves[s] + coupling * common + feedback * head_previous
+            delay[s, pos] = v + drive
             # Flush far above IEEE subnormal range, below any audible level.
-            delay[s, pos] = v if abs(v) >= threshold else 0.0
+            if abs(delay[s, pos]) < threshold:
+                delay[s, pos] = 0.0
             forces[owner[s]] += waves[s] + drive
         if use_body:
             head_previous = 0.0

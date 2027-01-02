@@ -792,8 +792,11 @@ def render(notes, seconds, config=None, controls=(), workers=1):
     rows = sorted(notes, key=lambda n: (n['time'], n['pitch']))
     for row in rows:
         t, off = float(row['time']), float(row['off'])
+        pitch, velocity = int(row['pitch']), int(row['velocity'])
         if not all(math.isfinite(v) for v in (t, off)) or t < 0 or off < t or off > seconds:
             raise ValueError('invalid piano note times')
+        if not (21 <= pitch <= 108) or not (1 <= velocity <= 127):
+            raise ValueError('invalid piano pitch or velocity')
     sr = config['engine']['sample_rate']
     total = round(seconds*sr)
     pedal = controller_curve(controls, seconds, 64)
