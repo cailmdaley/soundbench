@@ -4,90 +4,69 @@
 # dependencies = ["mido>=1.3,<2", "numpy", "numba>=0.61", "scipy"]
 # ///
 """Render plain MIDI piano notes/CC64/CC67 into source-attributed stereo stems."""
-from collections import defaultdict, deque
 from pathlib import Path
-import argparse
-import hashlib
-import json
 import time
 
 import mido
 import numpy as np
 
-from soundbench.scripts.paths import preset_bytes, preset_label, preset_path
 from soundbench.scripts.models.piano import load_config, render
-from soundbench.scripts.perform import TempoMap
-from scipy.io.wavfile import write as write_pcm
+from soundbench.scripts.paths import preset_label, preset_path
+from soundbench.scripts.render_common import (
+    check_options,
+    config_digest,
+    extract_track_events,
+    load_manifest,
+    midi_end_seconds,
+    validate_gain,
+    write_metrics,
+    write_pcm32_wav,
+)
 
 
 def track_events(midi, index):
-    tempo = TempoMap(midi)
-    active = defaultdict(deque)
-    notes, controls = [], []
-    tick = 0
-    for msg in midi.tracks[index]:
-        tick += msg.time
-        seconds = tempo.seconds_at(tick)
-        if msg.type == 'note_on' and msg.velocity:
-            row = {'time': seconds, 'off': None, 'pitch': msg.note, 'velocity': msg.velocity,
-                   'channel': msg.channel}
-            notes.append(row); active[msg.channel, msg.note].append(row)
-        elif msg.type in ('note_off', 'note_on'):
-            if active[msg.channel, msg.note]:
-                active[msg.channel, msg.note].popleft()['off'] = seconds
-        elif msg.type == 'control_change' and msg.control in (64, 67):
-            controls.append((seconds, msg.control, msg.value, msg.channel))
-    if any(active.values()):
-        raise ValueError('piano MIDI has unterminated notes; every final note needs note-off')
-    return notes, controls
+    return extract_track_events(
+        midi, index, controls=(64, 67), include_channel=True,
+        strict_release=False, error_prefix="piano MIDI",
+    )
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('manifest', type=Path)
-    args = parser.parse_args()
-    data = json.loads(args.manifest.read_text())
-    options = data.get('settings', {}).get('piano_model', {})
-    if set(options)-{'preset', 'output_gain'}:
-        raise ValueError('unknown piano_model setting')
-    path = preset_path('piano', options.get('preset'))
+    manifest, data = load_manifest(__doc__)
+    options = data.get("settings", {}).get("piano_model", {})
+    check_options(options, {"preset", "output_gain"}, "piano_model")
+    path = preset_path("piano", options.get("preset"))
     cfg = load_config(path)
-    if 'output_gain' in options:
-        gain = float(options['output_gain'])
-        if not np.isfinite(gain) or not 0 < gain <= 4:
-            raise ValueError('invalid piano output_gain')
-        cfg['engine']['output_gain'] = gain
-    midi = mido.MidiFile(data['performed_midi'])
-    tempo = TempoMap(midi)
-    end = max(sum(m.time for m in track) for track in midi.tracks)
-    seconds = tempo.seconds_at(end)+cfg['engine']['tail_seconds']
-    digest = hashlib.sha256(preset_bytes(path)+json.dumps(options, sort_keys=True).encode()).hexdigest()
+    if "output_gain" in options:
+        cfg["engine"]["output_gain"] = validate_gain(options["output_gain"], max_gain=4, label="piano output_gain")
+    midi = mido.MidiFile(data["performed_midi"])
+    seconds = midi_end_seconds(midi, cfg["engine"]["tail_seconds"])
+    digest = config_digest(path, options)
     warm = time.perf_counter()
-    render([{'time':0, 'off':.02, 'pitch':60, 'velocity':64}], .1, cfg)
-    compile_seconds = time.perf_counter()-warm
-    stems, elapsed, peak, count = {}, 0, 0, 0
-    for job in data['jobs']:
-        rows, controls = track_events(midi, job['index'])
-        audio = np.zeros((round(seconds*48000), 2))
+    render([{"time": 0, "off": 0.02, "pitch": 60, "velocity": 64}], 0.1, cfg)
+    compile_seconds = time.perf_counter() - warm
+    stems, elapsed, peak, count = {}, 0.0, 0.0, 0
+    for job in data["jobs"]:
+        rows, controls = track_events(midi, job["index"])
+        audio = np.zeros((round(seconds * 48000), 2))
         start = time.perf_counter()
         # MIDI channels have independent pedals. Do not let channel 1's pedal
         # release channel 2's notes, even when they occupy the same MIDI track.
-        for channel in sorted(set(r['channel'] for r in rows)):
-            audio += render([r for r in rows if r['channel'] == channel], seconds, cfg,
-                            [e[:3] for e in controls if e[3] == channel], data.get('workers', 1))
-        elapsed += time.perf_counter()-start
+        for channel in sorted({r["channel"] for r in rows}):
+            audio += render([r for r in rows if r["channel"] == channel], seconds, cfg,
+                            [e[:3] for e in controls if e[3] == channel], data.get("workers", 1))
+        elapsed += time.perf_counter() - start
         peak = max(peak, float(abs(audio).max(initial=0)))
-        if not np.all(np.isfinite(audio)) or np.max(np.abs(audio), initial=0) >= 1:
-            raise ValueError('piano stem is non-finite or clips; lower output_gain')
-        write_pcm(Path(job['output']), 48000, np.rint(audio*2147483647).astype('<i4'))
+        write_pcm32_wav(Path(job["output"]), audio, 48000, stereo_only=True, label="piano stem")
         count += len(rows)
-        stems[str(job['index'])] = {'engine':'model', 'model':'piano',
-                                  'parameters':preset_label(path), 'parameters_sha256':digest}
-    metrics = {'stems':stems, 'notes':count, 'peak':peak, 'audio_seconds':seconds,
-               'render_seconds':elapsed, 'compile_or_cache_seconds':compile_seconds,
-               'realtime_factor':seconds*len(data['jobs'])/max(elapsed, 1e-9)}
-    args.manifest.with_suffix('.metrics.json').write_text(json.dumps(metrics, indent=2)+'\n')
-    print(f'Piano model: {count} notes, {seconds:.2f}s audio in {elapsed:.3f}s; peak {peak:.3f}')
+        stems[str(job["index"])] = {"engine": "model", "model": "piano",
+                                    "parameters": preset_label(path), "parameters_sha256": digest}
+    metrics = {"stems": stems, "notes": count, "peak": peak, "audio_seconds": seconds,
+               "render_seconds": elapsed, "compile_or_cache_seconds": compile_seconds,
+               "realtime_factor": seconds * len(data["jobs"]) / max(elapsed, 1e-9)}
+    write_metrics(manifest, metrics,
+                  f"Piano model: {count} notes, {seconds:.2f}s audio in {elapsed:.3f}s; peak {peak:.3f}")
 
-if __name__ == '__main__':
+
+if __name__ == "__main__":
     main()

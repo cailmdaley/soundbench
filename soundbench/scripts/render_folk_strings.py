@@ -4,37 +4,37 @@
 # dependencies = ["mido>=1.3,<2", "numpy>=1.26", "numba>=0.61", "scipy>=1.11"]
 # ///
 """Render mandolin or dobro MIDI with explicit course and gesture controls."""
-import argparse
 from collections import defaultdict, deque
-import hashlib
-import json
 import math
 from pathlib import Path
 import time
+
 import mido
 import numpy as np
-from soundbench.scripts.paths import preset_bytes, preset_path
-from soundbench.scripts.instrumentation import matching_tracks
-from soundbench.scripts.perform import TempoMap
+
 from soundbench.scripts.models import guitar
-from soundbench.scripts.models.folk_strings import load_config, note, tremolo, render, SR
+from soundbench.scripts.models.folk_strings import SR, load_config, note, render, tremolo
 from soundbench.scripts.models.guitar_release import finish
-from soundbench.scripts.render_model import write_wav, assignment_statistics
+from soundbench.scripts.paths import preset_path
+from soundbench.scripts.perform import TempoMap
+from soundbench.scripts.render_common import (
+    check_options,
+    config_digest,
+    load_manifest,
+    manifest_model,
+    pin_tracks,
+    validate_gain,
+    write_metrics,
+    write_pcm32_wav,
+)
+from soundbench.scripts.render_model import assignment_statistics
 
 
 def schedule(midi, settings, indices, config, instrument):
     tempo = TempoMap(midi)
-    count = len(config['strings']['open_midi'])
-    names = {i:midi.tracks[i].name for i in indices}
-    pins = {}
-    for selector, string in settings.get(f'{instrument}_strings', {}).items():
-        matches = matching_tracks(selector, indices, names)
-        if not matches or not isinstance(string,int) or not 1 <= string <= count:
-            raise ValueError('invalid string/course mapping')
-        for index in matches:
-            if index in pins:
-                raise ValueError('duplicate string mapping')
-            pins[index] = string
+    count = len(config["strings"]["open_midi"])
+    names = {i: midi.tracks[i].name for i in indices}
+    pins = pin_tracks(settings, f"{instrument}_strings", indices, names, count)
     options = settings.get(f'{instrument}_model', {})
     bend_range = float(options.get('bend_range',12))
     if not math.isfinite(bend_range) or not 0 < bend_range <= 24:
@@ -120,40 +120,30 @@ def schedule(midi, settings, indices, config, instrument):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('manifest',type=Path)
-    args = parser.parse_args()
-    data = json.loads(args.manifest.read_text())
-    instrument = next((i for i in ('mandolin','dobro') if args.manifest.stem.endswith('.'+i)),None)
-    instrument = data.get('instrument',instrument)
-    if instrument not in ('mandolin','dobro'):
-        raise ValueError('manifest suffix must be .mandolin.json or .dobro.json')
-    options = data['settings'].get(f'{instrument}_model',{})
-    if set(options)-{'preset','output_gain','bend_range','vibrato'}:
-        raise ValueError('unknown model options')
-    path = preset_path(instrument,options.get('preset'))
-    c = load_config(instrument,path)
-    if 'output_gain' in options:
-        gain = float(options['output_gain'])
-        if not math.isfinite(gain) or gain <= 0:
-            raise ValueError('output_gain must be positive and finite')
-        c['engine']['output_gain'] = gain
-    midi = mido.MidiFile(data['performed_midi'])
-    indices = [job['index'] for job in data['jobs']]
-    events,seconds,assignment = schedule(midi,data['settings'],indices,c,instrument)
-    render([],.001,len(indices),c,instrument,vibrato=options.get('vibrato'))
+    manifest, data = load_manifest(__doc__)
+    instrument = manifest_model(manifest, data, ("mandolin", "dobro"), field="instrument")
+    options = data["settings"].get(f"{instrument}_model", {})
+    check_options(options, {"preset", "output_gain", "bend_range", "vibrato"}, f"{instrument}_model")
+    path = preset_path(instrument, options.get("preset"))
+    c = load_config(instrument, path)
+    if "output_gain" in options:
+        c["engine"]["output_gain"] = validate_gain(options["output_gain"])
+    midi = mido.MidiFile(data["performed_midi"])
+    indices = [job["index"] for job in data["jobs"]]
+    events, seconds, assignment = schedule(midi, data["settings"], indices, c, instrument)
+    render([], 0.001, len(indices), c, instrument, vibrato=options.get("vibrato"))
     start = time.perf_counter()
-    audio = render(events,seconds,len(indices),c,instrument,vibrato=options.get('vibrato'))
-    elapsed = time.perf_counter()-start
+    audio = render(events, seconds, len(indices), c, instrument, vibrato=options.get("vibrato"))
+    elapsed = time.perf_counter() - start
+    digest = config_digest(path, options)
     stems = {}
-    for owner,job in enumerate(data['jobs']):
-        write_wav(Path(job['output']),audio[owner])
-        stems[str(job['index'])] = dict(engine='model',model=instrument,preset=instrument,parameters=str(path),
-            parameters_sha256=hashlib.sha256(preset_bytes(path)+json.dumps(options,sort_keys=True).encode()).hexdigest(),overrides=options)
-    metrics = dict(stems=stems,audio_seconds=seconds,render_seconds=elapsed,assignment=assignment,
-        peak=float(np.max(abs(audio),initial=0)),assignment_statistics=assignment_statistics(events))
-    args.manifest.with_suffix('.metrics.json').write_text(json.dumps(metrics,indent=2)+'\n')
-    print(f'{instrument}: {seconds:.2f}s in {elapsed:.3f}s')
+    for owner, job in enumerate(data["jobs"]):
+        write_pcm32_wav(Path(job["output"]), audio[owner])
+        stems[str(job["index"])] = dict(engine="model", model=instrument, preset=instrument, parameters=str(path),
+                                        parameters_sha256=digest, overrides=options)
+    metrics = dict(stems=stems, audio_seconds=seconds, render_seconds=elapsed, assignment=assignment,
+                   peak=float(np.max(abs(audio), initial=0)), assignment_statistics=assignment_statistics(events))
+    write_metrics(manifest, metrics, f"{instrument}: {seconds:.2f}s in {elapsed:.3f}s")
 
 
 if __name__ == '__main__':
