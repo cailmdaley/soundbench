@@ -6,22 +6,74 @@ from pathlib import Path
 from typing import Any
 import mido
 
-# Sampled instruments a project may supply, relative to its working directory.
-# The library bundles none of them; the physical models below need no files.
-SFZ_INSTRUMENTS = {
-    "grand": Path("soundfonts/SalamanderGrandPiano-SFZ+FLAC-V3+20200602/SalamanderGrandPiano-V3+20200602.sfz"),
-    "upright": Path("instruments/upright.sfz"),
-    "bass": Path("instruments/bass.sfz"),
-    "guitar": Path("instruments/guitar.sfz"),
-    "banjo": Path("instruments/banjo.sfz"),
-    "banjo-thumb": Path("instruments/banjo-thumb.sfz"),
+@dataclass(frozen=True)
+class InstrumentSpec:
+    """Declarative registry entry for an instrument or physical model."""
+    renderer: str | None = None
+    suffix: str | None = None
+    mix: tuple[float, float] | None = (0.0, 0.0)
+    stereo: bool = False
+    sfz: str | None = None
+    cc64: bool = False
+    singer: bool = False
+
+
+# Single source of truth for instruments and physical models; the module-level
+# collections below are derived from this table and remain mutable for host extensions.
+INSTRUMENT_SPECS: dict[str, InstrumentSpec] = {
+    # Sampled-only instruments (a project supplies its own SFZ files).
+    "grand": InstrumentSpec(mix=(0.0, 0.15), stereo=True, sfz="soundfonts/SalamanderGrandPiano-SFZ+FLAC-V3+20200602/SalamanderGrandPiano-V3+20200602.sfz", cc64=True),
+    "upright": InstrumentSpec(mix=(0.0, 0.15), stereo=True, sfz="instruments/upright.sfz", cc64=True),
+    "banjo-thumb": InstrumentSpec(mix=(2.0, 0.35), sfz="instruments/banjo-thumb.sfz", cc64=True),
+    # Physical models (some also have sampled counterparts).
+    "banjo": InstrumentSpec("render_model.py", suffix="models", mix=(2.0, 0.35), sfz="instruments/banjo.sfz", cc64=True),
+    "fiddle": InstrumentSpec("render_fiddle.py"),
+    "viola": InstrumentSpec("render_fiddle.py"),
+    "cello": InstrumentSpec("render_fiddle.py"),
+    "chimera": InstrumentSpec("render_chimera.py", singer=True),
+    "flabiol": InstrumentSpec("render_flabiol.py", mix=(0.0, -0.2)),
+    "xeremia": InstrumentSpec("render_xeremia.py", mix=(0.0, 0.2)),
+    "trumpet": InstrumentSpec("render_chamber_winds.py", mix=(0.0, 0.15)),
+    "french-horn": InstrumentSpec("render_chamber_winds.py", mix=(0.0, -0.25)),
+    "trombone": InstrumentSpec("render_chamber_winds.py", mix=(0.0, 0.25)),
+    "clarinet": InstrumentSpec("render_chamber_winds.py", mix=(0.0, -0.15)),
+    "flute": InstrumentSpec("render_chamber_winds.py", mix=(0.0, -0.3)),
+    "skinpipe": InstrumentSpec("render_skinpipe.py", mix=(0.0, -0.1)),
+    "guitar": InstrumentSpec("render_guitar.py", mix=(-6.0, -0.35), sfz="instruments/guitar.sfz", cc64=True),
+    "electric-guitar": InstrumentSpec("render_electric_guitar.py", cc64=True),
+    "mandolin": InstrumentSpec("render_folk_strings.py"),
+    "dobro": InstrumentSpec("render_folk_strings.py"),
+    "electric-bass": InstrumentSpec("render_electric_bass.py"),
+    "tambori": InstrumentSpec("render_mallorca_percussion.py"),
+    "castanyoles": InstrumentSpec("render_mallorca_percussion.py"),
+    "ximbomba": InstrumentSpec("render_mallorca_percussion.py"),
+    "piano": InstrumentSpec("render_piano.py", mix=None),
+    "drums": InstrumentSpec("render_drums.py", stereo=True),
+    "organ": InstrumentSpec("render_keys.py", stereo=True),
+    "pipe-organ": InstrumentSpec("render_keys.py", stereo=True),
+    "electric-piano": InstrumentSpec("render_keys.py", stereo=True, cc64=True),
+    "bass": InstrumentSpec("render_bass.py", mix=(6.0, 0.0), sfz="instruments/bass.sfz", cc64=True),
+    "tr808": InstrumentSpec("render_drum_machine.py", stereo=True),
+    "tr808-bass": InstrumentSpec("render_drum_machine.py", stereo=True),
+    "tr909": InstrumentSpec("render_drum_machine.py", stereo=True),
+    "linn": InstrumentSpec("render_drum_machine.py", stereo=True),
+    "tambourine": InstrumentSpec("render_shaken_struck.py", mix=(0.0, 0.25)),
+    "shaker": InstrumentSpec("render_shaken_struck.py", mix=(0.0, -0.25)),
+    "handclaps": InstrumentSpec("render_shaken_struck.py"),
+    "hand-percussion": InstrumentSpec("render_shaken_struck.py", mix=(0.0, 0.15)),
+    "glockenspiel": InstrumentSpec("render_shaken_struck.py"),
+    "celesta": InstrumentSpec("render_shaken_struck.py", cc64=True),
 }
-# Physical models; a model without a sampled counterpart is its own instrument.
-MODELS = frozenset(("banjo", "fiddle", "viola", "cello", "chimera", "guitar", "electric-guitar", "mandolin", "dobro", "flabiol", "xeremia", "trumpet", "french-horn", "trombone", "clarinet", "flute", "tambori", "castanyoles", "ximbomba", "piano", "drums", "organ", "pipe-organ", "electric-piano", "electric-bass", "bass", "skinpipe", "tr808", "tr808-bass", "tr909", "linn", "tambourine", "shaker", "handclaps", "hand-percussion", "glockenspiel", "celesta"))
-MODEL_ONLY_INSTRUMENTS = frozenset(("chimera", "flabiol", "xeremia", "trumpet", "french-horn", "trombone", "clarinet", "flute", "tambori", "castanyoles", "ximbomba", "fiddle", "viola", "cello", "mandolin", "dobro", "drums", "organ", "pipe-organ", "electric-piano", "electric-bass", "electric-guitar", "skinpipe", "tr808", "tr808-bass", "tr909", "linn", "tambourine", "shaker", "handclaps", "hand-percussion", "glockenspiel", "celesta"))
+
 ALIASES = {"piano": "grand", "upright-bass": "bass", "meatbass": "bass"}
 PIANOS = frozenset(("grand", "upright"))
-STEREO_INSTRUMENTS = frozenset(("grand", "upright", "drums", "organ", "pipe-organ", "electric-piano", "tr808", "tr808-bass", "tr909", "linn"))
+SFZ_INSTRUMENTS = {name: Path(spec.sfz) for name, spec in INSTRUMENT_SPECS.items() if spec.sfz is not None}
+MODELS = frozenset(name for name, spec in INSTRUMENT_SPECS.items() if spec.renderer is not None)
+MODEL_ONLY_INSTRUMENTS = frozenset(
+    name for name, spec in INSTRUMENT_SPECS.items()
+    if spec.renderer is not None and spec.sfz is None and name not in ALIASES
+)
+STEREO_INSTRUMENTS = frozenset(name for name, spec in INSTRUMENT_SPECS.items() if spec.stereo)
 PLAYABLE_KEYS = {
     "bass": frozenset(range(12, 66)) | frozenset(range(72, 80)),
     "guitar": frozenset(range(39, 86)),
@@ -30,25 +82,9 @@ PLAYABLE_KEYS = {
     "banjo-thumb": frozenset(range(65, 70)),
 }
 # Relative, pre-master gains; center uses -3 dB per channel for mono sources.
-MIX_DEFAULTS = {
-    "grand": (0.0, 0.15), "upright": (0.0, 0.15),
-    "bass": (6.0, 0.0), "guitar": (-6.0, -0.35),
-    "fiddle": (0.0, 0.0), "viola": (0.0, 0.0), "cello": (0.0, 0.0), "mandolin": (0.0, 0.0), "dobro": (0.0, 0.0),
-    "banjo": (2.0, 0.35), "banjo-thumb": (2.0, 0.35),
-    "chimera": (0.0, 0.0), "flabiol": (0.0, -0.2), "xeremia": (0.0, 0.2),
-    "trumpet": (0.0, 0.15), "french-horn": (0.0, -0.25), "trombone": (0.0, 0.25),
-    "clarinet": (0.0, -0.15), "flute": (0.0, -0.3), "skinpipe": (0.0, -0.1),
-    "organ": (0.0, 0.0), "pipe-organ": (0.0, 0.0), "electric-piano": (0.0, 0.0),
-    "electric-bass": (0.0, 0.0),
-    "electric-guitar": (0.0, 0.0),
-    "tambori": (0.0, 0.0), "castanyoles": (0.0, 0.0), "ximbomba": (0.0, 0.0),
-    "drums": (0.0, 0.0),
-    "tambourine": (0.0, 0.25), "shaker": (0.0, -0.25), "handclaps": (0.0, 0.0), "hand-percussion": (0.0, 0.15),
-    "glockenspiel": (0.0, 0.0), "celesta": (0.0, 0.0),
-    "tr808": (0.0, 0.0), "tr808-bass": (0.0, 0.0), "tr909": (0.0, 0.0), "linn": (0.0, 0.0),
-}
+MIX_DEFAULTS = {name: spec.mix for name, spec in INSTRUMENT_SPECS.items() if spec.mix is not None}
 # Instruments whose sustain mechanism is verified by tests/probes. Others use note-off extension.
-CC64_SUSTAIN = frozenset(("grand", "upright", "bass", "guitar", "electric-guitar", "banjo", "banjo-thumb", "electric-piano", "celesta"))
+CC64_SUSTAIN = frozenset(name for name, spec in INSTRUMENT_SPECS.items() if spec.cc64)
 
 
 def aliases(name: str) -> set[str]:

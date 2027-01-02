@@ -11,49 +11,17 @@ import re
 import subprocess
 import sys
 
+from soundbench.scripts.instrumentation import INSTRUMENT_SPECS, matching_tracks
+
 ROOT = Path(__file__).resolve().parents[1]
 # model name -> (renderer, manifest suffix)
 RENDERERS = {
-    "banjo": (ROOT / "scripts/render_model.py", "models"),
-    "fiddle": (ROOT / "scripts/render_fiddle.py", "fiddle"),
-    "viola": (ROOT / "scripts/render_fiddle.py", "viola"),
-    "cello": (ROOT / "scripts/render_fiddle.py", "cello"),
-    "chimera": (ROOT / "scripts/render_chimera.py", "chimera"),
-    "flabiol": (ROOT / "scripts/render_flabiol.py", "flabiol"),
-    "xeremia": (ROOT / "scripts/render_xeremia.py", "xeremia"),
-    "trumpet": (ROOT / "scripts/render_chamber_winds.py", "trumpet"),
-    "french-horn": (ROOT / "scripts/render_chamber_winds.py", "french-horn"),
-    "trombone": (ROOT / "scripts/render_chamber_winds.py", "trombone"),
-    "clarinet": (ROOT / "scripts/render_chamber_winds.py", "clarinet"),
-    "flute": (ROOT / "scripts/render_chamber_winds.py", "flute"),
-    "skinpipe": (ROOT / "scripts/render_skinpipe.py", "skinpipe"),
-    "guitar": (ROOT / "scripts/render_guitar.py", "guitar"),
-    "electric-guitar": (ROOT / "scripts/render_electric_guitar.py", "electric-guitar"),
-    "mandolin": (ROOT / "scripts/render_folk_strings.py", "mandolin"),
-    "dobro": (ROOT / "scripts/render_folk_strings.py", "dobro"),
-    "electric-bass": (ROOT / "scripts/render_electric_bass.py", "electric-bass"),
-    "tambori": (ROOT / "scripts/render_mallorca_percussion.py", "tambori"),
-    "castanyoles": (ROOT / "scripts/render_mallorca_percussion.py", "castanyoles"),
-    "ximbomba": (ROOT / "scripts/render_mallorca_percussion.py", "ximbomba"),
-    "piano": (ROOT / "scripts/render_piano.py", "piano"),
-    "drums": (ROOT / "scripts/render_drums.py", "drums"),
-    "organ": (ROOT / "scripts/render_keys.py", "organ"),
-    "pipe-organ": (ROOT / "scripts/render_keys.py", "pipe-organ"),
-    "electric-piano": (ROOT / "scripts/render_keys.py", "electric-piano"),
-    "bass": (ROOT / "scripts/render_bass.py", "bass"),
-    "tr808": (ROOT / "scripts/render_drum_machine.py", "tr808"),
-    "tr808-bass": (ROOT / "scripts/render_drum_machine.py", "tr808-bass"),
-    "tr909": (ROOT / "scripts/render_drum_machine.py", "tr909"),
-    "linn": (ROOT / "scripts/render_drum_machine.py", "linn"),
-    "tambourine": (ROOT / "scripts/render_shaken_struck.py", "tambourine"),
-    "shaker": (ROOT / "scripts/render_shaken_struck.py", "shaker"),
-    "handclaps": (ROOT / "scripts/render_shaken_struck.py", "handclaps"),
-    "hand-percussion": (ROOT / "scripts/render_shaken_struck.py", "hand-percussion"),
-    "glockenspiel": (ROOT / "scripts/render_shaken_struck.py", "glockenspiel"),
-    "celesta": (ROOT / "scripts/render_shaken_struck.py", "celesta"),
+    name: (ROOT / "scripts" / spec.renderer, spec.suffix or name)
+    for name, spec in INSTRUMENT_SPECS.items()
+    if spec.renderer is not None
 }
 # Models that sing a [singing] block; its marks are routed to each by part.
-SINGERS = {"chimera"}
+SINGERS = {name for name, spec in INSTRUMENT_SPECS.items() if spec.singer}
 
 
 def renderer_command(renderer):
@@ -70,7 +38,6 @@ def vocal_marks(marks, bindings, names, model):
     A mark's part is matched among the sung parts only (every SINGERS model, in
     track order), so a numeric part counts singers.
     """
-    from soundbench.scripts.instrumentation import matching_tracks
     sung = [i for i in sorted(bindings) if bindings[i].model in SINGERS]
     selected = []
     for mark in marks:
