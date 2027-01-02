@@ -1,0 +1,109 @@
+# Wet 2-reed musette accordion (MM register with wide ~21c acoustic beating).
+# Fitted by JAX GPU optimization directly to FreePats Button Accordion HN (CC0 1.0).
+
+[engine]
+sample_rate = 48000
+seed = 1975
+a4_hz = 440.0
+output_gain = 0.2427
+tail_seconds = 1.0
+
+[voice]
+attack_s = 0.07006
+attack_key_power = 0.2507
+attack_pressure_power = 0.7198
+harmonic_attack_lag = 0.6474
+release_s = 0.04564
+release_key_power = 0.25
+legato_crisp = 0.45
+vel_min_pressure = 0.2231
+vel_max_pressure = 1.6
+vel_gamma = 2.0909
+amp_pressure_power = 1.509
+level_tilt_db = 7.9283
+pitch_droop_cents = -3.113
+pitch_droop_key_power = 0.7275
+bellows_smooth_s = 0.018
+bellows_hz = 0.44
+bellows_depth = 0.022
+chest_sag = 0.02
+shake_hz = 6.0
+shake_depth = 0.0
+shake_max_depth = 0.34
+stereo_width = 0.24
+tuning_scatter_cents = 1.1
+ripple_db = 3.072
+note_scale = 0.24
+key_tilt = 1.1937
+pressure_rolloff = 0.2296
+pressure_even = -0.3023
+pressure_h2 = 0.8069
+pressure_cutoff = 0.0321
+
+[[voice.ranks]]
+semitones = 0.0
+gain = 0.8149
+detune_cents = 0.0
+musette_taper = 0.1792
+rolloff = 0.7161
+even_scale = 0.7639
+h2_scale = 0.6634
+cutoff_hz = 9381.6
+max_harmonics = 44
+attack_mult = 1.0
+stagger_s = 0.0
+
+[[voice.ranks]]
+semitones = 0.0
+gain = 0.5797
+detune_cents = 20.169
+musette_taper = 0.1792
+rolloff = 0.7161
+even_scale = 0.7639
+h2_scale = 0.6634
+cutoff_hz = 9381.6
+max_harmonics = 36
+attack_mult = 1.03
+stagger_s = 0.00504
+
+[body]
+highpass_hz = 143.18
+lowpass_hz = 5506.1
+formant_hz = [
+    179.8,
+    509.9,
+    1276.5,
+    1400.1,
+    4048.4,
+    8710.9,
+]
+formant_q = [
+    5.467,
+    5.475,
+    3.695,
+    5.497,
+    5.488,
+    2.005,
+]
+formant_db = [
+    -5.684,
+    6.422,
+    -15.665,
+    12.007,
+    -6.08,
+    -8.788,
+]
+chamber_drive = 0.42
+chamber_asym = 0.05
+er_mix = 0.14
+er_lp_hz = 2800.0
+er_size = 0.72
+
+[mechanics]
+air_gain = 0.0008
+air_lo_hz = 380.0
+air_hi_hz = 4400.0
+click_gain = 0.0055
+click_decay_s = 0.0075
+click_lo_hz = 280.0
+click_hi_hz = 2200.0

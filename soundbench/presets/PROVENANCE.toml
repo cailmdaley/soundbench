@@ -1236,3 +1236,30 @@ sha256 = [
     "fs_115224_hq.ogg:96f78b111e12e29938918c6af524c13e70c74c12f826b79fdd66cae89b8b9116",
     "fs_115224_xserra_ruhi_ayangil_kanun2.mp3:f6288d63f1ecb848dae564a9599ac82c87e238b6db9d253bf11f02fa45e0cb6b",
 ]
+
+[[sets]]
+name = "Accordion"
+files = [
+    "accordion/cassotto.toml",
+    "accordion/default.toml",
+    "accordion/dry.toml",
+    "accordion/musette.toml",
+]
+basis = "Differentiable JAX GPU fits (soundbench/scripts/models/accordion_fit.py) of pressure-driven steel free reeds, asymmetric even-harmonic pressure bloom, aerodynamic pitch-pressure droop, speech inertia, reed-block/grille/cassotto bilinear formants, and register-tapered 2-reed musette detuning. `dry` and `cassotto` are fitted across MIDI 42-88 at pp/mf/ff to TinySOL Accordion open-grille and cassotto takes (15 of 46 pitches = 32.6% held out, 45 unseen notes at -23 LUFS: `dry` 5.85 dB per-note / 3.15 dB corpus 1/3-octave RMSE, 6.10 dB harmonic envelope, 30.3% ERB balance; `cassotto` 5.81 dB per-note / 2.66 dB corpus 1/3-octave RMSE, 5.43 dB harmonic envelope, 27.0% ERB balance); `musette` is fitted directly to FreePats Button Accordion HN 2-reed wet-musette notes and release samples (6 of 17 pitches = 35.3% held out at -23 LUFS: 4.85 dB per-note / 3.51 dB corpus 1/3-octave RMSE, 5.09 dB harmonic envelope, 18.2% ERB balance, slow beating 2.17 dB real / 1.61 dB model); `default` (Cairo quarter-tone akordiyon) pairs the fitted open-grille multi-dynamic reed and formant physics with the fitted register-tapered 2-reed MM chorus set to warm Cairo detuning (13.0 cents at A4). Across all four presets, JAX-vs-Numba 48 kHz waveform correlation is 1.000000 (max relative RMS 0.00027-0.00080) and compass/quarter-tone pitch error is <=0.014 cents."
+limits = "TinySOL records a single concert chromatic accordion in one studio; FreePats HN records a 2-reed Hohner button accordion at one nominal dynamic (mf), so `musette` borrows its pp/ff pressure-bloom and pitch-droop laws from TinySOL. Neither recording is a Cairo-modified Italian piano accordion; Cairo quarter-tone tuning is provided by exact maqam/pitchwheel physics, and pallet click, chamber saturation and stereo case early reflections are physical priors."
+
+[[sets.sources]]
+creator = "Carmine Emanuele Cella, Daniele Ghisi, Vincent Lostanlen, Fabien Lévy, Joshua Fineberg, Yan Maresz (IRCAM)"
+title = "TinySOL: an audio dataset of isolated musical notes (Keyboards/Accordion, Zenodo 3685367)"
+url = "https://zenodo.org/records/3685367"
+recording_terms = "CC BY 4.0"
+sha256 = "a537e5de4f64edf0a56032369f66fc76adcb67db875e466f54cad2999e00364c"
+relation = "Differentiable reed, dynamic pressure bloom, pitch droop, speech and open-grille/cassotto formant calibration; no waveform is bundled"
+
+[[sets.sources]]
+creator = "Jeff Stauffer (recording), Piotr Barz (intermediation), michael02022 / FreePats"
+title = "Button Accordion HN (commit d70d16456fd99305d1c24c612b205ab38846eb0f; 17 FLAC notes + 17 release FLACs)"
+url = "https://github.com/freepats/button-accordion-HN"
+recording_terms = "CC0 1.0"
+sha256 = "1f273b331061ca72e32321b3673fdff1c66d056a0877456f1ed1499781fec36c"
+relation = "Differentiable 2-reed musette detuning, register taper, beating depth, grille formants and release calibration; no waveform is bundled"

@@ -56,6 +56,7 @@ INSTRUMENT_SPECS: dict[str, InstrumentSpec] = {
     "organ": InstrumentSpec("render_keys.py", stereo=True),
     "pipe-organ": InstrumentSpec("render_keys.py", stereo=True),
     "electric-piano": InstrumentSpec("render_keys.py", stereo=True, cc64=True),
+    "accordion": InstrumentSpec("render_accordion.py", stereo=True),
     "bass": InstrumentSpec("render_bass.py", mix=(6.0, 0.0), sfz="instruments/bass.sfz", cc64=True),
     "tr808": InstrumentSpec("render_drum_machine.py", stereo=True),
     "tr808-bass": InstrumentSpec("render_drum_machine.py", stereo=True),

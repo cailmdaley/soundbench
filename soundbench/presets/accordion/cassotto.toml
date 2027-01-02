@@ -1,0 +1,96 @@
+# Warm recessed tone-chamber accordion (8' cassotto register).
+# Fitted by JAX GPU optimization to TinySOL Accordion cassotto studio notes (pp/mf/ff).
+
+[engine]
+sample_rate = 48000
+seed = 1974
+a4_hz = 440.0
+output_gain = 0.838
+tail_seconds = 1.0
+
+[voice]
+attack_s = 0.06175
+attack_key_power = 0.2415
+attack_pressure_power = 0.7272
+harmonic_attack_lag = 0.0571
+release_s = 0.03152
+release_key_power = 0.0
+legato_crisp = 0.45
+vel_min_pressure = 0.2322
+vel_max_pressure = 1.6
+vel_gamma = 2.115
+amp_pressure_power = 1.5824
+level_tilt_db = -2.3031
+pitch_droop_cents = -2.749
+pitch_droop_key_power = 0.5767
+bellows_smooth_s = 0.018
+bellows_hz = 0.44
+bellows_depth = 0.022
+chest_sag = 0.02
+shake_hz = 6.0
+shake_depth = 0.0
+shake_max_depth = 0.34
+stereo_width = 0.24
+tuning_scatter_cents = 1.1
+ripple_db = 4.5
+note_scale = 0.24
+key_tilt = 0.1113
+pressure_rolloff = 0.2332
+pressure_even = -0.2277
+pressure_h2 = 1.1056
+pressure_cutoff = -0.0312
+
+[[voice.ranks]]
+semitones = 0.0
+gain = 1.0
+detune_cents = 0.0
+musette_taper = 0.32
+rolloff = 0.9452
+even_scale = 0.7812
+h2_scale = 0.5694
+cutoff_hz = 1710.6
+max_harmonics = 44
+attack_mult = 1.0
+stagger_s = 0.0
+
+[body]
+highpass_hz = 318.98
+lowpass_hz = 14375.0
+formant_hz = [
+    164.6,
+    661.6,
+    1318.9,
+    2899.4,
+    3756.5,
+    5352.2,
+]
+formant_q = [
+    0.599,
+    5.48,
+    0.995,
+    2.814,
+    5.439,
+    5.457,
+]
+formant_db = [
+    -15.338,
+    1.595,
+    -14.916,
+    -6.579,
+    3.806,
+    -3.904,
+]
+chamber_drive = 0.42
+chamber_asym = 0.05
+er_mix = 0.14
+er_lp_hz = 2800.0
+er_size = 0.72
+
+[mechanics]
+air_gain = 0.0008
+air_lo_hz = 380.0
+air_hi_hz = 4400.0
+click_gain = 0.0055
+click_decay_s = 0.0075
+click_lo_hz = 280.0
+click_hi_hz = 2200.0

@@ -1,0 +1,111 @@
+# Egyptian Cairo quarter-tone accordion (warm 2-reed MM open-grille musette).
+# Dynamic free-reed physics and open-grille formants fitted to TinySOL Accordion
+# (CC BY 4.0) with 2-reed register-tapered musette chorusing calibrated from
+# FreePats Button Accordion HN (CC0 1.0).
+
+[engine]
+sample_rate = 48000
+seed = 1973
+a4_hz = 440.0
+output_gain = 1.6384
+tail_seconds = 1.0
+
+[voice]
+attack_s = 0.05773
+attack_key_power = 0.4186
+attack_pressure_power = 0.7198
+harmonic_attack_lag = 0.1396
+release_s = 0.03516
+release_key_power = 0.0034
+legato_crisp = 0.45
+vel_min_pressure = 0.2231
+vel_max_pressure = 1.6
+vel_gamma = 2.0909
+amp_pressure_power = 1.509
+level_tilt_db = -3.6393
+pitch_droop_cents = -3.113
+pitch_droop_key_power = 0.7275
+bellows_smooth_s = 0.018
+bellows_hz = 0.44
+bellows_depth = 0.022
+chest_sag = 0.02
+shake_hz = 6.0
+shake_depth = 0.0
+shake_max_depth = 0.34
+stereo_width = 0.24
+tuning_scatter_cents = 1.1
+ripple_db = 4.5
+note_scale = 0.24
+key_tilt = 0.2664
+pressure_rolloff = 0.2296
+pressure_even = -0.3023
+pressure_h2 = 0.8069
+pressure_cutoff = 0.0321
+
+[[voice.ranks]]
+semitones = 0.0
+gain = 0.8149
+detune_cents = 0.0
+musette_taper = 0.1792
+rolloff = 0.9393
+even_scale = 0.8681
+h2_scale = 0.6386
+cutoff_hz = 1032.5
+max_harmonics = 44
+attack_mult = 1.0
+stagger_s = 0.0
+
+[[voice.ranks]]
+semitones = 0.0
+gain = 0.5797
+detune_cents = 13.0
+musette_taper = 0.1792
+rolloff = 0.9393
+even_scale = 0.8681
+h2_scale = 0.6386
+cutoff_hz = 1032.5
+max_harmonics = 36
+attack_mult = 1.03
+stagger_s = 0.00504
+
+[body]
+highpass_hz = 332.03
+lowpass_hz = 14436.2
+formant_hz = [
+    139.2,
+    532.6,
+    949.2,
+    2793.2,
+    4247.1,
+    8157.0,
+]
+formant_q = [
+    0.637,
+    0.639,
+    1.252,
+    5.477,
+    3.598,
+    1.38,
+]
+formant_db = [
+    -15.189,
+    -15.176,
+    -8.09,
+    -3.758,
+    8.089,
+    7.556,
+]
+chamber_drive = 0.42
+chamber_asym = 0.05
+er_mix = 0.14
+er_lp_hz = 2800.0
+er_size = 0.72
+
+[mechanics]
+air_gain = 0.0008
+air_lo_hz = 380.0
+air_hi_hz = 4400.0
+click_gain = 0.0055
+click_decay_s = 0.0075
+click_lo_hz = 280.0
+click_hi_hz = 2200.0
