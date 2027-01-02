@@ -1206,3 +1206,33 @@ url = "https://freesound.org/people/cms4f/sounds/159144/"
 recording_terms = "CC0 1.0"
 sha256 = "0eb14c0940cf9f1e2e2827e19b58a7ba80d5a909b5b76362b543cbbe038d597e"
 relation = "Supplementary kaval calibration for nay/kawala; no waveform is bundled"
+
+[[sets]]
+name = "Qanun"
+files = [
+    "qanun/default.toml",
+]
+basis = "Triple-course nylon/PVDF plucked zither waveguide (contractive 33-tap FIR loop loss across six register anchors, two-stage allpass dispersion, symmetric triple-course detuning -2.38/0/+2.38c, staggered risha sweep, dual skin-snap and horn-plectrum attack transients, parchment bridge nonlinearity, and signed-residue 24-mode stretched-skin bridge bay + trapezoidal wooden soundbox resonators) fitted via differentiable JAX GPU optimization (`qanun_fit.py`) to 24 train / 12 held-out (33.3%, strictly disjoint pitches MIDI 54..87) isolated studio chromatic kanun notes from Freesound 211133: corpus 1/3-octave RMSE 4.89 dB (vs 8.18 dB prior), median per-note active 7.86 dB (mean 9.05 dB, fullband 7.82 dB), ERB hearing balance 26.66% (vs 48.58% prior), T30 1.956 vs 1.770 s (T20 2.042 vs 1.708 s), -23.0 LUFS (0.00 LU delta), max held-out pitch error 3.03c (mean 2.22c), quarter-tone and mid-note mandal lever flick error <=3.39c (Bayati 1.76c, Rast 2.15c, mandal flick 2.61c), and exact 48 kHz JAX-vs-Numba parity (1.0000 waveform correlation, 0.0076 dB mean / 0.012 dB max 1/3-oct RMSE, rel_l2 0.00124). Long-term solo spectral cross-check logged against Freesound 115224."
+limits = "Isolated chromatic calibration notes span MIDI 53 (F3) to MIDI 88 (E6) on one studio instrument; low bass courses below F3 (G2–E3), velocity-corner scaling, left/right hand asymmetry, tremolo restrike retention, and soft hand-damping curves are physically constrained priors. No waveform is bundled."
+
+[[sets.sources]]
+creator = "barisbozkurt (Barış Bozkurt)"
+title = "kanun_moderate_Chromatic_moreIsolated.mp3 (Freesound 211133)"
+url = "https://freesound.org/people/barisbozkurt/sounds/211133/"
+recording_terms = "CC0 1.0"
+relation = "Primary differentiable string loss, dispersion, triple-course shimmer, risha excitation, and skin-bridge/soundbox calibration (36 segmented notes, 24 train / 12 held-out); no waveform is bundled"
+sha256 = [
+    "fs_211133_hq.ogg:c9338636bde343bdd38cf9f412e7c875c03807a2a2642133b77a5bd9bb7d393e",
+    "fs_211133_barisbozkurt_kanun_chromatic.mp3:d24accff4699a6038077aaadf59b917ff2255d213ca69b0c070e259f3a20fed6",
+]
+
+[[sets.sources]]
+creator = "xserra (Xavier Serra; performed by Ruhi Ayangil)"
+title = "Ruhi-Ayangil-Kanun-2.wav (Freesound 115224)"
+url = "https://freesound.org/people/xserra/sounds/115224/"
+recording_terms = "CC BY 4.0"
+relation = "Secondary cross-recording long-term spectral audit; no waveform is bundled"
+sha256 = [
+    "fs_115224_hq.ogg:96f78b111e12e29938918c6af524c13e70c74c12f826b79fdd66cae89b8b9116",
+    "fs_115224_xserra_ruhi_ayangil_kanun2.mp3:f6288d63f1ecb848dae564a9599ac82c87e238b6db9d253bf11f02fa45e0cb6b",
+]

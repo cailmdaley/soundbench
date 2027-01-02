@@ -1,0 +1,71 @@
+# Arabic trapezoidal triple-course qanun with stretched-skin bridge bay and wooden soundbox, fitted via differentiable JAX waveguide+modal optimization.
+
+[engine]
+sample_rate = 48000
+seed = 817
+tail_seconds = 2
+output_gain = 15.327
+silence_threshold = 1e-18
+
+[strings]
+register_midi = [45, 53, 62, 71, 80, 88]
+decay_hz = [120, 240, 480, 960, 1920, 3840, 7680, 14000, 24000]
+decay_t60 = [
+    [7.2, 6.3228, 4.3591, 2.7482, 1.8722, 1.3852, 0.9545, 0.4866, 0.1967],
+    [6.5618, 4.6262, 3.1895, 2.0109, 1.37, 1.0136, 0.6985, 0.3561, 0.144],
+    [4.677, 3.3998, 2.4167, 1.571, 1.1035, 0.8418, 0.5981, 0.3144, 0.131],
+    [3.4478, 2.6384, 1.9745, 1.3512, 0.9992, 0.8024, 0.6002, 0.3321, 0.1457],
+    [2.5785, 2.0383, 1.5758, 1.114, 0.851, 0.706, 0.5455, 0.3118, 0.1414],
+    [1.8776, 1.4999, 1.1718, 0.8371, 0.6462, 0.5418, 0.423, 0.2444, 0.1119],
+]
+dispersion_stages = [
+    [-0.14084, -0.14084],
+    [-0.13586, -0.13586],
+    [-0.13068, -0.13068],
+    [-0.1233, -0.1233],
+    [-0.10524, -0.10524],
+    [-0.0808, -0.0808],
+]
+course_detune_cents = [-2.38, 0, 2.38]
+detune_register_taper = 0.0242
+course_weights = [0.3772, 0.2456, 0.3772]
+course_decay_rates = [1.1411, 1, 0.8701]
+release_hz = [120, 300, 700, 1600]
+release_t60 = [0.34, 0.28, 0.22, 0.15]
+choke_seconds = 0.032
+pitch_smoothing_ms = 4
+damping_glide_ms = 1.2
+
+[excitation]
+pick_ms = [0.15, 0.15, 0.189, 0.583, 1.8, 1.8]
+lowpass_hz = [2111.4, 2564.6, 3106.3, 3352.8, 2442.4, 1507]
+position = [0.216, 0.1827, 0.1528, 0.1254, 0.1022, 0.0897]
+pluck_comb = 0.8935
+position_jitter = 0.03
+course_delay_ms = 1.221
+course_position_spread = 0.0296
+contact_ms = 1.4
+restrike_keep = 0.55
+velocity_exponent = 1.45
+velocity_corner_exponent = 0.55
+hand_brightness_ratio = 0.86
+hand_position_offset = 0.022
+skin_snap_hz = 846.8
+skin_snap_t60 = 0.002
+skin_snap_gain = 0.045
+pick_click_hz = 2200
+pick_click_t60 = 0.0008
+pick_click_gain = 0.01573
+
+[skin_bridge]
+frequency_hz = [374.3, 493, 625.4, 862.1, 955.4, 1289.4, 1555.7, 2016.7, 2421.2, 3476.2, 4417.7, 5525.4]
+t60_seconds = [0.04121, 0.065, 0.06427, 0.05809, 0.0596, 0.032, 0.032, 0.02749, 0.01232, 0.00979, 0.01343, 0.01101]
+weights = [0.73496, -0.60628, 0.55464, -1.56863, -1.76241, -0.52783, 2.56627, 1.22385, -1.16821, 0.56694, 0.58328, 0.42481]
+coupling = 0.0004
+direct = 0.24548
+parchment_drive = 0.18
+
+[soundbox]
+frequency_hz = [172.6, 255.4, 328.1, 417.2, 566.8, 700.9, 1124.5, 1423.9, 1790.4, 2153, 2967.1, 4050.6]
+t60_seconds = [0.13499, 0.10817, 0.10738, 0.07, 0.07, 0.07, 0.07, 0.034, 0.03081, 0.02058, 0.02907, 0.01607]
+weights = [-0.08322, -1.41222, -0.4323, -0.7567, 1.04487, 1.61338, -1.22678, -0.90298, -1.67195, -1.3806, -0.75179, 0.15567]
