@@ -252,15 +252,13 @@ def _render(events, pulses, samples, owners_count, sr, opens, t60, mix, dispersi
     A pluck sends its pulse and, a comb delay later, that pulse inverted; with
     reflected=True each pulse already holds both.
 
-    By default a pluck clears its string and a damping change applies its
-    whole per-period loss at the read point at once, so the output steps.
-    With continuous=True no state is ever cleared: a pluck adds to the
-    string's motion (a new pitch glides over `contact` samples) and the pick,
-    for those samples, dips the wave passing the bridge to contact_keep in a
-    raised cosine. Damping is a
-    per-period loss g(t) approached by a one-pole `glide` per sample, and
-    each sample read is attenuated by exp of the mean of log g over its own
-    round trip, so a choke is a continuous exponential, never a staircase.
+    By default a pluck clears its string; with continuous=True no state is ever
+    cleared: a pluck adds to the string's motion (a new pitch glides over
+    `contact` samples) and the pick, for those samples, dips the wave passing
+    the bridge to contact_keep in a raised cosine. In both modes, damping is a
+    per-period loss g(t) approached by a one-pole glide per sample, and each
+    sample read is attenuated by exp of the mean of log g over its own round
+    trip, so releases and chokes are continuous exponentials without steps.
     Damping only accumulates until the string is plucked or fretted again;
     a pluck lifts it at once. Kind-5 rows take an optional T60 override in
     column 9, and every damping gain is floored at 1e-12.
@@ -283,6 +281,7 @@ def _render(events, pulses, samples, owners_count, sr, opens, t60, mix, dispersi
     loss_target = np.ones(lanes)
     # Running sum of per-sample log loss; its difference over one period is a round trip's loss.
     log_loss = np.zeros((lanes, size))
+    damp_glide = glide if continuous else 1.0 - math.exp(-1.0 / (0.002 * sr))
     contact_start = np.full(lanes, -(1 << 40), np.int64)
     ints, aps, gains = np.zeros(lanes, np.int64), np.zeros(lanes), np.zeros(lanes)
     for s in range(lanes):
@@ -312,6 +311,7 @@ def _render(events, pulses, samples, owners_count, sr, opens, t60, mix, dispersi
                         history[s, :] = 0.0
                         stage_x[s, :] = stage_y[s, :] = 0.0
                         injection[s, :] = 0.0
+                        log_loss[s, :] = 0.0
                         ap_y[s] = disp_x[s] = disp_y[s] = loss_prev[s] = 0.0
                     pitch[s] = start_pitch[s] = target[s] = ev[4]
                     ramp_length[s] = 1
@@ -326,12 +326,9 @@ def _render(events, pulses, samples, owners_count, sr, opens, t60, mix, dispersi
                 extra_loss[s] = loss_target[s] = 1.0
             elif kind == 1:
                 if token[s] == int(ev[10]):
-                    # Floored so an extreme damp cannot underflow to a zero gain (log 0 in continuous mode).
+                    # Floored so an extreme damp cannot underflow to a zero gain (log 0).
                     gain = max(1e-12, math.exp(-math.log(1000.0) / ((ev[9] if ev[9] > 0 else release) * (440.0 * 2.0 ** ((pitch[s] - 69.0) / 12.0)))))
-                    if continuous:
-                        loss_target[s] = min(loss_target[s], gain)
-                    else:
-                        extra_loss[s] = loss_target[s] = gain
+                    loss_target[s] = min(loss_target[s], gain)
             elif kind in (2, 3, 4):
                 if kind == 2 and token[s] != int(ev[10]):
                     event_index += 1
@@ -348,10 +345,7 @@ def _render(events, pulses, samples, owners_count, sr, opens, t60, mix, dispersi
             elif kind == 5:
                 if token[s] == int(ev[10]) and owner[s] == int(ev[3]):
                     gain = max(1e-12, math.exp(-math.log(1000.0) / ((ev[9] if ev[9] > 0 else choke) * (440.0 * 2.0 ** ((pitch[s] - 69.0) / 12.0)))))
-                    if continuous:
-                        loss_target[s] = min(loss_target[s], gain)
-                    else:
-                        extra_loss[s] = loss_target[s] = gain
+                    loss_target[s] = min(loss_target[s], gain)
             if kind in (0, 3, 4):
                 if reflected:
                     for j in range(pulses.shape[1]):
@@ -381,19 +375,18 @@ def _render(events, pulses, samples, owners_count, sr, opens, t60, mix, dispersi
                 if rich:
                     ints[s], aps[s], filters[s] = _rich_coefficients(pitch[s], sr, dispersion[s], bank, s, stages[s])
             read = (pos - ints[s]) % size
-            scale = extra_loss[s]
+            extra_loss[s] += damp_glide * (loss_target[s] - extra_loss[s])
+            if abs(loss_target[s] - extra_loss[s]) < 1e-12:
+                extra_loss[s] = loss_target[s]
+            dent = 1.0
             if continuous:
-                extra_loss[s] += glide * (loss_target[s] - extra_loss[s])
-                if abs(loss_target[s] - extra_loss[s]) < 1e-12:
-                    extra_loss[s] = loss_target[s]
-                dent = 1.0
                 # The contact never spans a whole round trip, so a high note keeps its new pulse.
                 width = min(contact, max(1, ints[s] - 2))
                 if n - contact_start[s] < width:
                     dent -= (1.0 - contact_keep) * 0.5 * (1.0 - math.cos(2.0 * math.pi * (n - contact_start[s]) / width))
-                total = log_loss[s, (pos - 1) % size] + math.log(extra_loss[s]) / max(1, ints[s])
-                log_loss[s, pos] = total
-                scale = dent * math.exp(total - log_loss[s, read])
+            total = log_loss[s, (pos - 1) % size] + math.log(extra_loss[s]) / max(1, ints[s])
+            log_loss[s, pos] = total
+            scale = dent * math.exp(total - log_loss[s, read])
             x = delay[s, read]
             y = aps[s] * x + delay[s, (read - 1) % size] - aps[s] * ap_y[s]
             ap_y[s] = y
