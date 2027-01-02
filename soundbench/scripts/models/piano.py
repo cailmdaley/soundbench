@@ -242,7 +242,9 @@ def _add_modes(out, lo, total, start, force, freq, slow_amp, fast_amp, slow_rate
                 xs, ys = rs*(cs*xs-sn*ys)+a_s*drive, rs*(sn*xs+cs*ys)
                 xf, yf = rf*(cs*xf-sn*yf)+a_f*drive, rf*(sn*xf+cs*yf)
                 block = i//48
-                amount = damp[block]
+                d0 = damp[block]
+                d1 = damp[block+1] if block+1 < len(damp) else 0.0
+                amount = d0 + (d1 - d0) * ((i - block*48) * (1.0 / 48.0))
                 onset = attack_envelope[i] if commuted and i < len(force) else 1.0
                 value = (ys+yf)*amount*onset
                 if j >= 0:
@@ -296,7 +298,10 @@ def _add_coupled(out,lo,total,start,force,poles,residues,stereo,damp,sr):
                 at=start+i-lo
                 if at>=len(out): break
                 z*=poles[k,j]
-                a=damp[i//48]*(onset[i] if i<len(onset) else 1)
+                block=i//48
+                d0=damp[block]
+                d1=damp[block+1] if block+1<len(damp) else 0.0
+                a=(d0+(d1-d0)*((i-block*48)*(1.0/48.0)))*(onset[i] if i<len(onset) else 1)
                 value=z.imag*a
                 if at>=0:
                     out[at,0]+=value*stereo[k,0]
