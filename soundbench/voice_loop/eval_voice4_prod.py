@@ -1723,7 +1723,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--physics-name", default="baseline", help="Profile label (default: baseline)")
     p.add_argument("--manifest", type=Path, required=True, help="Path to frozen_eval_manifest.json")
     p.add_argument("--yardstick", type=Path, required=True, help="Path to human_cloud_yardstick.json")
-    p.add_argument("--real-features", type=Path, default=None, help="Path to real_singer_features.json")
+    p.add_argument("--real-features", "--features", dest="real_features", type=Path, default=None, help="Path to real_singer_features.json")
     p.add_argument("--data-dir", type=Path, default=None, help="Optional corpus data root to resolve rel_path")
     p.add_argument("--sunlit-cache-dir", type=Path, default=None, help="Optional cached Sunlit MIDI + band backing dir")
     p.add_argument("--compile-sunlit-midi", action="store_true", help="Compile Sunlit MIDIs via LilyPond if not cached")
