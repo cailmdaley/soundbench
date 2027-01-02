@@ -14,6 +14,7 @@ from pathlib import Path
 
 import numpy as np
 from numba import njit
+from scipy.fft import irfft as _irfft, rfft as _rfft
 from scipy.signal import lfilter
 
 from .mallorca_percussion import bordon_contact, contact, modal_signal, tambori_modes
@@ -90,13 +91,104 @@ def drum_modes(b, radius=.15):
     return tambori_modes({"body": body}, radius)
 
 
-@lru_cache(maxsize=8)
-def band_masks(n, sr=48000):
-    """Centers and amplitude masks of half-octave bands over an n-point transform."""
+@lru_cache(maxsize=16)
+def _band_masks_cached(n, sr=48000):
     hz = 88.4*2.0**(np.arange(16)/BANDS_PER_OCTAVE)
     f = np.maximum(np.fft.rfftfreq(n, 1/sr), 1)
     away = np.log2(f[None]/hz[:, None])*BANDS_PER_OCTAVE
-    return hz, np.where(np.abs(away) < 1, np.cos(np.pi/2*np.clip(away, -1, 1)), 0)
+    masks = np.where(np.abs(away) < 1, np.cos(np.pi/2*np.clip(away, -1, 1)), 0.0)
+    norms = np.sqrt(np.sum(masks**2, axis=1) / masks.shape[1])
+    bounds = []
+    for b in range(16):
+        nz = np.flatnonzero(masks[b])
+        bounds.append((int(nz[0]), int(nz[-1]) + 1) if len(nz) else (0, 0))
+    return hz, masks, norms, tuple(bounds)
+
+
+def band_masks(n, sr=48000):
+    """Centers and amplitude masks of half-octave bands over an n-point transform."""
+    hz, masks, _, _ = _band_masks_cached(int(n), int(sr))
+    return hz, masks
+
+
+@njit(cache=True)
+def _measured_modes(y, f, t60, amps, phases, bend, fall, bend_w, use_bend_w, bloom_depth, bloom_ms, atk, sr):
+    """Accumulate pitch-bent exponentially decaying modes directly into `y`."""
+    n = len(y)
+    ln1000 = math.log(1000.0)
+    inv_sr = 1.0 / sr
+    inv_fall = 1.0 / fall
+    nyq_lim = 0.48 * sr
+    max_k = 0
+    for m in range(len(f)):
+        if f[m] >= nyq_lim:
+            continue
+        k = int(math.ceil(1.6 * t60[m] * sr))
+        if k > max_k:
+            max_k = k
+    if max_k > n:
+        max_k = n
+    warp_delta = np.empty(max_k, dtype=np.float64)
+    fall_step = math.exp(-fall * inv_sr)
+    e_fall = 1.0
+    for i in range(max_k):
+        warp_delta[i] = bend * (1.0 - e_fall) * inv_fall
+        e_fall *= fall_step
+    has_bloom = bloom_depth > 0.0
+    if has_bloom:
+        bloom_env = np.empty(max_k, dtype=np.float64)
+        bloom_step = math.exp(-1000.0 / (bloom_ms * sr))
+        e_bloom = 1.0
+        for i in range(max_k):
+            bloom_env[i] = 1.0 - bloom_depth * e_bloom
+            e_bloom *= bloom_step
+    else:
+        bloom_env = np.empty(0, dtype=np.float64)
+    two_pi = 2.0 * math.pi
+    for m in range(len(f)):
+        hz = f[m]
+        if hz >= nyq_lim:
+            continue
+        k = int(math.ceil(1.6 * t60[m] * sr))
+        if k > n:
+            k = n
+        a = amps[m]
+        ph = phases[m]
+        dec_step = math.exp(-ln1000 / (t60[m] * sr))
+        env = a
+        w_hz = two_pi * hz
+        bw = bend_w[m] if use_bend_w else 1.0
+        if has_bloom and m > 0:
+            for i in range(k):
+                phase_t = i * inv_sr + bw * warp_delta[i]
+                y[i] += env * bloom_env[i] * math.cos(w_hz * phase_t + ph)
+                env *= dec_step
+        else:
+            for i in range(k):
+                phase_t = i * inv_sr + bw * warp_delta[i]
+                y[i] += env * math.cos(w_hz * phase_t + ph)
+                env *= dec_step
+    ramp = atk if n > atk else n
+    inv_atk = 1.0 / atk
+    for i in range(ramp):
+        y[i] *= i * inv_atk
+
+
+@njit(cache=True)
+def _add_noise_band(y, burst, scale, share, fast_ms, slow_ms, sr):
+    """Accumulate one half-octave filtered noise burst with two-exponential envelope."""
+    n = len(burst)
+    r_fast = math.exp(-1000.0 / (fast_ms * sr))
+    r_slow = math.exp(-1000.0 / (slow_ms * sr))
+    ef = 1.0 - share
+    es = share
+    for i in range(n):
+        s = ef + es
+        if s < 1e-28:
+            break
+        y[i] += burst[i] * math.sqrt(s) * scale
+        ef *= r_fast
+        es *= r_slow
 
 
 def measured_stroke(m, strength, n, sr, rng, tune=1.0):
@@ -112,37 +204,40 @@ def measured_stroke(m, strength, n, sr, rng, tune=1.0):
     dense high modes. `tune` scales every mode.
     """
     s = 20*math.log10(max(strength, 1e-4))
-    t = np.arange(n)/sr
-    f, t60 = np.asarray(m["modes_hz"], float)*tune, np.asarray(m["modes_t60"], float)
+    f = np.asarray(m["modes_hz"], dtype=np.float64) * tune
+    t60 = np.asarray(m["modes_t60"], dtype=np.float64)
     bend_ms = m.get("bend_ms")
-    fall = 1e3/float(bend_ms) if bend_ms is not None else 2*math.log(1000)/t60[np.argmin(f)]
+    fall = 1e3 / float(bend_ms) if bend_ms is not None else 2 * math.log(1000) / t60[np.argmin(f)]
     bend = (2**(m["bend_cents"]/1200)-1)*min(strength, 1.5)**2
-    warp_delta = bend*(1-np.exp(-fall*t))/fall
-    bend_w = np.asarray(m["modes_bend_w"], float) if "modes_bend_w" in m else None
+    use_bend_w = "modes_bend_w" in m
+    bend_w = np.asarray(m["modes_bend_w"], dtype=np.float64) if use_bend_w else np.empty(0, dtype=np.float64)
     bloom_depth = float(m.get("bloom_depth", 0.0))
     bloom_ms = max(float(m.get("bloom_ms", 18.0)), 0.5)
-    bloom_env = (1.0 - bloom_depth*np.exp(-1e3*t/bloom_ms)) if bloom_depth > 0.0 else None
-    db = np.asarray(m["modes_db"], float)+np.asarray(m["modes_growth"], float)*s+rng.normal(0, m["scatter_db"], len(f))
-    y = np.zeros(n)
-    for idx, (hz, ring, a, phase) in enumerate(zip(f, t60, 10**(db/20), m["modes_phase"])):
-        if hz >= 0.48*sr:
-            continue
-        k = min(n, math.ceil(1.6*ring*sr))
-        phase_t = t[:k] + (bend_w[idx]*warp_delta[:k] if bend_w is not None else warp_delta[:k])
-        env = a*np.exp(-math.log(1000)/ring*t[:k])
-        if bloom_env is not None and idx > 0:
-            env = env*bloom_env[:k]
-        y[:k] += env*np.cos(2*np.pi*hz*phase_t+phase)
-    atk = max(1, round(float(m.get("attack_ms", 2.0))*sr/1000.0))
-    y[:min(n, atk)] *= np.arange(min(n, atk))/atk
+    atk = max(1, round(float(m.get("attack_ms", 2.0)) * sr / 1000.0))
+    db = np.asarray(m["modes_db"], dtype=np.float64)+np.asarray(m["modes_growth"], dtype=np.float64)*s+rng.normal(0, m["scatter_db"], len(f))
+    amps = 10.0**(db/20.0)
+    phases = np.asarray(m["modes_phase"], dtype=np.float64)
+    y = np.zeros(n, dtype=np.float64)
+    _measured_modes(y, f, t60, amps, phases, float(bend), float(fall), bend_w, use_bend_w, bloom_depth, bloom_ms, int(atk), float(sr))
     size = min(n, sr)
-    _, masks = band_masks(size, sr)
-    noise = np.fft.rfft(rng.normal(size=size))
-    for mask, a, growth, fast, slow, share in zip(masks, m["bands_db"], m["bands_growth"], m["bands_fast_ms"], m["bands_slow_ms"], m["bands_slow_share"]):
-        burst = np.fft.irfft(noise*mask, size)
-        burst /= math.sqrt((mask**2).sum()/len(mask))
-        shape = (1-share)*np.exp(-1e3*t[:size]/fast)+share*np.exp(-1e3*t[:size]/slow)
-        y[:size] += burst*np.sqrt(shape)*10**((a+growth*s)/20)
+    _, masks, norms, bounds = _band_masks_cached(size, sr)
+    noise = _rfft(rng.normal(size=size))
+    spec_buf = np.zeros(len(noise), dtype=np.complex128)
+    prev_lo, prev_hi = 0, 0
+    for b_idx, (a, growth, fast, slow, share) in enumerate(zip(
+        m["bands_db"], m["bands_growth"], m["bands_fast_ms"], m["bands_slow_ms"], m["bands_slow_share"]
+    )):
+        lo, hi = bounds[b_idx]
+        if prev_hi > prev_lo:
+            spec_buf[prev_lo:prev_hi] = 0.0
+        if hi <= lo:
+            prev_lo, prev_hi = 0, 0
+            continue
+        spec_buf[lo:hi] = noise[lo:hi] * masks[b_idx, lo:hi]
+        prev_lo, prev_hi = lo, hi
+        burst = _irfft(spec_buf, n=size)
+        scale = (10.0**((a + growth * s) / 20.0)) / norms[b_idx]
+        _add_noise_band(y, burst, scale, float(share), float(fast), float(slow), float(sr))
     return y
 
 
@@ -240,29 +335,129 @@ def _cascade(z, coupling, is_hat):
         z[j+1] = b*math.sqrt(1+transfer/eb) if eb > 1e-30 else complex(math.sqrt(transfer), 0)
 
 
+@njit(cache=True, inline="always")
+def _cascade_ri(zr, zi, coupling, is_hat):
+    """Split real/imag phase-preserving upward transfer for allocation-free plate stepping."""
+    m = len(zr)
+    half = m // 2
+    c_scale = coupling * 0.02
+    for j in range(m - 1):
+        if is_hat and j == half - 1:
+            continue
+        ar, ai = zr[j], zi[j]
+        ea = ar * ar + ai * ai
+        if ea == 0.0:
+            continue
+        x = 8.0 * math.sqrt(ea)
+        if x < 1e-4:
+            th = x - (x * x * x) * (1.0 / 3.0)
+        elif x > 20.0:
+            th = 1.0
+        else:
+            th = math.tanh(x)
+        fraction = c_scale * th
+        transfer = fraction * ea
+        sa = math.sqrt(1.0 - fraction)
+        zr[j] = ar * sa
+        zi[j] = ai * sa
+        br, bi = zr[j + 1], zi[j + 1]
+        eb = br * br + bi * bi
+        if eb > 1e-30:
+            sb = math.sqrt(1.0 + transfer / eb)
+            zr[j + 1] = br * sb
+            zi[j + 1] = bi * sb
+        else:
+            zr[j + 1] = math.sqrt(transfer)
+            zi[j + 1] = 0.0
+
+
 @njit(cache=True)
 def _plate(force, poles, weights, coupling, closure, closed_rate, is_hat):
     """Contracting poles and phase-preserving upward power transfer are passive."""
-    z = np.zeros(len(poles), np.complex128)
-    y = np.zeros(len(force))
-    half = len(poles)//2
-    nonzero = np.flatnonzero(force)
-    last_force = nonzero[-1] if len(nonzero) else -1
-    for i in range(len(force)):
-        close = closure[i]
-        damp = math.exp(-closed_rate*close*close) if is_hat else 1.
-        z = z*poles*damp + force[i]*weights
+    m = len(poles)
+    n = len(force)
+    pr = np.empty(m, dtype=np.float64)
+    pi = np.empty(m, dtype=np.float64)
+    for j in range(m):
+        pr[j] = poles[j].real
+        pi[j] = poles[j].imag
+    zr = np.zeros(m, dtype=np.float64)
+    zi = np.zeros(m, dtype=np.float64)
+    y = np.zeros(n, dtype=np.float64)
+    half = m // 2
+    last_force = -1
+    for i in range(n):
+        if force[i] != 0.0:
+            last_force = i
+    stop_after = 2048 if last_force < 2048 else last_force
+    has_coupling = coupling > 0.0
+    prev_close = -1.0
+    damp = 1.0
+    co = 1.0
+    si = 0.0
+    for i in range(n):
+        fi = force[i]
+        if is_hat:
+            close = closure[i]
+            if close != prev_close:
+                prev_close = close
+                damp = math.exp(-closed_rate * close * close)
+                angle = 0.08 * close
+                co = math.cos(angle)
+                si = math.sin(angle)
+            if fi != 0.0:
+                for j in range(m):
+                    ar, ai = zr[j], zi[j]
+                    zr[j] = (ar * pr[j] - ai * pi[j]) * damp + fi * weights[j]
+                    zi[j] = (ar * pi[j] + ai * pr[j]) * damp
+            else:
+                for j in range(m):
+                    ar, ai = zr[j], zi[j]
+                    zr[j] = (ar * pr[j] - ai * pi[j]) * damp
+                    zi[j] = (ar * pi[j] + ai * pr[j]) * damp
+        else:
+            if fi != 0.0:
+                for j in range(m):
+                    ar, ai = zr[j], zi[j]
+                    zr[j] = ar * pr[j] - ai * pi[j] + fi * weights[j]
+                    zi[j] = ar * pi[j] + ai * pr[j]
+            else:
+                for j in range(m):
+                    ar, ai = zr[j], zi[j]
+                    zr[j] = ar * pr[j] - ai * pi[j]
+                    zi[j] = ar * pi[j] + ai * pr[j]
         # Transfer power upward within each plate, preserving recipient phase.
         # This is an energy-envelope approximation, not von Karman forces.
-        _cascade(z, coupling, is_hat)
-        if is_hat:
-            angle = .08*close
-            co, si = math.cos(angle), math.sin(angle)
+        if has_coupling:
+            _cascade_ri(zr, zi, coupling, is_hat)
+        acc = 0.0
+        max_e = 0.0
+        if is_hat and si != 0.0:
             for j in range(half):
-                a, b = z[j], z[j+half]
-                z[j], z[j+half] = co*a-si*b, si*a+co*b
-        y[i] = np.sum(z.real*weights)
-        if i > max(2048, last_force) and np.max(np.abs(z)) < 1e-11:
+                ar, ai = zr[j], zi[j]
+                br, bi = zr[j + half], zi[j + half]
+                nar = co * ar - si * br
+                nai = co * ai - si * bi
+                nbr = si * ar + co * br
+                nbi = si * ai + co * bi
+                zr[j], zi[j] = nar, nai
+                zr[j + half], zi[j + half] = nbr, nbi
+                acc += nar * weights[j] + nbr * weights[j + half]
+                e1 = nar * nar + nai * nai
+                e2 = nbr * nbr + nbi * nbi
+                if e1 > max_e:
+                    max_e = e1
+                if e2 > max_e:
+                    max_e = e2
+        else:
+            for j in range(m):
+                ar, ai = zr[j], zi[j]
+                acc += ar * weights[j]
+                e1 = ar * ar + ai * ai
+                if e1 > max_e:
+                    max_e = e1
+        y[i] = acc
+        if i > stop_after and max_e < 1e-22:
             break
     return y
 
@@ -276,17 +471,26 @@ def _cymbal(row, c, rng, pedal):
     v = row["velocity"]/127
     force = contact(n, sr, .3 if p == 53 else .8)
     if p != 53:
-        force = force + lfilter([1, -1], [1, -.25], rng.normal(size=n))*contact(n, sr, 1.8)*.5
+        noise = rng.normal(size=n)
+        pulse = contact(n, sr, 1.8)
+        k = min(n, math.ceil(max(2.0, 1.8 * sr / 1000.0) + 0.5))
+        force[:k] += lfilter([1, -1], [1, -.25], noise[:k]) * pulse[:k] * .5
     if p == 53:
         w *= np.exp(-((f-2300)/1800)**2)
     closure = np.full(n, row.get("pedal", {42: 1., 44: 1., 46: 0., 63: .5}.get(p, 0.)))
     if kind == "hat":
+        has_change = False
+        base_val = closure[0]
         for time, value in pedal:
             if time >= row["time"]:
-                closure[max(0, round((time-row["time"])*sr)):] = value
-        # Contact release is smoothed over 2 ms to avoid waveform steps.
-        a = math.exp(-1/(.002*sr))
-        closure = lfilter([1-a], [1, -a], closure, zi=[closure[0]*a])[0]
+                idx = max(0, round((time-row["time"])*sr))
+                if idx < n and value != base_val:
+                    has_change = True
+                closure[idx:] = value
+        if has_change:
+            # Contact release is smoothed over 2 ms to avoid waveform steps.
+            a = math.exp(-1/(.002*sr))
+            closure = lfilter([1-a], [1, -a], closure, zi=[closure[0]*a])[0]
     poles = np.exp(-math.log(1000)/(t*sr)+2j*np.pi*f/sr)
     y = _plate(force*v**1.4, poles, w, b["coupling"], closure, math.log(1000)/(b["closed_t60"]*sr), kind == "hat")
     # Intermittent two-plate rattle is tied to contact and plate vibration.

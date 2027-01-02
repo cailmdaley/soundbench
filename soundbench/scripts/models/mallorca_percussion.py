@@ -95,15 +95,65 @@ def load_config(model, path=None):
     return c
 
 
+@njit(cache=True)
+def _modal_signal_numba(force, frequencies, times, weights, sr):
+    """Exact sampled damped-mode impulse responses, with early stop past decay."""
+    n = len(force)
+    out = np.zeros(n, dtype=np.float64)
+    if n == 0 or len(frequencies) == 0:
+        return out
+    first_nz = n
+    last_nz = -1
+    for i in range(n):
+        if force[i] != 0.0:
+            if first_nz == n:
+                first_nz = i
+            last_nz = i
+    if last_nz < 0:
+        return out
+    ln1000 = math.log(1000.0)
+    two_pi_inv_sr = 2.0 * math.pi / sr
+    drive_end = last_nz + 2
+    if drive_end > n:
+        drive_end = n
+    for m in range(len(frequencies)):
+        wt = weights[m]
+        if wt == 0.0:
+            continue
+        r = math.exp(-ln1000 / (times[m] * sr))
+        w = two_pi_inv_sr * frequencies[m]
+        rc = r * math.cos(w)
+        a1 = 2.0 * rc
+        a2 = r * r
+        y1 = 0.0
+        y2 = 0.0
+        x1 = 0.0
+        for i in range(first_nz, drive_end):
+            x0 = force[i]
+            y0 = x0 - rc * x1 + a1 * y1 - a2 * y2
+            out[i] += wt * y0
+            x1 = x0
+            y2 = y1
+            y1 = y0
+        for i in range(drive_end, n):
+            y0 = a1 * y1 - a2 * y2
+            out[i] += wt * y0
+            y2 = y1
+            y1 = y0
+            if (i & 255) == 0 and abs(y1) + abs(y2) < 1e-14:
+                break
+    return out
+
+
 def modal_signal(force, frequencies, times, weights, sr=48000):
     """Exact sampled damped-mode impulse responses, with a finite contact pulse."""
-    out = np.zeros(len(force))
-    for f, t60, weight in zip(frequencies, times, weights):
-        r = math.exp(-math.log(1000) / (t60 * sr))
-        w = 2 * math.pi * f / sr
-        # Each mode's first velocity-response sample has the same force scale.
-        out += weight * lfilter([1, -r * math.cos(w)], [1, -2*r*math.cos(w), r*r], force)
-    return out
+    return _modal_signal_numba(
+        np.ascontiguousarray(force, dtype=np.float64),
+        np.ascontiguousarray(frequencies, dtype=np.float64),
+        np.ascontiguousarray(times, dtype=np.float64),
+        np.ascontiguousarray(weights, dtype=np.float64),
+        float(sr),
+    )
 
 
 def contact(n, sr, width_ms):
@@ -277,49 +327,69 @@ def _friction_junction(held, hand, normal, sr, mass, stiffness, damping, volume,
     samples the hand lets go and the head's velocity is damped with `release`.
     """
     vv, vq, response = _mechanical_stepper(mass, stiffness, damping, sr, drive)
-    admittance = drive @ response
-    n, nm = len(hand), len(volume)
-    q, v = np.zeros(nm), np.zeros(nm)
-    y, slipping = np.zeros(n), np.zeros(n)
+    admittance = 0.0
+    nm = len(volume)
+    for r in range(nm):
+        admittance += drive[r] * response[r]
+    inv_adm = 1.0 / admittance
+    n = len(hand)
+    q = np.zeros(nm, dtype=np.float64)
+    v = np.zeros(nm, dtype=np.float64)
+    free = np.empty(nm, dtype=np.float64)
+    y = np.zeros(n, dtype=np.float64)
+    slipping = np.zeros(n, dtype=np.float64)
+    inv_2sr = 0.5 / sr
+    rel_decay = math.exp(-1.0 / (release * sr))
     stuck = True
     for i in range(n):
         p = normal[i]
-        free = vv @ v + vq @ q
-        force = 0.
+        drive_free = 0.0
+        for r in range(nm):
+            acc = 0.0
+            for c in range(nm):
+                acc += vv[r, c] * v[c] + vq[r, c] * q[c]
+            free[r] = acc
+            drive_free += drive[r] * acc
+        force = 0.0
         if i < held and p > 1e-8:
             # Roughness never turns friction negative.
-            grip = max(0., 1+roughness*randoms[i])
-            relative = hand[i]-drive @ free
-            needed = relative/admittance
-            if stuck and abs(needed) <= mu_s*p*grip:
+            grip = 1.0 + roughness * randoms[i]
+            if grip < 0.0:
+                grip = 0.0
+            relative = hand[i] - drive_free
+            needed = relative * inv_adm
+            pg = p * grip
+            if stuck and abs(needed) <= mu_s * pg:
                 force = needed
             else:
                 # The junction line meets the friction curve where the cane
                 # slides. Without a sliding root the bisection collapses to
                 # zero relative velocity and the hand grips the cane again.
-                s = 1. if relative > 0 else -1.
-                hi = abs(relative)
-                lo = 0.
+                s = 1.0 if relative > 0.0 else -1.0
+                abs_rel = abs(relative)
+                hi = abs_rel
+                lo = 0.0
                 for _ in range(40):
-                    mid = .5*(lo+hi)
-                    if (abs(relative)-mid)/admittance > p*grip*_friction(mid, mu_s, mu_d, vs):
+                    mid = 0.5 * (lo + hi)
+                    if (abs_rel - mid) * inv_adm > pg * _friction(mid, mu_s, mu_d, vs):
                         lo = mid
                     else:
                         hi = mid
-                force = s*(abs(relative)-hi)/admittance
+                force = s * (abs_rel - hi) * inv_adm
                 stuck = hi < 1e-6
                 slipping[i] = hi
         else:
             stuck = True
-        next_v = free + response*force
-        q += (v+next_v)/(2*sr)
-        a = (next_v-v)*sr
-        v = next_v
+        vol_acc = 0.0
+        for r in range(nm):
+            vr = v[r]
+            nv = free[r] + response[r] * force
+            q[r] += (vr + nv) * inv_2sr
+            vol_acc += volume[r] * (nv - vr)
+            v[r] = nv * rel_decay if i >= held else nv
         # Head and hole radiate their net volume acceleration;
         # millimetre-scale head motion maps to unit-order sample values.
-        y[i] = 1e-3*(volume*a).sum()
-        if i >= held:
-            v *= math.exp(-1/(release*sr))
+        y[i] = 1e-3 * sr * vol_acc
     return y, slipping
 
 
