@@ -493,13 +493,13 @@ def body_filters(edges,sr):
 def _body_add_band(noise, sos, gain, times, rms_band, decay_scale, noise_gain, warm, work_n, sr, result):
     """Filter one diffuse noise band through its 2nd-order bandpass SOS and accumulate its envelope."""
     n_knots = len(times)
-    # Skip filtering if every knot in this band is identically zero.
-    has_energy = False
+    if noise_gain == 0.0 or work_n <= 0:
+        return
+    max_rms = 0.0
     for k in range(n_knots):
-        if rms_band[k] != 0.0:
-            has_energy = True
-            break
-    if not has_energy or noise_gain == 0.0:
+        if rms_band[k] > max_rms:
+            max_rms = rms_band[k]
+    if max_rms <= 1e-10:
         return
     b00, b01, b02, a01, a02 = sos[0, 0], sos[0, 1], sos[0, 2], sos[0, 4], sos[0, 5]
     b10, b11, b12, a11, a12 = sos[1, 0], sos[1, 1], sos[1, 2], sos[1, 4], sos[1, 5]
@@ -515,9 +515,9 @@ def _body_add_band(noise, sos, gain, times, rms_band, decay_scale, noise_gain, w
     scale = gain * noise_gain
     dt = decay_scale / sr
     t0 = times[0]
-    t_last = times[n_knots - 1]
-    seg = 0
-    for i in range(work_n):
+    i = 0
+    env0 = rms_band[0] * scale
+    while i < work_n and i * dt <= t0:
         x = noise[warm + i]
         y0 = b00 * x + z00
         z00 = b01 * x - a01 * y0 + z01
@@ -525,16 +525,47 @@ def _body_add_band(noise, sos, gain, times, rms_band, decay_scale, noise_gain, w
         y1 = b10 * y0 + z10
         z10 = b11 * y0 - a11 * y1 + z11
         z11 = b12 * y0 - a12 * y1
-        tx = i * dt
-        if tx <= t0:
-            env = rms_band[0]
-        elif tx >= t_last:
-            env = rms_band[n_knots - 1]
-        else:
-            while seg + 1 < n_knots and tx >= times[seg + 1]:
-                seg += 1
-            env = rms_band[seg] + (tx - times[seg]) * (rms_band[seg + 1] - rms_band[seg]) / (times[seg + 1] - times[seg])
-        result[i] += y1 * (env * scale)
+        result[i] += y1 * env0
+        i += 1
+    for seg in range(n_knots - 1):
+        if i >= work_n:
+            break
+        t_a = times[seg]
+        t_b = times[seg + 1]
+        if i * dt >= t_b:
+            continue
+        end_i = int(math.ceil(t_b / dt))
+        if end_i > work_n:
+            end_i = work_n
+        while end_i > i and (end_i - 1) * dt >= t_b:
+            end_i -= 1
+        while end_i < work_n and end_i * dt < t_b:
+            end_i += 1
+        slope = (rms_band[seg + 1] - rms_band[seg]) * scale / (t_b - t_a)
+        env = rms_band[seg] * scale + (i * dt - t_a) * slope
+        d_env = dt * slope
+        for k in range(i, end_i):
+            x = noise[warm + k]
+            y0 = b00 * x + z00
+            z00 = b01 * x - a01 * y0 + z01
+            z01 = b02 * x - a02 * y0
+            y1 = b10 * y0 + z10
+            z10 = b11 * y0 - a11 * y1 + z11
+            z11 = b12 * y0 - a12 * y1
+            result[k] += y1 * env
+            env += d_env
+        i = end_i
+    if i < work_n:
+        env_last = rms_band[n_knots - 1] * scale
+        for k in range(i, work_n):
+            x = noise[warm + k]
+            y0 = b00 * x + z00
+            z00 = b01 * x - a01 * y0 + z01
+            z01 = b02 * x - a02 * y0
+            y1 = b10 * y0 + z10
+            z10 = b11 * y0 - a11 * y1 + z11
+            z11 = b12 * y0 - a12 * y1
+            result[k] += y1 * env_last
 
 
 @njit(cache=True, nogil=True)
@@ -634,9 +665,14 @@ def _body_audio_mono(pitch, velocity, seconds, config, start, frequencies, activ
         noise_buf = np.empty(need, dtype=np.float64)
     buf_view = noise_buf[:need]
     # Independent diffuse-radiation bands have fitted power, not fitted phase.
-    for band,(sos,gain) in enumerate(body_filters(tuple(data['band_edges']),sr)):
-        rng.standard_normal(size=need, out=buf_view)
-        _body_add_band(buf_view, sos, gain, times, rms[band], decay_scale, noise_gain, warm, work_n, sr, result)
+    filts = body_filters(tuple(data['band_edges']), sr)
+    last_band = len(filts) - 1
+    last_need = work_n + warm
+    for band, (sos, gain) in enumerate(filts):
+        draw_n = last_need if band == last_band else need
+        view = noise_buf[:draw_n]
+        rng.standard_normal(size=draw_n, out=view)
+        _body_add_band(view, sos, gain, times, rms[band], decay_scale, noise_gain, warm, work_n, sr, result)
     # Preserve the residual's exclusion of narrow sinusoidal carrier bands.
     # Without these notches, broad noise could bias apparent fundamental pitch.
     pad=sr
