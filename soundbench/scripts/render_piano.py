@@ -8,7 +8,7 @@ from pathlib import Path
 import time
 import mido
 import numpy as np
-from soundbench.scripts.models.piano import load_config, render
+from soundbench.scripts.models.piano import load_config, render, warm_kernels
 from soundbench.scripts.paths import preset_path
 from soundbench.scripts.render_common import (
     check_options, config_digest, extract_track_events, load_manifest,
@@ -32,7 +32,7 @@ def main():
     midi = mido.MidiFile(data["performed_midi"])
     seconds, digest = midi_end_seconds(midi, cfg["engine"]["tail_seconds"]), config_digest(path, options)
     warm = time.perf_counter()
-    render([{"time": 0, "off": 0.02, "pitch": 60, "velocity": 64}], 0.1, cfg)
+    warm_kernels()
     compile_seconds = time.perf_counter() - warm
     stems, elapsed, peak, count = {}, 0.0, 0.0, 0
     for job in data["jobs"]:

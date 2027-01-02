@@ -18,19 +18,24 @@ def coupled_poles(hz,count,cents,late_rate,prompt_rate):
     offsets=2*np.pi*hz*(2**((np.arange(count)-(count-1)/2)*cents/1200)-1)
     g=max(prompt_rate-late_rate,.2)
     reactive=0.0
+    b=np.ones(count)/np.sqrt(count)
+    bb=np.outer(b,b)
+    diag_off=1j*np.diag(offsets)
+    limit=2*np.pi*hz*.001
     for _ in range(80):
-        vals,vectors=np.linalg.eig(bridge_matrix(offsets,0,g+1j*reactive))
-        slow=int(np.argmax(vals.real)); fast=int(np.argmin(vals.real))
+        vals=np.linalg.eigvals(diag_off-(g+1j*reactive)*bb)
+        slow=int(np.argmax(vals.real))
         if -vals[slow].real<late_rate*.8: break
         # Reactive board loading can separate bright/dark frequencies without
         # forcing an unrealistically short bright-mode decay. Bound its shift.
-        if reactive<2*np.pi*hz*.001:
-            reactive=min(2*np.pi*hz*.001,max(.2,reactive*1.5))
+        if reactive<limit:
+            reactive=min(limit,max(.2,reactive*1.5))
         else:
             g*=1.5
+    vals,vectors=np.linalg.eig(diag_off-(g+1j*reactive)*bb)
+    slow=int(np.argmax(vals.real)); fast=int(np.argmin(vals.real))
     intrinsic=max(.005,late_rate+vals[slow].real)
     vals-=intrinsic
-    b=np.ones(count)/np.sqrt(count)
     return vals, {'admittance':g,'reactance':reactive,'intrinsic':intrinsic,'slow':slow,'fast':fast,'vectors':vectors,'radiation':b@vectors,'offsets':offsets}
 
 

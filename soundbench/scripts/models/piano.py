@@ -14,6 +14,7 @@ from pathlib import Path
 
 import numpy as np
 from numba import njit
+from scipy.fft import irfft as _irfft, rfft as _rfft
 from scipy.signal import butter, sosfilt, sosfreqz
 from .piano_bridge import coupled_poles, weight_initial_excitation
 from soundbench.scripts.paths import data_path, preset_path, read_preset
@@ -99,6 +100,8 @@ def read_data(path):
             p[k] = np.asarray(p[k], dtype=float)
             if not np.all(np.isfinite(p[k])) or np.any(p[k] < 0):
                 raise ValueError('invalid modal coefficients')
+    d['_pitches'] = np.array([p['pitch'] for p in d['profiles']], dtype=float)
+    d['_velocities'] = np.array(d['velocities'], dtype=float)
     return d
 
 
@@ -107,40 +110,62 @@ def read_auxiliary(path):
     data=json.loads(Path(path).read_text())
     if data['schema']!=1:
         raise ValueError('invalid piano auxiliary schema')
+    for p in data['profiles']:
+        for k, v in list(p.items()):
+            if isinstance(v, list):
+                p[k] = np.asarray(v, dtype=float)
+    if 'times' in data:
+        data['_times'] = np.asarray(data['times'], dtype=float)
+    data['_pitches'] = np.array([p['pitch'] for p in data['profiles']], dtype=float)
+    data['_velocities'] = np.array(data['velocities'], dtype=float)
     return data
 
 
 def interpolate(data, key, pitch, velocity, logarithmic=True):
-    profiles=data['profiles']; pitches=np.array([p['pitch'] for p in profiles])
+    profiles=data['profiles']
+    pitches=data.get('_pitches')
+    if pitches is None or len(pitches)!=len(profiles):
+        pitches=np.array([p['pitch'] for p in profiles],dtype=float)
     hi=int(np.clip(np.searchsorted(pitches,pitch),1,len(pitches)-1)); lo=hi-1
     u=float(np.clip((pitch-pitches[lo])/(pitches[hi]-pitches[lo]),0,1))
-    vs=np.array(data['velocities']); vh=int(np.clip(np.searchsorted(vs,velocity),1,len(vs)-1)); vl=vh-1
+    vs=data.get('_velocities')
+    if vs is None:
+        vs=np.array(data['velocities'],dtype=float)
+    vh=int(np.clip(np.searchsorted(vs,velocity),1,len(vs)-1)); vl=vh-1
     v=float(np.clip((velocity-vs[vl])/(vs[vh]-vs[vl]),0,1))
-    values=[]
-    for p in (profiles[lo],profiles[hi]):
-        a=np.asarray(p[key],float)
-        values.append(np.exp((1-v)*np.log(a[vl]+1e-12)+v*np.log(a[vh]+1e-12)) if logarithmic else (1-v)*a[vl]+v*a[vh])
-    return np.exp((1-u)*np.log(values[0]+1e-12)+u*np.log(values[1]+1e-12)) if logarithmic else (1-u)*values[0]+u*values[1]
+    a0=np.asarray(profiles[lo][key],float)
+    a1=np.asarray(profiles[hi][key],float)
+    if logarithmic:
+        v0=np.exp((1-v)*np.log(a0[vl]+1e-12)+v*np.log(a0[vh]+1e-12))
+        v1=np.exp((1-v)*np.log(a1[vl]+1e-12)+v*np.log(a1[vh]+1e-12))
+        return np.exp((1-u)*np.log(v0+1e-12)+u*np.log(v1+1e-12))
+    v0=(1-v)*a0[vl]+v*a0[vh]
+    v1=(1-v)*a1[vl]+v*a1[vh]
+    return (1-u)*v0+u*v1
 
 
 def coefficients(pitch, velocity, config, with_attack=False):
     if not 21 <= pitch <= 108 or not 1 <= velocity <= 127:
         raise ValueError('piano range is MIDI 21–108; note-on velocity is 1–127')
     d = config['data']; profiles = d['profiles']
-    pitches = np.array([p['pitch'] for p in profiles])
+    pitches = d.get('_pitches')
+    if pitches is None or len(pitches) != len(profiles):
+        pitches = np.array([p['pitch'] for p in profiles], dtype=float)
     right = int(np.clip(np.searchsorted(pitches, pitch), 1, len(pitches)-1))
     left = right-1
     weight = np.clip((pitch-pitches[left])/(pitches[right]-pitches[left]), 0, 1)
-    vs = np.array(d['velocities'])
+    vs = d.get('_velocities')
+    if vs is None:
+        vs = np.array(d['velocities'], dtype=float)
     hi = int(np.clip(np.searchsorted(vs, velocity), 1, len(vs)-1)); lo = hi-1
     blend = np.clip((velocity-vs[lo])/(vs[hi]-vs[lo]), 0, 1)
-    def interpolate(key):
+    p_left, p_right = profiles[left], profiles[right]
+    def _interp(key):
         # Log interpolation keeps rates/gains positive and velocity continuous.
-        values = []
-        for p in (profiles[left], profiles[right]):
-            values.append(np.exp((1-blend)*np.log(p[key][lo]+1e-12)+blend*np.log(p[key][hi]+1e-12)))
-        return np.exp((1-weight)*np.log(values[0]+1e-12)+weight*np.log(values[1]+1e-12))
-    b = math.exp((1-weight)*math.log(profiles[left]['B']+1e-8)+weight*math.log(profiles[right]['B']+1e-8))
+        v0 = np.exp((1-blend)*np.log(p_left[key][lo]+1e-12)+blend*np.log(p_left[key][hi]+1e-12))
+        v1 = np.exp((1-blend)*np.log(p_right[key][lo]+1e-12)+blend*np.log(p_right[key][hi]+1e-12))
+        return np.exp((1-weight)*np.log(v0+1e-12)+weight*np.log(v1+1e-12))
+    b = math.exp((1-weight)*math.log(p_left['B']+1e-8)+weight*math.log(p_right['B']+1e-8))
     # The library plays equal temperament at the first partial. The samples'
     # stretch/tuning is measured, but is not silently imposed on scored notes.
     adjustment = config.get('adjustments', {})
@@ -149,7 +174,7 @@ def coefficients(pitch, velocity, config, with_attack=False):
     f0 = 440*2**((pitch-69)/12 + cents/1200)
     k = np.arange(1, d['modes']+1)
     frequencies = f0*k*np.sqrt((1+b*k*k)/(1+b))
-    amp_s, amp_f = interpolate('slow_amp'), interpolate('fast_amp')
+    amp_s, amp_f = _interp('slow_amp'), _interp('fast_amp')
     # SFZ uses amp_veltrack=73. Apply that continuous MIDI gain to fitted raw
     # sample gains, without the source map's hard layer transitions.
     gain = (velocity/127)**1.46
@@ -157,9 +182,9 @@ def coefficients(pitch, velocity, config, with_attack=False):
         gain *= velocity/vs[0]
     shape = brightness_adjustment(frequencies, velocity, config)
     result = (frequencies, amp_s*gain*shape, amp_f*gain*shape,
-              interpolate('slow_rate')*rate_adjustment(frequencies, config, 'late'),
-              interpolate('fast_rate')*rate_adjustment(frequencies, config, 'prompt'), interpolate('stereo'), b)
-    return (*result, interpolate('attack_amp')*gain*shape*adjustment.get('attack_gain', 1)) if with_attack else result
+              _interp('slow_rate')*rate_adjustment(frequencies, config, 'late'),
+              _interp('fast_rate')*rate_adjustment(frequencies, config, 'prompt'), _interp('stereo'), b)
+    return (*result, _interp('attack_amp')*gain*shape*adjustment.get('attack_gain', 1)) if with_attack else result
 
 
 @njit(cache=True)
@@ -207,56 +232,157 @@ def controller_curve(events, seconds, control, default=0):
 def _add_modes(out, lo, total, start, force, freq, slow_amp, fast_amp, slow_rate, fast_rate,
                stereo, damp, sr, detune, count_strings, commuted):
     """Add a note's modes to `out`, the samples [lo, lo+len(out)) of a `total`-sample render."""
+    n_out = len(out)
     length = min(len(damp)*48, total-start)
+    i_end = min(length, lo + n_out - start)
+    if i_end <= 0:
+        return
+    n_force = len(force)
     attack_envelope = np.cumsum(force)
+    n_blocks = (i_end + 47) // 48
     for k in range(len(freq)):
         if freq[k] >= sr*.45 or slow_amp[k]+fast_amp[k] < 1e-7:
             continue
-        # The fitted radiated gain compensates the effective-load hammer's
-        # transfer, keeping the pulse causal without double-filtering the fit.
-        hr, hi = 0.0, 0.0
-        omega = 2*np.pi*freq[k]/sr
-        for j in range(len(force)):
-            hr += force[j]*math.cos(omega*j)
-            hi -= force[j]*math.sin(omega*j)
-        compensation = 1.0 if commuted else 1/max(math.sqrt(hr*hr+hi*hi), .025)
-        sign = 1.0 if math.sin((k+1)*np.pi*.117) >= 0 else -1.0
+        omega = 2.0*math.pi*freq[k]/sr
+        if commuted:
+            compensation = 1.0
+        else:
+            # The fitted radiated gain compensates the effective-load hammer's
+            # transfer, keeping the pulse causal without double-filtering the fit.
+            hr, hi = 0.0, 0.0
+            for j in range(n_force):
+                hr += force[j]*math.cos(omega*j)
+                hi -= force[j]*math.sin(omega*j)
+            compensation = 1.0/max(math.sqrt(hr*hr+hi*hi), 0.025)
+        sign = 1.0 if math.sin((k+1)*math.pi*0.117) >= 0.0 else -1.0
+        st0 = stereo[k, 0]
+        st1 = stereo[k, 1]
         # Prompt motion is the strongly radiating eigenmode. Aftersound is
         # split across the unison's weak eigenmodes; their frequencies beat.
         for s in range(count_strings):
             center = count_strings//2
             cents = (s-center)*detune
-            weight = 1.0 if count_strings == 1 else (.8 if s == center else .2/(count_strings-1))
-            w = omega*2**(cents/1200)
-            cs, sn = math.cos(w), math.sin(w)
-            rs = math.exp(-slow_rate[k]/sr)
-            rf = math.exp(-fast_rate[k]/sr)
-            xs, ys, xf, yf = 0.0, 0.0, 0.0, 0.0
+            weight = 1.0 if count_strings == 1 else (0.8 if s == center else 0.2/(count_strings-1))
             a_s = slow_amp[k]*weight*compensation*sign
             a_f = fast_amp[k]*compensation*sign if s == center else 0.0
-            for i in range(length):
-                j = start+i-lo
-                if j >= len(out):
-                    break
-                drive = (1.0 if i == 0 else 0.0) if commuted else (force[i] if i < len(force) else 0.0)
-                xs, ys = rs*(cs*xs-sn*ys)+a_s*drive, rs*(sn*xs+cs*ys)
-                xf, yf = rf*(cs*xf-sn*yf)+a_f*drive, rf*(sn*xf+cs*yf)
-                block = i//48
-                d0 = damp[block]
-                d1 = damp[block+1] if block+1 < len(damp) else 0.0
-                amount = d0 + (d1 - d0) * ((i - block*48) * (1.0 / 48.0))
-                onset = attack_envelope[i] if commuted and i < len(force) else 1.0
-                value = (ys+yf)*amount*onset
-                if j >= 0:
-                    out[j, 0] += value*stereo[k, 0]
-                    out[j, 1] += value*stereo[k, 1]
-                if i > len(force) and i % 480 == 0 and (abs(xs)+abs(ys)+abs(xf)+abs(yf))*amount < 1e-7:
-                    break
+            if a_s == 0.0 and a_f == 0.0:
+                continue
+            w = omega*2.0**(cents/1200.0)
+            cs, sn = math.cos(w), math.sin(w)
+            if a_s == 0.0:
+                rf = math.exp(-fast_rate[k]/sr)
+                rf_c, rf_s = rf*cs, rf*sn
+                xf, yf = 0.0, 0.0
+                for b in range(n_blocks):
+                    i0 = b * 48
+                    i1 = i0 + 48
+                    if i1 > i_end:
+                        i1 = i_end
+                    d0 = damp[b]
+                    d1 = damp[b + 1] if b + 1 < len(damp) else 0.0
+                    if b % 10 == 0 and i0 > n_force and (abs(xf)+abs(yf))*d0 < 1e-7:
+                        break
+                    dd = (d1 - d0) * (1.0 / 48.0)
+                    s0, s1 = d0 * st0, d0 * st1
+                    ds0, ds1 = dd * st0, dd * st1
+                    if commuted and i0 >= n_force:
+                        if start + i1 <= lo:
+                            for _ in range(i0, i1):
+                                nxf = rf_c*xf - rf_s*yf
+                                yf = rf_s*xf + rf_c*yf
+                                xf = nxf
+                        else:
+                            for i in range(i0, i1):
+                                nxf = rf_c*xf - rf_s*yf
+                                yf = rf_s*xf + rf_c*yf
+                                xf = nxf
+                                j = start + i - lo
+                                if j >= 0:
+                                    out[j, 0] += yf * s0
+                                    out[j, 1] += yf * s1
+                                s0 += ds0
+                                s1 += ds1
+                    else:
+                        for i in range(i0, i1):
+                            drive = (1.0 if i == 0 else 0.0) if commuted else (force[i] if i < n_force else 0.0)
+                            nxf = rf_c*xf - rf_s*yf + a_f*drive
+                            yf = rf_s*xf + rf_c*yf
+                            xf = nxf
+                            j = start + i - lo
+                            if j >= 0:
+                                onset = attack_envelope[i] if commuted and i < n_force else 1.0
+                                val = yf * onset
+                                out[j, 0] += val * s0
+                                out[j, 1] += val * s1
+                            s0 += ds0
+                            s1 += ds1
+            else:
+                rs = math.exp(-slow_rate[k]/sr)
+                rf = math.exp(-fast_rate[k]/sr)
+                rs_c, rs_s = rs*cs, rs*sn
+                rf_c, rf_s = rf*cs, rf*sn
+                xs, ys, xf, yf = 0.0, 0.0, 0.0, 0.0
+                for b in range(n_blocks):
+                    i0 = b * 48
+                    i1 = i0 + 48
+                    if i1 > i_end:
+                        i1 = i_end
+                    d0 = damp[b]
+                    d1 = damp[b + 1] if b + 1 < len(damp) else 0.0
+                    if b % 10 == 0 and i0 > n_force and (abs(xs)+abs(ys)+abs(xf)+abs(yf))*d0 < 1e-7:
+                        break
+                    dd = (d1 - d0) * (1.0 / 48.0)
+                    s0, s1 = d0 * st0, d0 * st1
+                    ds0, ds1 = dd * st0, dd * st1
+                    if commuted and i0 >= n_force:
+                        if start + i1 <= lo:
+                            for _ in range(i0, i1):
+                                nxs = rs_c*xs - rs_s*ys
+                                ys = rs_s*xs + rs_c*ys
+                                xs = nxs
+                                nxf = rf_c*xf - rf_s*yf
+                                yf = rf_s*xf + rf_c*yf
+                                xf = nxf
+                        else:
+                            for i in range(i0, i1):
+                                nxs = rs_c*xs - rs_s*ys
+                                ys = rs_s*xs + rs_c*ys
+                                xs = nxs
+                                nxf = rf_c*xf - rf_s*yf
+                                yf = rf_s*xf + rf_c*yf
+                                xf = nxf
+                                j = start + i - lo
+                                if j >= 0:
+                                    val = ys + yf
+                                    out[j, 0] += val * s0
+                                    out[j, 1] += val * s1
+                                s0 += ds0
+                                s1 += ds1
+                    else:
+                        for i in range(i0, i1):
+                            drive = (1.0 if i == 0 else 0.0) if commuted else (force[i] if i < n_force else 0.0)
+                            nxs = rs_c*xs - rs_s*ys + a_s*drive
+                            ys = rs_s*xs + rs_c*ys
+                            xs = nxs
+                            nxf = rf_c*xf - rf_s*yf + a_f*drive
+                            yf = rf_s*xf + rf_c*yf
+                            xf = nxf
+                            j = start + i - lo
+                            if j >= 0:
+                                onset = attack_envelope[i] if commuted and i < n_force else 1.0
+                                val = (ys + yf) * onset
+                                out[j, 0] += val * s0
+                                out[j, 1] += val * s1
+                            s0 += ds0
+                            s1 += ds1
 
 
 def coupled_coefficients(pitch,velocity,freq,config):
     data=config['coupled']
-    profiles=data['profiles']; ps=np.array([p['pitch'] for p in profiles])
+    profiles=data['profiles']
+    ps=data.get('_pitches')
+    if ps is None or len(ps)!=len(profiles):
+        ps=np.array([p['pitch'] for p in profiles],dtype=float)
     adjustment = config.get('adjustments', {})
     cents = adjustment.get('pitch_detune_cents', {}).get(str(pitch), float(np.interp(pitch,ps,[p['mistuning_cents'] for p in profiles])) * adjustment.get('detune_scale', 1))
     count=1 if pitch<31 else 2 if pitch<43 else 3
@@ -271,7 +397,7 @@ def coupled_coefficients(pitch,velocity,freq,config):
         if hz>10500: continue
         vals,info=coupled_poles(hz,count,cents,slow[k],prompt[k])
         n=len(vals)
-        sign=1 if math.sin((k+1)*np.pi*.117)>=0 else -1
+        sign=1 if math.sin((k+1)*math.pi*.117)>=0 else -1
         excitation = np.zeros(n, complex)
         excitation[info['slow']] = a_s[k]*gain*sign
         excitation[info['fast']] += a_f[k]*gain*sign
@@ -280,7 +406,7 @@ def coupled_coefficients(pitch,velocity,freq,config):
             excitation = weight_initial_excitation(info, excitation, weights)
         anchor = int(np.argmax(abs(excitation))) if adjustment.get('frequency_anchor', 'slow') == 'dominant' else info['slow']
         center_shift = vals[anchor].imag
-        poles[k,:n]=np.exp((vals+1j*(2*np.pi*hz-center_shift))/48000)
+        poles[k,:n]=np.exp((vals+1j*(2*math.pi*hz-center_shift))/48000)
         residues[k,:n] = excitation
     return poles,residues
 
@@ -288,25 +414,68 @@ def coupled_coefficients(pitch,velocity,freq,config):
 @njit(cache=True)
 def _add_coupled(out,lo,total,start,force,poles,residues,stereo,damp,sr):
     """Exact eigensolution of the passive reciprocal bridge string system, windowed as _add_modes."""
-    length=min(len(damp)*48,total-start)
-    onset=np.cumsum(force)
+    n_out = len(out)
+    length = min(len(damp)*48, total-start)
+    i_end = min(length, lo + n_out - start)
+    if i_end <= 0:
+        return
+    onset = np.cumsum(force)
+    n_on = len(onset)
+    n_blocks = (i_end + 47) // 48
     for k in range(len(poles)):
+        st0 = stereo[k, 0]
+        st1 = stereo[k, 1]
         for j in range(3):
-            if abs(residues[k,j])<1e-7: continue
-            z=residues[k,j]
-            for i in range(length):
-                at=start+i-lo
-                if at>=len(out): break
-                z*=poles[k,j]
-                block=i//48
-                d0=damp[block]
-                d1=damp[block+1] if block+1<len(damp) else 0.0
-                a=(d0+(d1-d0)*((i-block*48)*(1.0/48.0)))*(onset[i] if i<len(onset) else 1)
-                value=z.imag*a
-                if at>=0:
-                    out[at,0]+=value*stereo[k,0]
-                    out[at,1]+=value*stereo[k,1]
-                if i%480==0 and i>len(force) and abs(z)*a<1e-7: break
+            res = residues[k, j]
+            if abs(res) < 1e-7:
+                continue
+            pole = poles[k, j]
+            pr, pi = pole.real, pole.imag
+            # Compute exact 48-step block multiplier so spans stay bit-identical across workers.
+            p48 = pole ** 48
+            p48r, p48i = p48.real, p48.imag
+            br, bi = res.real, res.imag
+            for b in range(n_blocks):
+                i0 = b * 48
+                i1 = i0 + 48
+                if i1 > i_end:
+                    i1 = i_end
+                d0 = damp[b]
+                d1 = damp[b + 1] if b + 1 < len(damp) else 0.0
+                if b % 10 == 0 and i0 > n_on:
+                    if math.hypot(br, bi) * d0 < 1e-7:
+                        break
+                if start + i1 > lo:
+                    zr, zi = br, bi
+                    dd = (d1 - d0) * (1.0 / 48.0)
+                    s0, s1 = d0 * st0, d0 * st1
+                    ds0, ds1 = dd * st0, dd * st1
+                    if i0 >= n_on:
+                        for i in range(i0, i1):
+                            nzr = zr * pr - zi * pi
+                            zi = zr * pi + zi * pr
+                            zr = nzr
+                            at = start + i - lo
+                            if at >= 0:
+                                out[at, 0] += zi * s0
+                                out[at, 1] += zi * s1
+                            s0 += ds0
+                            s1 += ds1
+                    else:
+                        for i in range(i0, i1):
+                            nzr = zr * pr - zi * pi
+                            zi = zr * pi + zi * pr
+                            zr = nzr
+                            at = start + i - lo
+                            if at >= 0:
+                                val = zi * (onset[i] if i < n_on else 1.0)
+                                out[at, 0] += val * s0
+                                out[at, 1] += val * s1
+                            s0 += ds0
+                            s1 += ds1
+                nbr = br * p48r - bi * p48i
+                bi = br * p48i + bi * p48r
+                br = nbr
 
 
 @lru_cache(maxsize=8)
@@ -319,70 +488,288 @@ def body_filters(edges,sr):
     return result
 
 
-def body_audio(pitch,velocity,seconds,config,start,frequencies):
+@njit(cache=True)
+def _body_add_band(noise, sos, gain, times, rms_band, decay_scale, noise_gain, warm, work_n, sr, result):
+    """Filter one diffuse noise band through its 2nd-order bandpass SOS and accumulate its envelope."""
+    n_knots = len(times)
+    # Skip filtering if every knot in this band is identically zero.
+    has_energy = False
+    for k in range(n_knots):
+        if rms_band[k] != 0.0:
+            has_energy = True
+            break
+    if not has_energy or noise_gain == 0.0:
+        return
+    b00, b01, b02, a01, a02 = sos[0, 0], sos[0, 1], sos[0, 2], sos[0, 4], sos[0, 5]
+    b10, b11, b12, a11, a12 = sos[1, 0], sos[1, 1], sos[1, 2], sos[1, 4], sos[1, 5]
+    z00 = z01 = z10 = z11 = 0.0
+    for i in range(warm):
+        x = noise[i]
+        y0 = b00 * x + z00
+        z00 = b01 * x - a01 * y0 + z01
+        z01 = b02 * x - a02 * y0
+        y1 = b10 * y0 + z10
+        z10 = b11 * y0 - a11 * y1 + z11
+        z11 = b12 * y0 - a12 * y1
+    scale = gain * noise_gain
+    dt = decay_scale / sr
+    t0 = times[0]
+    t_last = times[n_knots - 1]
+    seg = 0
+    for i in range(work_n):
+        x = noise[warm + i]
+        y0 = b00 * x + z00
+        z00 = b01 * x - a01 * y0 + z01
+        z01 = b02 * x - a02 * y0
+        y1 = b10 * y0 + z10
+        z10 = b11 * y0 - a11 * y1 + z11
+        z11 = b12 * y0 - a12 * y1
+        tx = i * dt
+        if tx <= t0:
+            env = rms_band[0]
+        elif tx >= t_last:
+            env = rms_band[n_knots - 1]
+        else:
+            while seg + 1 < n_knots and tx >= times[seg + 1]:
+                seg += 1
+            env = rms_band[seg] + (tx - times[seg]) * (rms_band[seg + 1] - rms_band[seg]) / (times[seg + 1] - times[seg])
+        result[i] += y1 * (env * scale)
+
+
+@njit(cache=True)
+def _apply_body_notches(spectrum, frequencies, fft_n, sr):
+    """Apply smooth raised-cosine notches around pitched string carriers."""
+    n_spec = len(spectrum)
+    inv_df = fft_n / sr
+    df = sr / fft_n
+    for m in range(len(frequencies)):
+        hz = frequencies[m]
+        if hz > 10500.0:
+            break
+        width = 3.0 if hz * 0.0025 < 3.0 else hz * 0.0025
+        lo = int(math.ceil((hz - 2.0 * width) * inv_df))
+        if lo < 0:
+            lo = 0
+        hi = int(math.floor((hz + 2.0 * width) * inv_df)) + 1
+        if hi > n_spec:
+            hi = n_spec
+        inv_w = 1.0 / width
+        for k in range(lo, hi):
+            dist = abs(k * df - hz)
+            w = (2.0 * width - dist) * inv_w
+            if w < 0.0:
+                w = 0.0
+            elif w > 1.0:
+                w = 1.0
+            spectrum[k] *= 0.5 + 0.5 * math.cos(math.pi * w)
+
+
+@njit(cache=True)
+def _finish_body_mono(result, work_n, n, times, power_knots, peak_env, decay_scale, noise_gain,
+                      hz, tau, sine, cosine, gain, sr):
+    """Suppress projection tails, add fitted low-body knock, ramp onset, and scale."""
+    n_knots = len(times)
+    dt = decay_scale / sr
+    t0 = times[0]
+    t_last = times[n_knots - 1]
+    denom = peak_env * 1e-3
+    if denom < 1e-15:
+        denom = 1e-15
+    inv_denom = 1.0 / denom
+    w = 2.0 * math.pi * hz / sr
+    cs, sn = math.cos(w), math.sin(w)
+    r = math.exp(-1.0 / (tau * sr))
+    rc, rs = r * cs, r * sn
+    # Knock oscillator starts at (cos=1, sin=0) for i=0.
+    kc, ks = 1.0, 0.0
+    ramp_n = int(0.003 * sr)
+    inv_ramp = 1.0 / (0.003 * sr)
+    fade_start = n - min(n, 4800)
+    fade_len = n - fade_start
+    seg = 0
+    for i in range(work_n):
+        tx = i * dt
+        if tx <= t0:
+            pe = power_knots[0]
+        elif tx >= t_last:
+            pe = power_knots[n_knots - 1]
+        else:
+            while seg + 1 < n_knots and tx >= times[seg + 1]:
+                seg += 1
+            pe = power_knots[seg] + (tx - times[seg]) * (power_knots[seg + 1] - power_knots[seg]) / (times[seg + 1] - times[seg])
+        gate = pe * noise_gain * inv_denom
+        if gate > 1.0:
+            gate = 1.0
+        elif gate < 0.0:
+            gate = 0.0
+        val = result[i] * gate + (sine * ks + cosine * kc)
+        nkc = kc * rc - ks * rs
+        ks = kc * rs + ks * rc
+        kc = nkc
+        if i < ramp_n:
+            val *= i * inv_ramp
+        if fade_len > 1 and i >= fade_start:
+            val *= (n - 1 - i) / (fade_len - 1)
+        result[i] = val * gain
+
+
+def _body_audio_mono(pitch, velocity, seconds, config, start, frequencies, active_n=None, noise_buf=None):
     data=config['body']; sr=config['engine']['sample_rate']
     rms=interpolate(data,'rms',pitch,velocity)
     settings = config['body_settings']
     noise_gain = settings.get('noise_gain', 1)
     decay_scale = settings.get('decay_scale', 1)
     n=round(seconds*sr)
-    if n<=0: return np.zeros((0,2))
+    if n<=0: return np.zeros(0)
+    work_n = n if active_n is None or active_n + sr // 2 >= n - 4800 else min(n, active_n + sr // 2)
     warm=sr//2
     rng=np.random.default_rng(config['engine']['seed']+start*131+pitch*127)
-    t=np.arange(n)/sr
-    result=np.zeros(n)
+    times = data.get('_times')
+    if times is None:
+        times = np.asarray(data['times'], dtype=float)
+    result=np.zeros(work_n)
+    need = n + warm
+    if noise_buf is None or len(noise_buf) < need:
+        noise_buf = np.empty(need, dtype=np.float64)
+    buf_view = noise_buf[:need]
     # Independent diffuse-radiation bands have fitted power, not fitted phase.
     for band,(sos,gain) in enumerate(body_filters(tuple(data['band_edges']),sr)):
-        noise=rng.standard_normal(n+warm)
-        filtered=sosfilt(sos,noise)[warm:]*gain
-        envelope=np.interp(t*decay_scale,data['times'],rms[band])*noise_gain
-        result+=filtered*envelope
+        rng.standard_normal(size=need, out=buf_view)
+        _body_add_band(buf_view, sos, gain, times, rms[band], decay_scale, noise_gain, warm, work_n, sr, result)
     # Preserve the residual's exclusion of narrow sinusoidal carrier bands.
     # Without these notches, broad noise could bias apparent fundamental pitch.
     pad=sr
-    fft_n=n+2*pad
-    spectrum=np.fft.rfft(np.pad(result,(pad,pad)))
-    for hz in frequencies:
-        if hz>10500: break
-        width=max(3,hz*.0025)
-        lo=max(0,int(np.ceil((hz-2*width)*fft_n/sr)))
-        hi=min(len(spectrum),int(np.floor((hz+2*width)*fft_n/sr))+1)
-        distance=abs(np.arange(lo,hi)*sr/fft_n-hz)
-        weight=np.clip((2*width-distance)/width,0,1)
-        spectrum[lo:hi]*=.5+.5*np.cos(np.pi*weight)
-    result=np.fft.irfft(spectrum,n=fft_n)[pad:pad+n]
+    fft_n=work_n+2*pad
+    padded = np.zeros(fft_n, dtype=np.float64)
+    padded[pad:pad+work_n] = result
+    spectrum=_rfft(padded, overwrite_x=True)
+    _apply_body_notches(spectrum, frequencies, fft_n, sr)
+    result=_irfft(spectrum, n=fft_n, overwrite_x=True)[pad:pad+work_n]
     # Carrier exclusions must not radiate after their fitted diffuse envelope
     # has vanished. Suppress projection tails only below -60 dB of peak RMS.
-    power_envelope=np.interp(t*decay_scale,data['times'],np.sqrt(np.sum(rms*rms,axis=0)))*noise_gain
-    result*=np.clip(power_envelope/max(power_envelope.max()*1e-3,1e-15),0,1)
+    power_knots = np.sqrt(np.sum(rms * rms, axis=0))
+    t_max = ((n - 1) / sr) * decay_scale
+    in_range = power_knots[times <= t_max]
+    peak_env = float(np.max(in_range)) if len(in_range) else float(power_knots[0])
+    peak_env = max(peak_env, float(np.interp(t_max, times, power_knots))) * noise_gain
     hz,tau,sine,cosine=interpolate(data,'knock',pitch,velocity,logarithmic=False)
-    result+=(sine*np.sin(2*np.pi*hz*t)+cosine*np.cos(2*np.pi*hz*t))*np.exp(-t/tau)
-    result*=np.minimum(t/.003,1)
-    fade=min(n,4800); result[-fade:]*=np.linspace(1,0,fade)
     gain=(velocity/127)**1.46*config['body_settings']['gain']
     if velocity<data['velocities'][0]: gain*=velocity/data['velocities'][0]
+    _finish_body_mono(result, work_n, n, times, power_knots, peak_env, decay_scale, noise_gain,
+                      float(hz), float(tau), float(sine), float(cosine), float(gain), sr)
+    return result
+
+
+def body_audio(pitch,velocity,seconds,config,start,frequencies):
+    mono = _body_audio_mono(pitch, velocity, seconds, config, start, frequencies)
     # Radiation is centred; the measured stereo partial gains carry the
     # pitched AB image. This avoids claiming fitted body spatial phase.
-    return np.repeat((result*gain)[:,None],2,axis=1)
+    return np.repeat(mono[:, None], 2, axis=1)
+
+
+@njit(cache=True)
+def _body_active_samples(size, t, off, pedal, sr):
+    """Sample count until damped body radiation falls below -140 dB."""
+    n_ped = len(pedal)
+    off_i = int(math.ceil((off - t) * sr))
+    if off_i < 0:
+        off_i = 0
+    if off_i >= size:
+        return size
+    coeff = (6.9078 / 1.3) / sr
+    cum = 0.0
+    for i in range(off_i, size):
+        bt = t + i / sr
+        if bt >= off:
+            idx = int(bt * 1000.0)
+            if idx >= n_ped:
+                idx = n_ped - 1
+            one_minus_p = 1.0 - pedal[idx]
+            cum += one_minus_p * one_minus_p * coeff
+            if cum >= 16.12:
+                return i + 1
+    return size
+
+
+@njit(cache=True)
+def _add_body_damped(out, lo, start, body_mono, size, t, off, pedal, sr, soft_gain):
+    """Add damped mono body radiation into stereo window [lo, lo+len(out))."""
+    n_out = len(out)
+    n_ped = len(pedal)
+    limit = min(size, len(body_mono))
+    end_i = min(limit, lo + n_out - start)
+    if end_i <= 0:
+        return
+    coeff = (6.9078 / 1.3) / sr
+    cum = 0.0
+    damp = 1.0
+    prev_cum = 0.0
+    for i in range(end_i):
+        bt = t + i / sr
+        if bt >= off:
+            idx = int(bt * 1000.0)
+            if idx >= n_ped:
+                idx = n_ped - 1
+            one_minus_p = 1.0 - pedal[idx]
+            if one_minus_p > 0.0:
+                cum += one_minus_p * one_minus_p * coeff
+                if cum != prev_cum:
+                    damp = math.exp(-cum)
+                    prev_cum = cum
+        at = start + i - lo
+        if at >= 0:
+            v = body_mono[i] * damp * soft_gain
+            out[at, 0] += v
+            out[at, 1] += v
 
 
 @njit(cache=True)
 def _sympathetic(audio, pedal, gain, sr):
     """Small causal chromatic resonator bank driven by bridge-output proxy."""
-    x = (audio[:, 0]+audio[:, 1])*.5
+    n = len(audio)
+    if n == 0:
+        return
+    x = np.empty(n, dtype=np.float64)
+    for i in range(n):
+        x[i] = (audio[i, 0] + audio[i, 1]) * 0.5
+    n_blocks = (n + 47) // 48
+    n_ped = len(pedal)
+    r_blk = np.empty(n_blocks, dtype=np.float64)
+    p_sr_blk = np.empty(n_blocks, dtype=np.float64)
+    inv_sr = 1.0 / sr
+    for b in range(n_blocks):
+        p = pedal[b if b < n_ped else n_ped - 1]
+        rate = 0.7 + 35.0 * (1.0 - p) * (1.0 - p)
+        r_blk[b] = math.exp(-rate * inv_sr)
+        p_sr_blk[b] = p * inv_sr
+    symp = np.zeros(n, dtype=np.float64)
     for pitch in range(36, 97):
-        hz = 440*2**((pitch-69)/12)
-        w = 2*np.pi*hz/sr
+        hz = 440.0 * 2.0 ** ((pitch - 69.0) / 12.0)
+        w = 2.0 * math.pi * hz * inv_sr
         cs, sn = math.cos(w), math.sin(w)
         real, imag = 0.0, 0.0
-        for i in range(len(audio)):
-            p = pedal[min(i//48, len(pedal)-1)]
-            rate = .7 + 35*(1-p)**2
-            r = math.exp(-rate/sr)
-            real, imag = r*(cs*real-sn*imag)+x[i]*p/sr, r*(sn*real+cs*imag)
-            value = imag*gain*8
-            audio[i, 0] += value
-            audio[i, 1] += value
+        for b in range(n_blocks):
+            p_sr = p_sr_blk[b]
+            if p_sr == 0.0 and abs(real) + abs(imag) < 1e-20:
+                real = 0.0
+                imag = 0.0
+                continue
+            r = r_blk[b]
+            rc, rs = r * cs, r * sn
+            i0 = b * 48
+            i1 = i0 + 48
+            if i1 > n:
+                i1 = n
+            for i in range(i0, i1):
+                nr = rc * real - rs * imag + x[i] * p_sr
+                imag = rs * real + rc * imag
+                real = nr
+                symp[i] += imag
+    scale = gain * 8.0
+    for i in range(n):
+        v = symp[i] * scale
+        audio[i, 0] += v
+        audio[i, 1] += v
 
 
 def render(notes, seconds, config=None, controls=(), workers=1):
@@ -413,6 +800,7 @@ def render(notes, seconds, config=None, controls=(), workers=1):
     if workers == 1:
         out = span(0, total)
     else:
+        warm_kernels()
         # Spans hold equal numbers of note onsets, two per worker for balance.
         onsets = [round(float(r['time'])*sr) for r in rows]
         bounds = sorted({0, total, *(onsets[len(onsets)*k//(2*workers)] for k in range(1, 2*workers))})
@@ -432,10 +820,58 @@ def _add_at(out, lo, at, values):
         out[a-lo:b-lo] += values[a-at:b-at]
 
 
+@lru_cache(maxsize=64)
+def _release_sos(cutoff_hz, sr):
+    return butter(2, cutoff_hz, fs=sr, output='sos')
+
+
+_WARMED = False
+
+
+def warm_kernels():
+    """Trigger Numba cache load or JIT compilation on minimal arrays before forking."""
+    global _WARMED
+    if _WARMED:
+        return
+    out = np.zeros((2, 2), dtype=np.float64)
+    force = np.ones(1, dtype=np.float64)
+    freq = np.array([440.0], dtype=np.float64)
+    amp = np.array([0.0], dtype=np.float64)
+    rate = np.array([1.0], dtype=np.float64)
+    stereo = np.ones((1, 2), dtype=np.float64)
+    damp = np.ones(1, dtype=np.float64)
+    _hammer(64, 48000, 0.008, 1e9, 2.5, 0.18)
+    _add_modes(out, 0, 2, 0, force, freq, amp, amp, rate, rate, stereo, damp, 48000, 0.0, 1, True)
+    _add_coupled(out, 0, 2, 0, force, np.ones((1, 3), dtype=np.complex128), np.zeros((1, 3), dtype=np.complex128), stereo, damp, 48000)
+    sos = np.array([[1.0, 0.0, 0.0, 1.0, 0.0, 0.0], [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]], dtype=np.float64)
+    times = np.array([0.0, 1.0], dtype=np.float64)
+    rms = np.array([1.0, 1.0], dtype=np.float64)
+    buf = np.zeros(4, dtype=np.float64)
+    res = np.zeros(2, dtype=np.float64)
+    _body_add_band(buf, sos, 1.0, times, rms, 1.0, 1.0, 2, 2, 48000, res)
+    _apply_body_notches(np.zeros(4, dtype=np.complex128), freq, 6, 48000)
+    _finish_body_mono(res, 2, 2, times, rms, 1.0, 1.0, 1.0, 100.0, 0.05, 0.0, 0.0, 1.0, 48000)
+    _body_active_samples(2, 0.0, 0.0, damp, 48000)
+    _add_body_damped(out, 0, 0, res, 2, 0.0, 0.0, damp, 48000, 1.0)
+    _sympathetic(out, damp, 0.01, 48000)
+    _WARMED = True
+
+
 def _render_span(rows, seconds, config, pedal, soft, total, lo, hi):
     """Samples [lo, hi) of a `total`-sample render, before resonance and output gain."""
     sr = config['engine']['sample_rate']
     out = np.zeros((hi-lo, 2))
+    has_coupled = 'coupled' in config
+    has_body = 'body' in config and bool(config['body_settings']['gain'])
+    commuted = config['engine']['commuted_excitation']
+    soft_gain_cfg = config['soft_pedal']['gain']
+    soft_bright_cfg = config['soft_pedal']['brightness']
+    coeff_cache = {}
+    coupled_cache = {}
+    force_cache = {}
+    noise_buf = np.empty(round(8 * sr) + sr // 2, dtype=np.float64) if has_body else None
+    zeros_cache = {}
+    attack_rates_cache = {}
     for row in rows:
         t, off = float(row['time']), float(row['off'])
         pitch, velocity = int(row['pitch']), int(row['velocity'])
@@ -458,26 +894,53 @@ def _render_span(rows, seconds, config, pedal, soft, total, lo, hi):
         fade = min(n, 100)
         damp[-fade:] *= np.linspace(1, 0, fade)
         touch = soft[min(round(t*1000), len(soft)-1)]
-        if start+len(damp)*48 > lo:
-            freq, a_s, a_f, r_s, r_f, stereo, _, attack = coefficients(pitch, velocity, config, with_attack=True)
-            force = hammer_force(velocity, config)
-            shape = (1-touch+touch*config['soft_pedal']['gain'])*np.exp(-touch*(1-config['soft_pedal']['brightness'])*freq/2500)
-            a_s *= shape; a_f *= shape; attack *= shape
+        modes_overlap = start + len(damp) * 48 > lo
+        body_len_s = min(length, 8)
+        body_overlap = has_body and start + round(body_len_s * sr) > lo
+        if modes_overlap or body_overlap:
+            key = (pitch, velocity)
+            cached = coeff_cache.get(key)
+            if cached is None:
+                cached = coefficients(pitch, velocity, config, with_attack=True)
+                coeff_cache[key] = cached
+            freq, a_s, a_f, r_s, r_f, stereo, _, attack = cached
+        if modes_overlap:
+            force = force_cache.get(velocity)
+            if force is None:
+                force = hammer_force(velocity, config)
+                force_cache[velocity] = force
+            shape = (1-touch+touch*soft_gain_cfg)*np.exp(-touch*(1-soft_bright_cfg)*freq/2500)
+            a_s_s = a_s * shape
+            a_f_s = a_f * shape
+            attack_s = attack * shape
             count_strings = 1 if pitch < 31 else 2 if pitch < 43 else 3
-            if 'coupled' in config:
-                poles,residues=coupled_coefficients(pitch,velocity,freq,config)
-                _add_coupled(out,lo,total,start,force,poles,residues*shape[:,None],stereo,damp,sr)
+            if has_coupled:
+                cc = coupled_cache.get(key)
+                if cc is None:
+                    cc = coupled_coefficients(pitch, velocity, freq, config)
+                    coupled_cache[key] = cc
+                poles, residues = cc
+                _add_coupled(out, lo, total, start, force, poles, residues * shape[:, None], stereo, damp, sr)
             else:
-                _add_modes(out, lo, total, start, force, freq, a_s, a_f, r_s, r_f, stereo, damp, sr,
-                           config.get('adjustments', {}).get('pitch_detune_cents', {}).get(str(pitch), config['strings']['detune_cents']*config.get('adjustments', {}).get('detune_scale', 1)), count_strings, config['engine']['commuted_excitation'])
-            _add_modes(out, lo, total, start, force, freq, np.zeros_like(attack), attack, r_s, np.full_like(r_s, 40), stereo, damp, sr, 0.0, 1, config['engine']['commuted_excitation'])
-            if 'body' in config and config['body_settings']['gain'] and start+round(min(length,8)*sr) > lo:
-                body=body_audio(pitch,velocity,min(length,8),config,start,freq)
-                size=min(len(body),total-start)
-                bt=t+np.arange(size)/sr
-                pp=pedal[np.minimum((bt*1000).astype(int),len(pedal)-1)]
-                body_damp=np.exp(-np.cumsum(np.where(bt>=off,(1-pp)**2*6.9078/1.3,0))/sr)
-                _add_at(out, lo, start, body[:size]*body_damp[:,None]*(1-touch+touch*config['soft_pedal']['gain']))
+                detune = config.get('adjustments', {}).get('pitch_detune_cents', {}).get(
+                    str(pitch), config['strings']['detune_cents'] * config.get('adjustments', {}).get('detune_scale', 1))
+                _add_modes(out, lo, total, start, force, freq, a_s_s, a_f_s, r_s, r_f, stereo, damp, sr,
+                           detune, count_strings, commuted)
+            n_modes = len(r_s)
+            z_arr = zeros_cache.get(n_modes)
+            if z_arr is None:
+                z_arr = np.zeros(n_modes, dtype=np.float64)
+                zeros_cache[n_modes] = z_arr
+                attack_rates_cache[n_modes] = np.full(n_modes, 40.0, dtype=np.float64)
+            _add_modes(out, lo, total, start, force, freq, z_arr, attack_s, r_s, attack_rates_cache[n_modes], stereo, damp, sr, 0.0, 1, commuted)
+        if body_overlap:
+            size = min(round(body_len_s * sr), total - start)
+            active_n = _body_active_samples(size, t, off, pedal, sr)
+            if start + active_n > lo:
+                body_mono = _body_audio_mono(pitch, velocity, body_len_s, config, start, freq,
+                                             active_n=active_n, noise_buf=noise_buf)
+                _add_body_damped(out, lo, start, body_mono, active_n, t, off, pedal, sr,
+                                 1.0 - touch + touch * soft_gain_cfg)
         if off < seconds:
             profile = config['release_data'][pitch-21]
             duration = min(seconds-off, profile['peak_time']+profile['tau']*10)
@@ -486,7 +949,7 @@ def _render_span(rows, seconds, config, pedal, soft, total, lo, hi):
             if ns > 0 and idx+ns > lo:
                 rng = np.random.default_rng(config['engine']['seed']+start*131+pitch*127+velocity)
                 noise = rng.standard_normal(ns)
-                noise = sosfilt(butter(2, profile['cutoff_hz'], fs=sr, output='sos'), noise)
+                noise = sosfilt(_release_sos(profile['cutoff_hz'], sr), noise)
                 noise /= max(np.std(noise), 1e-12)
                 rt = np.arange(ns)/sr
                 peak_time = max(profile['peak_time'], .003)
