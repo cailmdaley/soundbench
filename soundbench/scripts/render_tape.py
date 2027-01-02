@@ -45,8 +45,8 @@ def write24(path, y):
     return peak
 
 
-def finish_program(noisy, music, sr, settings):
-    """Keep the musical release; fade only noise after measured program decay."""
+def measure_ending(music, sr, settings):
+    """Measure where musical program energy falls below the ending threshold."""
     if set(settings) - {"below_median_db", "tail_s", "hiss_fade_s"}:
         raise ValueError("unknown tape ending setting")
     relative = float(settings.get("below_median_db", -45))
@@ -67,16 +67,23 @@ def finish_program(noisy, music, sr, settings):
     end = round((decay + tail) * sr)
     if end > len(music):
         raise ValueError("tape program buffer is too short for the requested ending")
+    return {"method": "noise-free tape music, 400 ms RMS, 10 ms hop",
+            "median_dbfs": median, "threshold_dbfs": median + relative,
+            "music_decayed_s": decay, "end_s": end / sr,
+            "hiss_fade_start_s": end / sr - fade, "hiss_fade_s": fade}
+
+
+def finish_program(noisy, music, sr, settings):
+    """Keep the musical release; fade only noise after measured program decay."""
+    info = measure_ending(music, sr, settings)
+    end = round(info["end_s"] * sr)
     envelope = np.ones(end)
-    length = round(fade * sr)
+    length = round(info["hiss_fade_s"] * sr)
     envelope[-length:] = np.linspace(1, 0, length) ** 2
     if noisy.ndim > 1:
         envelope = envelope[:, None]
     output = music[:end] + (noisy[:end] - music[:end]) * envelope
-    return output, {"method": "noise-free tape music, 400 ms RMS, 10 ms hop",
-                    "median_dbfs": median, "threshold_dbfs": median + relative,
-                    "music_decayed_s": decay, "end_s": end / sr,
-                    "hiss_fade_start_s": end / sr - fade, "hiss_fade_s": fade}
+    return output, info
 
 
 def source_gain(signal, points):
@@ -118,8 +125,7 @@ def main(argv=None):
                     merged_map = dict(defaults)
                     merged_map.update(roll.get(key, {}))
                     roll[key] = merged_map
-    y, report = nagra.render(stems, rolls, manifest["changes"], cfg, ir, manifest["seed"])
-    if manifest.get("ending"):
+    if manifest.get("ending") and stereo_chain:
         if any(change['roll'] == 'stop' for change in manifest['changes']):
             raise ValueError("a natural tape ending cannot include a terminal transport stop")
         quiet_cfg, quiet_rolls = copy.deepcopy(cfg), copy.deepcopy(rolls)
@@ -128,18 +134,28 @@ def main(argv=None):
         for roll in quiet_rolls.values():
             roll.setdefault("room", {})["tone_dbfs"] = -300.0
             roll.setdefault("tape", {})["hiss_dbfs"] = -300.0
-        music, _ = nagra.render(stems, quiet_rolls, manifest["changes"], quiet_cfg, ir, manifest["seed"])
-        if stereo_chain:
-            # Measure musical decay on the noise-free render, then fade room tone and
-            # tape hiss directly at their injection points (avoiding nonlinear subtraction).
-            _, end_info = finish_program(y, music, nagra.SAMPLE_RATE, manifest["ending"])
-            faded_cfg = copy.deepcopy(cfg)
-            faded_cfg["_noise_fade"] = (end_info["hiss_fade_start_s"], end_info["hiss_fade_s"])
-            y, report = nagra.render(stems, rolls, manifest["changes"], faded_cfg, ir, manifest["seed"])
-            y = y[: round(end_info["end_s"] * nagra.SAMPLE_RATE)]
-            end_info["method"] = "direct noise-injection fade after measured musical decay"
-            report["ending"] = end_info
-        else:
+        # Prepare room/reverb/mic buses once, measure musical decay, then render faded noise.
+        prepared = nagra.prepare_stereo_rolls(stems, rolls, cfg, ir, manifest["seed"])
+        music, _ = nagra.finish_stereo_rolls(prepared, quiet_rolls, manifest["changes"], quiet_cfg)
+        end_info = measure_ending(music, nagra.SAMPLE_RATE, manifest["ending"])
+        faded_cfg = copy.deepcopy(cfg)
+        faded_cfg["_noise_fade"] = (end_info["hiss_fade_start_s"], end_info["hiss_fade_s"])
+        y, report = nagra.finish_stereo_rolls(prepared, rolls, manifest["changes"], faded_cfg)
+        y = y[: round(end_info["end_s"] * nagra.SAMPLE_RATE)]
+        end_info["method"] = "direct noise-injection fade after measured musical decay"
+        report["ending"] = end_info
+    else:
+        y, report = nagra.render(stems, rolls, manifest["changes"], cfg, ir, manifest["seed"])
+        if manifest.get("ending"):
+            if any(change['roll'] == 'stop' for change in manifest['changes']):
+                raise ValueError("a natural tape ending cannot include a terminal transport stop")
+            quiet_cfg, quiet_rolls = copy.deepcopy(cfg), copy.deepcopy(rolls)
+            quiet_cfg["room"]["tone_dbfs"] = -300.0
+            quiet_cfg["tape"]["hiss_dbfs"] = -300.0
+            for roll in quiet_rolls.values():
+                roll.setdefault("room", {})["tone_dbfs"] = -300.0
+                roll.setdefault("tape", {})["hiss_dbfs"] = -300.0
+            music, _ = nagra.render(stems, quiet_rolls, manifest["changes"], quiet_cfg, ir, manifest["seed"])
             y, report["ending"] = finish_program(y, music, nagra.SAMPLE_RATE, manifest["ending"])
     if manifest.get("transfer", False):
         if y.ndim != 1:

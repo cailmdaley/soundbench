@@ -28,6 +28,7 @@ Everything random comes from one seed, so a render is reproducible.
 """
 from __future__ import annotations
 
+import copy
 import math
 import tomllib
 from pathlib import Path
@@ -36,6 +37,12 @@ import numpy as np
 from scipy.signal import butter, lfilter, oaconvolve, resample_poly, sosfilt
 from soundbench.scripts.models.dsp import peaking_sos
 from soundbench.scripts.paths import ROOMS, merged as _merged_tables
+
+try:
+    from numba import njit as _njit
+except ImportError:
+    def _njit(*args, **kwargs):
+        return (lambda f: f) if args and not callable(args[0]) else (args[0] if args else (lambda f: f))
 
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG = ROOMS / "nagra.toml"
@@ -492,7 +499,18 @@ def mic(stems, distances, cfg, ir, rng, sr=SAMPLE_RATE):
 def _program_rms(x, sr=SAMPLE_RATE):
     """95th-percentile RMS over 400 ms blocks (mono 1D or stereo 2D)."""
     block = int(0.4 * sr)
-    power = x ** 2 if x.ndim == 1 else 0.5 * np.sum(x ** 2, axis=1)
+    if x.ndim == 2:
+        arr = np.ascontiguousarray(x, dtype=np.float64)
+        n = len(arr)
+        if n == 0:
+            return 0.0
+        if n < block:
+            rms = float(_block_rms_stereo_numba(arr, n)[0])
+            return rms if rms > 1e-4 else 0.0
+        rms = _block_rms_stereo_numba(arr, block)
+        active = rms[rms > max(1e-4, float(rms.max(initial=0)) * 1e-3)]
+        return float(np.percentile(active, 95)) if len(active) else 0.0
+    power = x ** 2
     usable = len(power) // block * block
     if usable == 0:
         rms = math.sqrt(float(np.mean(power))) if len(power) else 0.0
@@ -686,33 +704,19 @@ def render(stems, rolls, changes, cfg, ir, seed, sr=SAMPLE_RATE):
     Returns (audio, report). Mono presets (`channels = 1`, default) return a 1D
     array; stereo presets (`channels = 2`) return a 2D (frames, 2) array.
     """
-    stereo = int(cfg.get("channels", 1)) == 2
-    meta_keys = {"distances", "pans", "room_sends", "send_levels"} if stereo else {"distances"}
+    if int(cfg.get("channels", 1)) == 2:
+        return finish_stereo_rolls(prepare_stereo_rolls(stems, rolls, cfg, ir, seed, sr), rolls, changes, cfg, sr)
     rng = np.random.default_rng(np.random.SeedSequence([int(seed), 0x7A9E]))
     recorded, cfg_by_roll = {}, {}
-    report = {"rolls": {}, **({"channels": 2} if stereo else {})}
+    report = {"rolls": {}}
     signals = [s for _, s in stems]
     for name, roll in rolls.items():
-        rcfg = merged(cfg, {k: v for k, v in roll.items() if k not in meta_keys})
+        rcfg = merged(cfg, {k: v for k, v in roll.items() if k != "distances"})
         default_d = rcfg["mic"]["default_distance_m"]
         dist = [roll.get("distances", {}).get(n, default_d) for n, _ in stems]
-        if stereo:
-            default_rs = float(rcfg["room"].get("default_send", 1.0))
-            default_sl = float((rcfg.get("send") or {}).get("default_level", 0.0))
-            pans = [roll.get("pans", {}).get(n, 0.0) for n, _ in stems]
-            room_sends = [roll.get("room_sends", {}).get(n, default_rs) for n, _ in stems]
-            send_levels = [roll.get("send_levels", {}).get(n, default_sl) for n, _ in stems]
-            roll_ir = _ensure_stereo_ir(ir, rcfg["room"], rng, sr)
-            send_ir = reverb_send_ir(rcfg.get("send") or {}, rng, sr)
-            captured = mic_stereo(signals, dist, pans, room_sends, send_levels, rcfg, roll_ir, send_ir, rng, sr)
-            report["rolls"][name] = {
-                n: {"distance_m": d, "pan": p, "room_send": rs, "send": sl}
-                for (n, _), d, p, rs, sl in zip(stems, dist, pans, room_sends, send_levels)
-            }
-        else:
-            roll_ir = shape_room_ir(ir, rcfg["room"].get("rt60_s"), sr)
-            captured = mic(signals, dist, rcfg, roll_ir, rng, sr)
-            report["rolls"][name] = {n: d for (n, _), d in zip(stems, dist)}
+        roll_ir = shape_room_ir(ir, rcfg["room"].get("rt60_s"), sr)
+        captured = mic(signals, dist, rcfg, roll_ir, rng, sr)
+        report["rolls"][name] = {n: d for (n, _), d in zip(stems, dist)}
         recorded[name] = record(captured, rcfg, sr)
         cfg_by_roll[name] = rcfg
     y, segments = splice(recorded, changes, cfg_by_roll, rng, sr)
@@ -721,6 +725,50 @@ def render(stems, rolls, changes, cfg, ir, seed, sr=SAMPLE_RATE):
 
 
 # ------------------------------------------------------------------ stereo chain
+
+@_njit(cache=True)
+def _block_rms_stereo_numba(x, block):
+    n = x.shape[0]
+    n_full = n // block
+    has_rem = (n % block) != 0
+    out = np.empty(n_full + (1 if has_rem else 0), dtype=np.float64)
+    inv_2b = 0.5 / block
+    for b in range(n_full):
+        i0 = b * block
+        acc = 0.0
+        for i in range(i0, i0 + block):
+            l = x[i, 0]
+            r = x[i, 1]
+            acc += l * l + r * r
+        out[b] = math.sqrt(acc * inv_2b)
+    if has_rem:
+        i0 = n_full * block
+        rem = n - i0
+        acc = 0.0
+        for i in range(i0, n):
+            l = x[i, 0]
+            r = x[i, 1]
+            acc += l * l + r * r
+        out[n_full] = math.sqrt(acc * (0.5 / rem))
+    return out
+
+
+@_njit(cache=True)
+def _smooth_power_env(blk_pow, a_atk, a_rel):
+    n = len(blk_pow)
+    env_pow = np.empty(n, dtype=np.float64)
+    cur = 0.0
+    one_m_atk = 1.0 - a_atk
+    one_m_rel = 1.0 - a_rel
+    for i in range(n):
+        val = blk_pow[i]
+        if val > cur:
+            cur = a_atk * cur + one_m_atk * val
+        else:
+            cur = a_rel * cur + one_m_rel * val
+        env_pow[i] = cur
+    return env_pow
+
 
 def _noise_fade_env(n: int, sr: int, noise_fade: tuple[float, float] | None) -> np.ndarray | None:
     """Quadratic fade-out envelope (1 -> 0) for room tone and tape hiss at natural endings."""
@@ -745,8 +793,8 @@ def _pan_gains(pan: float) -> tuple[float, float]:
     return math.sqrt(2.0) * math.cos(theta), math.sqrt(2.0) * math.sin(theta)
 
 
-def mic_stereo(stems, distances, pans, room_sends, send_levels, cfg, ir_stereo, send_ir, rng, sr=SAMPLE_RATE):
-    """Close/spot microphones plus a stereo room pair and an optional plate/spring send."""
+def _mic_stereo_dry_and_tone(stems, distances, pans, room_sends, send_levels, cfg, ir_stereo, send_ir, rng, sr=SAMPLE_RATE):
+    """Build the high-passed music bus and unit-RMS room tone separately for ending reuse."""
     m, room = cfg["mic"], cfg["room"]
     send_cfg = cfg.get("send") or {}
     dry_n = max(len(s) for s in stems)
@@ -806,22 +854,36 @@ def mic_stereo(stems, distances, pans, room_sends, send_levels, cfg, ir_stereo, 
         for c in range(2):
             out[:, c] = peaking(out[:, c], pres_hz, pres_db, pres_q, sr)
 
+    unit_tone = None
+    bus_rms = 0.0
     if room.get("tone_dbfs") is not None:
         tone_m = _room_tone(n, room["tone_hz"], rng, sr)
         tone_s = _room_tone(n, room["tone_hz"], rng, sr)
         tw = float(room.get("stereo_width", 0.7)) * 0.5
-        tone = np.column_stack((tone_m + tone_s * tw, tone_m - tone_s * tw))
-        tone_rms = math.sqrt(float(np.mean(tone ** 2))) + 1e-20
-        tone *= 10 ** (float(room["tone_dbfs"]) / 20) / tone_rms
-        fade_env = _noise_fade_env(n, sr, cfg.get("_noise_fade"))
-        if fade_env is not None:
-            tone *= fade_env[:, None]
-        out = out + tone * _program_rms(out, sr)
+        unit_tone = np.column_stack((tone_m + tone_s * tw, tone_m - tone_s * tw))
+        tone_rms = math.sqrt(float(np.mean(unit_tone ** 2))) + 1e-20
+        unit_tone /= tone_rms
+        bus_rms = _program_rms(out, sr)
 
     hp_sos = butter_sos(2, m["highpass_hz"], "highpass", sr)
     for c in range(2):
         out[:, c] = sosfilt(hp_sos, out[:, c])
-    return out
+    return out, unit_tone, bus_rms, hp_sos
+
+
+def mic_stereo(stems, distances, pans, room_sends, send_levels, cfg, ir_stereo, send_ir, rng, sr=SAMPLE_RATE):
+    """Close/spot microphones plus a stereo room pair and an optional plate/spring send."""
+    hp_bus, unit_tone, bus_rms, hp_sos = _mic_stereo_dry_and_tone(
+        stems, distances, pans, room_sends, send_levels, cfg, ir_stereo, send_ir, rng, sr,
+    )
+    tone_dbfs = cfg["room"].get("tone_dbfs")
+    if unit_tone is not None and tone_dbfs is not None and bus_rms > 0.0:
+        tone = unit_tone * (10 ** (float(tone_dbfs) / 20) * bus_rms)
+        fade_env = _noise_fade_env(len(tone), sr, cfg.get("_noise_fade"))
+        if fade_env is not None:
+            tone = tone * fade_env[:, None]
+        return hp_bus + sosfilt(hp_sos, tone, axis=0)
+    return hp_bus
 
 
 def _bus_compress_stereo(x, t_cfg, sr=SAMPLE_RATE):
@@ -847,12 +909,7 @@ def _bus_compress_stereo(x, t_cfg, sr=SAMPLE_RATE):
     dt = hop / sr
     a_atk = math.exp(-dt / (atk_ms / 1000.0))
     a_rel = math.exp(-dt / (rel_ms / 1000.0))
-    env_pow = np.empty(n_blocks, dtype=np.float64)
-    cur = 0.0
-    for i, val in enumerate(blk_pow):
-        a = a_atk if val > cur else a_rel
-        cur = a * cur + (1.0 - a) * val
-        env_pow[i] = cur
+    env_pow = _smooth_power_env(blk_pow, a_atk, a_rel)
     env = 10.0 * np.log10(env_pow + 1e-20)
 
     over = env - thresh
@@ -867,3 +924,55 @@ def _bus_compress_stereo(x, t_cfg, sr=SAMPLE_RATE):
     centers = np.r_[-0.5 * hop, (np.arange(n_blocks) + 0.5) * hop]
     gain = np.interp(np.arange(n), centers, np.r_[1.0, gain_blk])
     return x * gain[:, None]
+
+
+def prepare_stereo_rolls(stems, rolls, cfg, ir, seed, sr=SAMPLE_RATE):
+    """Run the deterministic room/reverb/mic stage once per roll and snapshot splice RNG state."""
+    rng = np.random.default_rng(np.random.SeedSequence([int(seed), 0x7A9E]))
+    roll_meta_keys = {"distances", "pans", "room_sends", "send_levels"}
+    prepared, report_rolls = {}, {}
+    for name, roll in rolls.items():
+        rcfg = merged(cfg, {k: v for k, v in roll.items() if k not in roll_meta_keys})
+        default_d = rcfg["mic"]["default_distance_m"]
+        default_rs = float(rcfg["room"].get("default_send", 1.0))
+        default_sl = float((rcfg.get("send") or {}).get("default_level", 0.0))
+        dist = [roll.get("distances", {}).get(n, default_d) for n, _ in stems]
+        pans = [roll.get("pans", {}).get(n, 0.0) for n, _ in stems]
+        room_sends = [roll.get("room_sends", {}).get(n, default_rs) for n, _ in stems]
+        send_levels = [roll.get("send_levels", {}).get(n, default_sl) for n, _ in stems]
+        roll_ir = _ensure_stereo_ir(ir, rcfg["room"], rng, sr)
+        send_ir = reverb_send_ir(rcfg.get("send") or {}, rng, sr)
+        prepared[name] = _mic_stereo_dry_and_tone(
+            [s for _, s in stems], dist, pans, room_sends, send_levels,
+            rcfg, roll_ir, send_ir, rng, sr,
+        )
+        report_rolls[name] = {
+            n: {"distance_m": d, "pan": p, "room_send": rs, "send": sl}
+            for (n, _), d, p, rs, sl in zip(stems, dist, pans, room_sends, send_levels)
+        }
+    return prepared, report_rolls, copy.deepcopy(rng.bit_generator.state)
+
+
+def finish_stereo_rolls(prepared_bundle, rolls, changes, cfg, sr=SAMPLE_RATE):
+    """Apply room-tone level/fade, record saturation, and tape splicing to prepared rolls."""
+    prepared, report_rolls, rng_state = prepared_bundle
+    roll_meta_keys = {"distances", "pans", "room_sends", "send_levels"}
+    recorded, cfg_by_roll = {}, {}
+    for name, roll in rolls.items():
+        rcfg = merged(cfg, {k: v for k, v in roll.items() if k not in roll_meta_keys})
+        hp_bus, unit_tone, bus_rms, hp_sos = prepared[name]
+        tone_dbfs = rcfg["room"].get("tone_dbfs")
+        if unit_tone is not None and tone_dbfs is not None and float(tone_dbfs) > -200.0 and bus_rms > 0.0:
+            tone = unit_tone * (10 ** (float(tone_dbfs) / 20) * bus_rms)
+            fade_env = _noise_fade_env(len(tone), sr, rcfg.get("_noise_fade"))
+            if fade_env is not None:
+                tone = tone * fade_env[:, None]
+            captured = hp_bus + sosfilt(hp_sos, tone, axis=0)
+        else:
+            captured = hp_bus
+        recorded[name] = record_stereo(captured, rcfg, sr)
+        cfg_by_roll[name] = rcfg
+    rng = np.random.default_rng()
+    rng.bit_generator.state = copy.deepcopy(rng_state)
+    y, segments = splice_stereo(recorded, changes, cfg_by_roll, rng, sr)
+    return y, {"rolls": copy.deepcopy(report_rolls), "channels": 2, "segments": segments}
