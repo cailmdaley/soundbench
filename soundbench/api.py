@@ -1,5 +1,9 @@
 """One sample-free rendering interface for notes, MIDI and instrument settings."""
+import contextlib
 from dataclasses import dataclass
+import importlib
+import inspect
+import io
 from pathlib import Path
 import json
 import copy
@@ -7,6 +11,7 @@ import math
 import subprocess
 import sys
 import tempfile
+import threading
 
 import mido
 import numpy as np
@@ -16,6 +21,41 @@ from .scripts.model_dispatch import RENDERERS
 from .scripts.paths import preset_names
 
 SAMPLE_RATE = 48000
+_INPROC_LOCK = threading.Lock()
+
+
+def _run_renderer(model, manifest):
+    """Run one renderer on `manifest`, in-process for Python renderers and via subprocess for external binaries."""
+    renderer_path = RENDERERS[model][0]
+    module_name = "soundbench.scripts." + renderer_path.stem
+    if model == "chimera":
+        process = subprocess.run([sys.executable, "-m", module_name, str(manifest)],
+                                 text=True, capture_output=True)
+        if process.returncode:
+            raise RuntimeError(process.stderr.strip() or process.stdout.strip())
+        return
+    mod = importlib.import_module(module_name)
+    params = [p for p in inspect.signature(mod.main).parameters.values()
+              if p.default is inspect.Parameter.empty]
+    stdout_buf, stderr_buf = io.StringIO(), io.StringIO()
+    with _INPROC_LOCK:
+        old_argv = sys.argv
+        sys.argv = [renderer_path.name, str(manifest)]
+        try:
+            with contextlib.redirect_stdout(stdout_buf), contextlib.redirect_stderr(stderr_buf):
+                if len(params) == 1:
+                    mod.main(model)
+                else:
+                    mod.main()
+        except SystemExit as exc:
+            if exc.code not in (0, None):
+                msg = stderr_buf.getvalue().strip() or stdout_buf.getvalue().strip() or str(exc)
+                raise RuntimeError(msg) from exc
+        except Exception as exc:
+            msg = str(exc) or stderr_buf.getvalue().strip() or stdout_buf.getvalue().strip()
+            raise RuntimeError(msg) from exc
+        finally:
+            sys.argv = old_argv
 
 
 @dataclass(frozen=True)
@@ -75,8 +115,7 @@ def render(model, notes=None, *, preset=None, midi=None, settings=None, controls
     Supply notes OR a MIDI path/MidiFile. `preset` is a bundled preset's name
     (see `presets(model)`) or a path to a preset file of one's own. MIDI CC/pitch
     bends and the settings sidecar carry articulations. All note-bearing tracks
-    play the selected model. A renderer subprocess isolates JIT compilation and
-    releases its memory.
+    play the selected model.
     """
     if model not in RENDERERS:
         raise ValueError(f"unknown model {model!r}; choose from {', '.join(RENDERERS)}")
@@ -102,10 +141,7 @@ def render(model, notes=None, *, preset=None, midi=None, settings=None, controls
         manifest = root / f"render.{model}.json"
         manifest.write_text(json.dumps({"model": model, "instrument": model, "performed_midi": str(midi_path), "score_midi": str(midi_path),
                                         "settings": settings, "jobs": jobs}))
-        process = subprocess.run([sys.executable, "-m", "soundbench.scripts." + RENDERERS[model][0].stem, str(manifest)],
-                                 text=True, capture_output=True)
-        if process.returncode:
-            raise RuntimeError(process.stderr.strip() or process.stdout.strip())
+        _run_renderer(model, manifest)
         stems = []
         for job in jobs:
             audio, sr = sf.read(job["output"], dtype="float64", always_2d=True)
