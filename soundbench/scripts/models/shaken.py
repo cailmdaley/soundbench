@@ -446,42 +446,132 @@ def _bandpass_bank(n, at, which, impulse, tuning, signs, frequencies, t60, weigh
     out = np.zeros(n)
     force = np.zeros(n)
     n_ev = len(at)
-    for j in range(len(tuning)):
-        has_any = False
-        for k in range(n_ev):
-            if which[k] == j:
-                force[at[k]] += impulse[k]
-                has_any = True
-        if has_any:
-            tj = tuning[j]
-            for m in range(len(frequencies)):
-                f = frequencies[m]*tj
-                if f >= .45*sr:
-                    continue
-                r = math.exp(-math.log(1000.)/(t60[m]*sr))
-                w = 2.*math.pi*f/sr
-                a1 = 2.*r*math.cos(w)
-                a2 = r*r
-                gain = .5*weights[m]*signs[j, m]
-                y1 = 0.
-                y2 = 0.
-                x1 = 0.
-                x2 = 0.
-                for i in range(n):
-                    x0 = force[i]
-                    if x0 != 0. or x1 != 0. or x2 != 0. or y1 != 0. or y2 != 0.:
-                        y0 = gain*(x0-x2)+a1*y1-a2*y2
-                        if -1e-25 < y0 < 1e-25 and -1e-25 < y1 < 1e-25 and x0 == 0. and x1 == 0.:
-                            y0 = 0.
-                            y1 = 0.
-                        out[i] += y0
-                        x2 = x1
-                        x1 = x0
-                        y2 = y1
-                        y1 = y0
-            for k in range(n_ev):
-                if which[k] == j:
-                    force[at[k]] = 0.
+    n_obj = len(tuning)
+    counts = np.zeros(n_obj, np.int64)
+    for k in range(n_ev):
+        j = which[k]
+        if 0 <= j < n_obj:
+            counts[j] += 1
+    offsets = np.zeros(n_obj + 1, np.int64)
+    for j in range(n_obj):
+        offsets[j + 1] = offsets[j] + counts[j]
+    cursor = offsets[:-1].copy()
+    order = np.empty(n_ev, np.int64)
+    for k in range(n_ev):
+        j = which[k]
+        if 0 <= j < n_obj:
+            order[cursor[j]] = k
+            cursor[j] += 1
+    ln1000 = math.log(1000.0)
+    two_pi_inv_sr = 2.0 * math.pi / sr
+    nyq_lim = 0.45 * sr
+    for j in range(n_obj):
+        c0 = offsets[j]
+        c1 = offsets[j + 1]
+        if c0 == c1:
+            continue
+        first_i = n
+        for idx in range(c0, c1):
+            k = order[idx]
+            a_k = at[k]
+            force[a_k] += impulse[k]
+            if a_k < first_i:
+                first_i = a_k
+        tj = tuning[j]
+        for m in range(len(frequencies)):
+            f = frequencies[m] * tj
+            if f >= nyq_lim:
+                continue
+            r = math.exp(-ln1000 / (t60[m] * sr))
+            w = two_pi_inv_sr * f
+            a1 = 2.0 * r * math.cos(w)
+            a2 = r * r
+            gain = 0.5 * weights[m] * signs[j, m]
+            y1 = 0.0
+            y2 = 0.0
+            x1 = 0.0
+            x2 = 0.0
+            for i in range(first_i, n):
+                x0 = force[i]
+                if x0 != 0.0 or x1 != 0.0 or x2 != 0.0 or y1 != 0.0 or y2 != 0.0:
+                    y0 = gain * (x0 - x2) + a1 * y1 - a2 * y2
+                    if -1e-25 < y0 < 1e-25 and -1e-25 < y1 < 1e-25 and x0 == 0.0 and x1 == 0.0:
+                        y0 = 0.0
+                        y1 = 0.0
+                    out[i] += y0
+                    x2 = x1
+                    x1 = x0
+                    y2 = y1
+                    y1 = y0
+        for idx in range(c0, c1):
+            force[at[order[idx]]] = 0.0
+    return out
+
+
+@njit(cache=True)
+def _modal_bank(n, at, which, impulse, tuning, frequencies, t60, weights, sr):
+    """Damped modal bank over tuned objects, skipping inactive samples."""
+    out = np.zeros(n)
+    force = np.zeros(n)
+    n_ev = len(at)
+    n_obj = len(tuning)
+    counts = np.zeros(n_obj, np.int64)
+    for k in range(n_ev):
+        j = which[k]
+        if 0 <= j < n_obj:
+            counts[j] += 1
+    offsets = np.zeros(n_obj + 1, np.int64)
+    for j in range(n_obj):
+        offsets[j + 1] = offsets[j] + counts[j]
+    cursor = offsets[:-1].copy()
+    order = np.empty(n_ev, np.int64)
+    for k in range(n_ev):
+        j = which[k]
+        if 0 <= j < n_obj:
+            order[cursor[j]] = k
+            cursor[j] += 1
+    ln1000 = math.log(1000.0)
+    two_pi_inv_sr = 2.0 * math.pi / sr
+    nyq_lim = 0.45 * sr
+    for j in range(n_obj):
+        c0 = offsets[j]
+        c1 = offsets[j + 1]
+        if c0 == c1:
+            continue
+        first_i = n
+        for idx in range(c0, c1):
+            k = order[idx]
+            a_k = at[k]
+            force[a_k] += impulse[k]
+            if a_k < first_i:
+                first_i = a_k
+        tj = tuning[j]
+        for m in range(len(frequencies)):
+            f = frequencies[m] * tj
+            if f >= nyq_lim:
+                continue
+            r = math.exp(-ln1000 / (t60[m] * sr))
+            w = two_pi_inv_sr * f
+            rc = r * math.cos(w)
+            a1 = 2.0 * rc
+            a2 = r * r
+            wt = weights[m]
+            y1 = 0.0
+            y2 = 0.0
+            x1 = 0.0
+            for i in range(first_i, n):
+                x0 = force[i]
+                if x0 != 0.0 or x1 != 0.0 or y1 != 0.0 or y2 != 0.0:
+                    y0 = x0 - rc * x1 + a1 * y1 - a2 * y2
+                    if -1e-25 < y0 < 1e-25 and -1e-25 < y1 < 1e-25 and x0 == 0.0:
+                        y0 = 0.0
+                        y1 = 0.0
+                    out[i] += wt * y0
+                    x1 = x0
+                    y2 = y1
+                    y1 = y0
+        for idx in range(c0, c1):
+            force[at[order[idx]]] = 0.0
     return out
 
 
@@ -505,17 +595,22 @@ def draws(seed, track_id, n):
     return (np.concatenate(a)[:n] for a in zip(*parts))
 
 
+def _add_stroke(target, sr, at, width_ms, energy):
+    """Add a raised-cosine energy injection centred on `at` seconds directly into `target`."""
+    width = max(2, round(width_ms*sr/1000))
+    start = max(0, round(at*sr)-width//2)
+    a, b = max(0, start), min(len(target), start+width)
+    if b > a:
+        pulse = np.sin(np.pi*(np.arange(width)+.5)/width)**2
+        target[a:b] += pulse[a-start:b-start]*(energy/pulse.sum())
+
+
 def stroke(n, sr, at, width_ms, energy):
     """Raised-cosine energy injection centred on `at` seconds, summing to `energy`.
 
     A stroke too close to the start of the render to be centred starts at zero."""
-    width = max(2, round(width_ms*sr/1000))
-    start = max(0, round(at*sr)-width//2)
-    pulse = np.sin(np.pi*(np.arange(width)+.5)/width)**2
     out = np.zeros(n)
-    a, b = max(0, start), min(n, start+width)
-    if b > a:
-        out[a:b] = pulse[a-start:b-start]*energy/pulse.sum()
+    _add_stroke(out, sr, at, width_ms, energy)
     return out
 
 
@@ -819,17 +914,17 @@ def particle_render(rows, seconds, c, track_id=0):
     strokes, windows, contacts = hand_strokes(rows, c, track_id)
     injection = np.zeros(n)
     for at, energy, width in strokes:
-        injection += stroke(n, SR, at, width, energy)
+        _add_stroke(injection, SR, at, width, energy)
     head = c.get("head")
     out = np.zeros(n)
     for at, pitch, level in contacts:
         if pitch == 61:
-            injection += stroke(n, SR, at, 2., level*head["jingle_energy"])
+            _add_stroke(injection, SR, at, 2., level*head["jingle_energy"])
             start = round(at*SR)
             force = contact(n-start, SR, head["palm_ms"])*level
             out[start:] += head["gain"]*modal_signal(force, head["frequencies"], head["t60"], head["weights"], SR)
         else:
-            injection += stroke(n, SR, at, 1., level*head["tap_energy"])
+            _add_stroke(injection, SR, at, 1., level*head["tap_energy"])
     if c["instrument"] == "tambourine":
         gamma0 = 1./(2.*p["decay_ms"]/1000.)
         brake = hand_brake(n, windows, contacts, c["hand"]["arrest"])
@@ -849,13 +944,7 @@ def particle_render(rows, seconds, c, track_id=0):
         np.add.at(total, at, impulse)
         out += p["shell_gain"]*bandpass_modal(total, p["shell_frequencies"], p["shell_t60"], p["shell_weights"], SR)
     else:
-        for j in range(p["objects"]):
-            mine = which == j
-            if mine.any():
-                force = np.zeros(n)
-                np.add.at(force, at[mine], impulse[mine])
-                keep = f*tuning[j] < .45*SR
-                out += modal_signal(force, f[keep]*tuning[j], t60[keep], w[keep], SR)
+        out += _modal_bank(n, at, which, impulse, tuning, f, t60, w, SR)
         total = np.zeros(n)
         np.add.at(total, at, impulse)
         out += p["shell_gain"]*modal_signal(total, p["shell_frequencies"], p["shell_t60"], p["shell_weights"], SR)

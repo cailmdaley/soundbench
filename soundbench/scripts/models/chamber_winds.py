@@ -329,6 +329,14 @@ def phase_delay(b, a, hz, sr):
 
 # --- Kernels --------------------------------------------------------------
 
+@njit(cache=True, inline="always")
+def _read_pow2(buf, pos, delay, mask):
+    x = pos - delay
+    i = int(math.floor(x))
+    f = x - i
+    return buf[i & mask] * (1.0 - f) + buf[(i + 1) & mask] * f
+
+
 @njit(cache=True)
 def _brass(delay, lip_hz, mouth, seed, sr, lip_q, zeta, bb, ba, wall, steep, lip_rest=0.0, bore_lp_pole=0.0):
     """Lip valve and equivalent-cone bore. Returns the bell's radiated (transmitted) wave.
@@ -340,20 +348,28 @@ def _brass(delay, lip_hz, mouth, seed, sr, lip_q, zeta, bb, ba, wall, steep, lip
     `lip_rest` sets the equilibrium resting aperture of the lip valve.
     `seed` is an extra force on the lips, as a fraction of mouth pressure.
     """
-    size = 8192
-    bore = np.zeros(size)
+    bore = np.zeros(8192)
     out = np.zeros(len(delay))
     x = v = P = 0.0
     xa1 = xa2 = ya1 = ya2 = 0.0
     prev = dcx = dcy = wlp = 0.0
     one_minus_lp = 1.0 - bore_lp_pole
+    bb0, bb1, bb2 = bb[0], bb[1], bb[2]
+    ba1, ba2 = ba[1], ba[2]
+    two_pi_inv_sr = 2.0 * math.pi / sr
+    inv_q = 1.0 / lip_q
     for i in range(len(delay)):
-        pos = i % size
+        pos = i & 8191
         # Loud waves steepen on their way down the bore: high pressure travels
         # faster, so the wave arrives earlier by `steep` samples per unit pressure.
-        a = _read(bore, pos, delay[i] - min(4.0, max(-4.0, steep*prev)))
+        shift = steep * prev
+        if shift > 4.0:
+            shift = 4.0
+        elif shift < -4.0:
+            shift = -4.0
+        a = _read_pow2(bore, pos, delay[i] - shift, 8191)
         prev = a
-        r = bb[0]*a + bb[1]*xa1 + bb[2]*xa2 - ba[1]*ya1 - ba[2]*ya2
+        r = bb0*a + bb1*xa1 + bb2*xa2 - ba1*ya1 - ba2*ya2
         xa2, xa1, ya2, ya1 = xa1, a, ya1, r
         out[i] = a - r
         r *= wall
@@ -363,22 +379,22 @@ def _brass(delay, lip_hz, mouth, seed, sr, lip_q, zeta, bb, ba, wall, steep, lip
         dcx = wlp
         incoming = dcy
         # Lips: a damped mass pushed open by mouth pressure, closed by the mouthpiece's.
-        w = 2*np.pi*lip_hz[i]/sr
-        v += w*w*(mouth[i]*(1+seed[i])-P-x) - w/lip_q*v
+        w = two_pi_inv_sr * lip_hz[i]
+        v += w*w*(mouth[i]*(1.0+seed[i])-P-x) - w*inv_q*v
         x += v
         h_open = x + lip_rest
-        cflow = zeta * 0.5 * (h_open + np.sqrt(h_open*h_open + 0.0009))
-        q = mouth[i] - 2*incoming
-        s = .5*(-cflow+np.sqrt(cflow*cflow+4*abs(q)))
-        flow = cflow*s if q >= 0 else -cflow*s
-        P = 2*incoming + flow
+        cflow = zeta * 0.5 * (h_open + math.sqrt(h_open*h_open + 0.0009))
+        q = mouth[i] - 2.0*incoming
+        s = 0.5*(-cflow+math.sqrt(cflow*cflow+4.0*abs(q)))
+        flow = cflow*s if q >= 0.0 else -cflow*s
+        P = 2.0*incoming + flow
         bore[pos] = incoming + flow
     return out
 
 
-@njit(cache=True)
+@njit(cache=True, inline="always")
 def _reed_flow(zeta, dp):
-    return zeta*max(0.0, 1-dp)*np.sqrt(abs(dp))*(1 if dp >= 0 else -1)
+    return zeta*(1.0-dp if dp < 1.0 else 0.0)*math.sqrt(abs(dp))*(1.0 if dp >= 0.0 else -1.0)
 
 
 @njit(cache=True)
@@ -399,47 +415,68 @@ def _clarinet(upper, lower, left_upper, left_lower, leaving, hole_hz, hole_loss,
     `leaving` of every wave still travels the last fingering's segments,
     `left_upper` and `left_lower`.
     """
-    size = 4096
-    middle = len(even_loss)//2
-    ends = np.zeros(size)
-    up_out, up_back = np.zeros(size), np.zeros(size)   # reed->hole, hole->reed
-    lo_out, lo_back = np.zeros(size), np.zeros(size)   # hole->end, end->hole
+    n_even = len(even_loss)
+    middle = n_even // 2
+    ends = np.zeros(4096)
+    up_out, up_back = np.zeros(4096), np.zeros(4096)   # reed->hole, hole->reed
+    lo_out, lo_back = np.zeros(4096), np.zeros(4096)   # hole->end, end->hole
     out = np.zeros(len(mouth))
     lx1 = ly1 = hx = hy = 0.0
+    lb0, lb1, la1 = loss_b[0], loss_b[1], loss_a[1]
+    two_pi_inv_sr = 2.0 * math.pi / sr
+    prev_hhz = -1.0
+    zp = 1.0
+    zz = 1.0
+    h_gain = 1.0
     for i in range(len(mouth)):
-        pos = i % size
+        pos = i & 4095
         # Open end.
         w = leaving[i]
-        ends[pos] = _read(lo_out, pos, lower[i]) if w == 0 else (1-w)*_read(lo_out, pos, lower[i]) + w*_read(lo_out, pos, left_lower[i])
+        if w == 0.0:
+            ends[pos] = _read_pow2(lo_out, pos, lower[i], 4095)
+        else:
+            ends[pos] = (1.0 - w)*_read_pow2(lo_out, pos, lower[i], 4095) + w*_read_pow2(lo_out, pos, left_lower[i], 4095)
         arriving = 0.0
-        for k in range(len(even_loss)):
-            arriving += even_loss[k]*ends[(pos-k) % size]
-        r = loss_b[0]*arriving + loss_b[1]*lx1 - loss_a[1]*ly1
+        for k in range(n_even):
+            arriving += even_loss[k]*ends[(pos-k) & 4095]
+        r = lb0*arriving + lb1*lx1 - la1*ly1
         lx1, ly1 = arriving, r
         lo_back[pos] = -r
-        out[i] = ends[(pos-middle) % size] - r
+        out[i] = ends[(pos-middle) & 4095] - r
         # Register hole: junction pressure is the high-passed sum of incoming waves.
-        a1 = _read(up_out, pos, upper[i]) if w == 0 else (1-w)*_read(up_out, pos, upper[i]) + w*_read(up_out, pos, left_upper[i])
-        a2 = _read(lo_back, pos, lower[i]) if w == 0 else (1-w)*_read(lo_back, pos, lower[i]) + w*_read(lo_back, pos, left_lower[i])
-        zp = np.exp(-2*np.pi*hole_hz[i]/sr)
-        zz = np.exp(-2*np.pi*hole_hz[i]*hole_loss/sr)
-        hy = (1+zp)/(1+zz)*(a1+a2-zz*hx) + zp*hy
-        hx = a1 + a2
-        pj = hy if hole_hz[i] > 0 else a1 + a2
+        if w == 0.0:
+            a1 = _read_pow2(up_out, pos, upper[i], 4095)
+            a2 = _read_pow2(lo_back, pos, lower[i], 4095)
+        else:
+            a1 = (1.0 - w)*_read_pow2(up_out, pos, upper[i], 4095) + w*_read_pow2(up_out, pos, left_upper[i], 4095)
+            a2 = (1.0 - w)*_read_pow2(lo_back, pos, lower[i], 4095) + w*_read_pow2(lo_back, pos, left_lower[i], 4095)
+        hhz = hole_hz[i]
+        if hhz != prev_hhz:
+            prev_hhz = hhz
+            zp = math.exp(-two_pi_inv_sr * hhz)
+            zz = math.exp(-two_pi_inv_sr * hhz * hole_loss)
+            h_gain = (1.0 + zp) / (1.0 + zz)
+        a_sum = a1 + a2
+        hy = h_gain*(a_sum - zz*hx) + zp*hy
+        hx = a_sum
+        pj = hy if hhz > 0.0 else a_sum
         lo_out[pos] = pj - a2
         up_back[pos] = pj - a1
         # Reed: solve dp + flow(dp) = gamma - 2*incoming by bisection.
-        incoming = _read(up_back, pos, upper[i]) if w == 0 else (1-w)*_read(up_back, pos, upper[i]) + w*_read(up_back, pos, left_upper[i])
-        gamma = mouth[i]*(1+noise[i])
-        target = gamma - 2*incoming
+        if w == 0.0:
+            incoming = _read_pow2(up_back, pos, upper[i], 4095)
+        else:
+            incoming = (1.0 - w)*_read_pow2(up_back, pos, upper[i], 4095) + w*_read_pow2(up_back, pos, left_upper[i], 4095)
+        gamma = mouth[i]*(1.0+noise[i])
+        target = gamma - 2.0*incoming
         lo, hi = -4.0, 4.0
         for _ in range(22):
-            dp = .5*(lo+hi)
+            dp = 0.5*(lo+hi)
             if dp + _reed_flow(zeta, dp) > target:
                 hi = dp
             else:
                 lo = dp
-        dp = .5*(lo+hi)
+        dp = 0.5*(lo+hi)
         up_out[pos] = gamma - dp - incoming
     return out
 
@@ -456,26 +493,33 @@ def _flute(delay, jet_delay, jet_smooth, breath, noise, sr, jet_gain, offset, lo
     The jet cannot follow fast disturbances: its deflection is low-passed
     (`jet_smooth`, a per-sample one-pole coefficient).
     """
-    size = 8192
-    bore = np.zeros(size)
-    jet = np.zeros(size)
+    bore = np.zeros(8192)
+    jet = np.zeros(8192)
     out = np.zeros(len(delay))
     lx1 = ly1 = dcx = dcy = deflect = 0.0
-    bias = np.tanh(offset)
+    bias = math.tanh(offset)
+    lb0, lb1, la1 = loss_b[0], loss_b[1], loss_a[1]
+    prev_u = -1.0
+    jg_inv_sqrt_u = 0.0
     for i in range(len(delay)):
-        pos = i % size
-        arriving = _read(bore, pos, delay[i])
-        r = loss_b[0]*arriving + loss_b[1]*lx1 - loss_a[1]*ly1
+        pos = i & 8191
+        arriving = _read_pow2(bore, pos, delay[i], 8191)
+        r = lb0*arriving + lb1*lx1 - la1*ly1
         lx1, ly1 = arriving, r
         out[i] = arriving - r
-        dcy = r - dcx + .995*dcy
+        dcy = r - dcx + 0.995*dcy
         dcx = r
         incoming = dcy
-        u = max(breath[i], 1e-6)
-        deflect += jet_smooth[i]*(jet_gain*incoming/np.sqrt(u) + noise[i] - deflect)
+        u = breath[i]
+        if u < 1e-6:
+            u = 1e-6
+        if u != prev_u:
+            prev_u = u
+            jg_inv_sqrt_u = jet_gain / math.sqrt(u)
+        deflect += jet_smooth[i]*(jg_inv_sqrt_u*incoming + noise[i] - deflect)
         jet[pos] = deflect
-        eta = _read(jet, pos, jet_delay[i])
-        bore[pos] = incoming - u*(np.tanh(eta+offset)-bias)
+        eta = _read_pow2(jet, pos, jet_delay[i], 8191)
+        bore[pos] = incoming - u*(math.tanh(eta+offset)-bias)
     return out
 
 
