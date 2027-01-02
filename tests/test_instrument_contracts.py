@@ -342,15 +342,17 @@ def test_pipe_organ_high_frequency_spectrum_guard():
 
 
 # ---------------------------------------------------------------------------
-# 2. Universal 36-instrument health, determinism, tail, and tuning contracts
+# 2. Universal 43-instrument health, determinism, tail, and tuning contracts
 # ---------------------------------------------------------------------------
 
 INSTRUMENT_PROBES = [
     # (model, kind, probe_pitch, compass_sample, controls, just_table)
+    ("accordion", "pitched", 60, (36, 60, 84), (), False),
     ("banjo", "pitched", 62, (50, 67, 84), (), False),
     ("fiddle", "pitched", 69, (55, 69, 93), [(0.0, 1, 0)], False),
     ("viola", "pitched", 62, (48, 62, 86), [(0.0, 1, 0)], False),
     ("cello", "pitched", 50, (36, 50, 74), [(0.0, 1, 0)], False),
+    ("rababa", "pitched", 62, (55, 62, 79), [(0.0, 1, 0)], False),
     ("flabiol", "pitched", 84, (74, 84, 98), (), True),
     ("xeremia", "pitched", 60, (59, 64, 72), [(0.0, 20, 0), (0.0, 22, 0), (0.0, 23, 0)], True),
     ("trumpet", "pitched", 70, (52, 70, 84), (), False),
@@ -358,11 +360,16 @@ INSTRUMENT_PROBES = [
     ("trombone", "pitched", 53, (40, 53, 70), (), False),
     ("clarinet", "pitched", 60, (50, 68, 84), (), False),
     ("flute", "pitched", 72, (60, 74, 96), (), False),
+    ("nay", "pitched", 62, (55, 62, 81), [(0.0, 1, 0)], False),
+    ("mizmar", "pitched", 62, (55, 62, 79), [(0.0, 1, 0)], False),
     ("skinpipe", "pitched", 62, (57, 62, 71), [(0.0, 22, 0), (0.0, 23, 0)], True),
     ("guitar", "pitched", 60, (40, 60, 84), (), False),
     ("electric-guitar", "pitched", 62, (40, 62, 86), (), False),
     ("mandolin", "pitched", 67, (55, 67, 96), (), False),
     ("dobro", "pitched", 62, (43, 62, 86), (), False),
+    ("kisir", "pitched", 55, (50, 59, 74), (), False),
+    ("oud", "pitched", 55, (36, 55, 74), (), False),
+    ("qanun", "pitched", 60, (48, 60, 84), (), False),
     ("electric-bass", "pitched", 43, (28, 43, 67), (), False),
     ("piano", "pitched", 60, (24, 60, 108), (), False),
     ("organ", "pitched", 60, (36, 60, 96), (), False),
@@ -417,7 +424,7 @@ def test_instrument_health_determinism_tail_and_tuning(model, kind, probe, compa
     if kind == "pitched":
         just = read_preset(preset_path(model)).get("tuning_cents") if just_table else None
         for p in compass:
-            n_dur = 0.85 if model in ("trumpet", "french-horn", "trombone", "clarinet", "flute", "flabiol", "xeremia", "skinpipe", "tr808-bass") else 0.6
+            n_dur = 0.85 if model in ("trumpet", "french-horn", "trombone", "clarinet", "flute", "nay", "mizmar", "flabiol", "xeremia", "skinpipe", "tr808-bass") else 0.6
             vel = 72 if model in ("trumpet", "french-horn", "trombone", "clarinet", "flute") else 80
             audio = _render_inproc(model, [Note(p, 0.05, n_dur, vel)], controls=controls)
             assert np.all(np.isfinite(audio))
