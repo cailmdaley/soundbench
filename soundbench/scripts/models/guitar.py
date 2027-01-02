@@ -7,7 +7,6 @@ String 1 is high E; string 6 is low E. No samples enter synthesis.
 from __future__ import annotations
 
 from functools import lru_cache
-import json
 import math
 from pathlib import Path
 import tomllib
@@ -15,7 +14,10 @@ import tomllib
 import numpy as np
 from scipy.signal import lfilter
 from soundbench.scripts.models.banjo import _render, _output_guard
-from soundbench.scripts.models.dsp import assign_plucked_string
+from soundbench.scripts.models.dsp import (
+    add_slide_noise, assign_plucked_string, configure_tuning, exp_pluck_pulse,
+    validate_body_modes, validate_decay_curve, validate_finite_tables, validate_plucked_events,
+)
 from soundbench.scripts.models.string_loss import dispersion_stages, loss_bank
 from soundbench.scripts.paths import data_path, preset_path, read_preset
 
@@ -46,10 +48,7 @@ def load_config(path=CONFIG):
     c['excitation'].setdefault('restrike_keep', .5)
     if set(c) != {'engine', 'strings', 'excitation', 'body', 'bridge'}:
         raise ValueError('expected engine, strings, excitation, body, bridge tables')
-    for table in c.values():
-        for value in table.values():
-            if not isinstance(value, str) and not np.all(np.isfinite(np.asarray(value, dtype=float))):
-                raise ValueError('parameters must be finite')
+    validate_finite_tables(c.items(), skip_str=True)
     e, s, x, b, bridge = (c[k] for k in ('engine', 'strings', 'excitation', 'body', 'bridge'))
     if e['sample_rate'] != 48000 or e['output_gain'] <= 0 or not 0 <= e['tail_seconds'] <= 10:
         raise ValueError('invalid engine configuration')
@@ -65,9 +64,7 @@ def load_config(path=CONFIG):
         raise ValueError('invalid string range')
     if any(t <= 0 for t in s['t60']) or any(not 0 <= m <= .5 for m in s['loss_mix']) or any(not -.5 <= d <= 0 for d in s['dispersion']) or any(not 0 <= v <= 3e-4 for v in s['inharmonicity']):
         raise ValueError('invalid waveguide parameters')
-    hz, times = np.array(s['decay_hz']), np.array(s['decay_t60'])
-    if hz.ndim != 1 or len(hz) < 2 or hz[0] <= 0 or hz[-1] > 24000 or np.any(np.diff(hz) <= 0) or times.shape != (count, len(hz)) or np.any(times <= 0):
-        raise ValueError('invalid decay curves')
+    validate_decay_curve(s, count)
     if any(not 0 <= m <= .5 for m in s['polarization_mix']) or any(r <= 0 for r in s['polarization_rate']) or any(abs(v) > 20 for v in s['polarization_cents']):
         raise ValueError('invalid polarizations')
     if len(s['release_hz']) != len(s['release_t60']) or len(s['release_hz']) < 2 or np.any(np.diff(s['release_hz']) <= 0) or min(s['release_hz']+s['release_t60']) <= 0 or s['release_residual_multiplier'] < 1:
@@ -88,10 +85,7 @@ def load_config(path=CONFIG):
         raise ValueError('invalid course crossing or position spread')
     if x.get('course_delay_ms',0) and count != 4:
         raise ValueError('course crossing requires a four-course preset')
-    if not (len(b['frequency_hz']) == len(b['t60_seconds']) == len(b['weights'])) or not len(b['weights']):
-        raise ValueError('body arrays must have equal nonzero length')
-    if any(not 20 < f < 20000 for f in b['frequency_hz']) or any(not 0 < t <= .5 for t in b['t60_seconds']) or any(w < 0 for w in b['weights']):
-        raise ValueError('invalid body modes')
+    validate_body_modes(b)
     if not 0 <= bridge['coupling'] <= .02 or bridge['direct'] < 0:
         raise ValueError('invalid bridge')
     return c
@@ -99,14 +93,7 @@ def load_config(path=CONFIG):
 
 def configure(c, tuning='standard', capo=0):
     """Apply a named tuning or six absolute MIDI open pitches, high to low."""
-    c = json.loads(json.dumps(c))
-    opens = TUNINGS.get(tuning) if isinstance(tuning, str) else tuning
-    if opens is None or np.shape(opens) != (6,) or not isinstance(capo, int) or not 0 <= capo <= 12:
-        raise ValueError('unknown tuning or invalid capo')
-    c['strings']['open_midi'] = [float(p) + capo for p in opens]
-    if any(not 28 <= p <= 88 for p in c['strings']['open_midi']):
-        raise ValueError('open pitches must be in MIDI 28..88')
-    return c
+    return configure_tuning(c, tuning, capo, TUNINGS)
 
 
 def assign_string(pitch, config, explicit=None, sounding=None, started=None):
@@ -166,19 +153,7 @@ def render(events, seconds, owners=1, config=None, *, member_stems=False, excite
         raise ValueError('excite_member is None, 0 or 1')
     sr = c['engine']['sample_rate']
     count = len(c['strings']['open_midi'])
-    if not math.isfinite(seconds) or seconds < 0 or not isinstance(owners, int) or owners < 1:
-        raise ValueError('invalid duration or owner count')
-    rows = np.asarray(events, dtype=float).reshape(-1, 11)
-    if not np.all(np.isfinite(rows)):
-        raise ValueError('events must be finite')
-    for row in rows:
-        if row[0] < 0 or row[1] not in range(6) or row[2] not in range(count) or row[3] not in range(owners) or not 0 <= row[5] <= 127 or row[10] < 0 or row[10] != round(row[10]) or row[6] < 0 or row[7] not in (0, 1) or (row[9] not in (0, 1, 2) if row[1] != 5 else not (row[9] == 0 or .005 <= row[9] <= 2)):
-            raise ValueError('invalid event')
-        if row[1] == 1 and row[8] not in (0, 1, 2):
-            raise ValueError('release policy must be normal, let ring, or force')
-        if row[1] in (0, 2, 3, 4):
-            assign_string(row[4], c, int(row[2])+1)
-    rows = rows[np.argsort(rows[:, 0], kind='stable')].copy()
+    rows = validate_plucked_events(events, seconds, owners, count, assign_string, c)
     s, x, b, bridge, e = (c[k] for k in ('strings', 'excitation', 'body', 'bridge', 'engine'))
     rows, moves = preprocess_events(rows, s, sr)
     # The hand stays over one place of the string, a larger share of it the higher the fret.
@@ -189,16 +164,7 @@ def render(events, seconds, owners=1, config=None, *, member_stems=False, excite
     pulses = np.zeros((len(rows), 512))
     slides = np.zeros((owners, round(seconds*sr)))
     for i, row in enumerate(rows):
-        if row[1] == 2 and moves.get((int(row[0]),int(row[10])),0) >= 2:
-            rng = np.random.default_rng(np.random.SeedSequence([e['seed'], int(row[10]), int(row[0])]))
-            if rng.random() < .35:
-                length = min(2400,max(144,int(row[6])))
-                burst = lfilter([1,-1],[1,-.8],rng.normal(size=length))*np.sin(np.pi*np.arange(length)/length)**2
-                burst /= max(np.sqrt(np.sum(burst*burst)),1e-12)
-                onset, owner = int(row[0]), int(row[3])
-                end = min(slides.shape[1],onset+length)
-                if end > onset:
-                    slides[owner,onset:end] += burst[:end-onset]*x['slide_noise']
+        add_slide_noise(slides, row, moves.get((int(row[0]), int(row[10])), 0), e['seed'], x['slide_noise'])
         if row[1] not in (0, 3, 4):
             continue
         rng = np.random.default_rng(np.random.SeedSequence([e['seed'], int(row[10]), int(row[2]), int(row[3])]))
@@ -207,14 +173,10 @@ def render(events, seconds, owners=1, config=None, *, member_stems=False, excite
             raise ValueError('pluck position must be between 0 and .5')
         hardness = int(row[9])
         width = x['pick_ms'] * (2.2 if hardness == 1 else .7 if hardness == 2 else 1)
-        pole = math.exp(-2/(sr*width/1000))
-        pulse = (1-pole)*pole**np.arange(512)
         cutoff = x['lowpass_hz']*(.55 if hardness == 1 else 1.3 if hardness == 2 else 1)
-        cutoff = min(20000, cutoff*x['string_corner'][int(row[2])]*max(row[5]/127, .01)**x['velocity_corner_exponent'])
-        alpha = 1-math.exp(-2*math.pi*cutoff/sr)
-        amplitude = (row[5]/127)**x['velocity_exponent']
-        amplitude *= .3 if row[1] == 3 else .45 if row[1] == 4 else 1
-        pulses[i] = amplitude*lfilter([alpha], [1, -(1-alpha)], pulse)
+        cutoff = cutoff*x['string_corner'][int(row[2])]*max(row[5]/127, .01)**x['velocity_corner_exponent']
+        amplitude = (row[5]/127)**x['velocity_exponent'] * (.3 if row[1] == 3 else .45 if row[1] == 4 else 1)
+        pulses[i] = exp_pluck_pulse(width, cutoff, amplitude, sr)
     secondary = rows.copy()
     secondary[:, 2] += count
     secondary[secondary[:, 1] == 1, 9] *= s['release_residual_multiplier']

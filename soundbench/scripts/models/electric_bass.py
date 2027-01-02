@@ -16,11 +16,8 @@ from scipy.signal import butter, lfilter, resample_poly, sosfilt
 from soundbench.scripts.models.banjo import _render, _output_guard
 from soundbench.scripts.models import fretted_string, stiff_string
 from soundbench.scripts.models.dsp import (
-    aperture_smooth,
-    assign_plucked_string,
-    hollow_body,
-    peaking_sos,
-    pickup_circuit,
+    aperture_smooth, assign_plucked_string, exp_pluck_pulse, hollow_body, peaking_sos,
+    pickup_circuit, validate_body_modes, validate_decay_curve, validate_finite_tables,
 )
 from soundbench.scripts.models.string_loss import loss_bank
 from soundbench.scripts.paths import preset_path, read_preset
@@ -37,22 +34,13 @@ def load_config(path=CONFIG):
     allowed = required | {'body', 'frets', 'pluck'}
     if not required <= set(c) or not set(c) <= allowed:
         raise ValueError('expected engine, strings, excitation, pickup, amp (and optional body, frets and pluck)')
-    for tname, table in c.items():
-        for k, v in table.items():
-            if tname == 'excitation' and k == 'fractional_pluck' and isinstance(v, bool):
-                continue
-            if tname == 'pickup' and k == 'aperture_mode' and isinstance(v, str):
-                continue
-            if not np.all(np.isfinite(np.asarray(v, dtype=float))):
-                raise ValueError('configuration must be finite')
+    validate_finite_tables(c.items(), skip_str=True, skip_bool=(("excitation", "fractional_pluck"),))
     e, s, x, p, a = (c[k] for k in ('engine','strings','excitation','pickup','amp'))
     if e['sample_rate'] != SR or e['output_gain'] <= 0 or not 0 <= e['tail_seconds'] <= 10 or not isinstance(e['seed'], int) or e['seed'] < 0:
         raise ValueError('invalid engine')
     if np.shape(s['open_midi']) != (4,) or min(s['open_midi']) < 21 or max(s['open_midi'])+s['max_fret'] > 96 or not 0 <= s['max_fret'] <= 24:
         raise ValueError('invalid strings')
-    hz, times = np.array(s['decay_hz']), np.array(s['decay_t60'])
-    if hz.ndim != 1 or len(hz) < 2 or hz[0] <= 0 or hz[-1] > SR/2 or np.any(np.diff(hz) <= 0) or times.shape != (4,len(hz)) or np.any(times <= 0):
-        raise ValueError('invalid decay curve')
+    validate_decay_curve(s, 4, SR)
     if min(s['release_t60'], s['choke_t60'], s['pitch_smoothing_ms']) <= 0 or not -.5 <= s['dispersion'] <= 0:
         raise ValueError('invalid string damping/dispersion')
     if 'stiffness' in s and (np.shape(s['stiffness']) != (4,) or min(s['stiffness']) < 0 or max(s['stiffness']) > .01):
@@ -89,10 +77,7 @@ def load_config(path=CONFIG):
         if not 0.0 <= b.get('mix', 0.0) <= 2.0:
             raise ValueError('invalid body mix')
         if b.get('mix', 0.0) > 0.0:
-            if not (len(b['frequency_hz']) == len(b['t60_seconds']) == len(b['weights'])) or not len(b['weights']):
-                raise ValueError('invalid body modes')
-            if any(not 20 < f < 12000 for f in b['frequency_hz']) or any(not 0 < t <= 0.5 for t in b['t60_seconds']) or sum(abs(w) for w in b['weights']) <= 0:
-                raise ValueError('invalid body mode parameters')
+            validate_body_modes(b, max_hz=12000.0, allow_negative_weights=True)
     if a['input_gain'] <= 0 or not 0 <= a['drive'] <= 20 or not 20 <= a['cab_hz'] < 20000 or not 1 <= a['compressor_ratio'] <= 20 or not -80 <= a['compressor_threshold_db'] <= 0 or min(a['attack_ms'],a['release_ms']) <= 0:
         raise ValueError('invalid amp')
     if not -0.5 <= a.get('asymmetry', 0.0) <= 0.5 or not 15 <= a.get('highpass_hz', 28.0) <= 120:
@@ -215,12 +200,10 @@ def render(events, seconds, owners=1, config=None):
             amp = (r[5]/127)**x['velocity_exponent']*STROKE.get(kind, 1.)
             if 'frets' not in c:
                 width = x['pick_ms'] if r[9] else x['finger_ms']
-                pole = math.exp(-2/(SR*width/1000))
                 cutoff = x['lowpass_hz']*(1.8 if r[9] else 1.)
                 if v_corner_exp > 0.0:
                     cutoff *= (max(r[5], 1.0)/127.0)**v_corner_exp
-                alpha = 1-math.exp(-2*math.pi*min(cutoff,20000)/SR)
-                pulse = amp*lfilter([alpha],[1,-(1-alpha)], (1-pole)*pole**np.arange(512))
+                pulse = exp_pluck_pulse(width, cutoff, amp, SR)
                 if stiffness is not None:
                     pulse = stiff_string.pluck(pulse, r[8], x.get('pluck_comb', 1.), opens_hz[lane], stiffness[lane], reach)
             length = 960 if kind == 6 else 192

@@ -10,7 +10,6 @@ and integration with models.amplifier. No samples enter synthesis.
 """
 from __future__ import annotations
 
-import json
 import math
 from pathlib import Path
 
@@ -20,10 +19,9 @@ from soundbench.scripts.models import fretted_string, guitar, stiff_string
 from soundbench.scripts.models.amplifier import SPEAKER_PRESETS, amplify
 from soundbench.scripts.models.banjo import _output_guard, _render
 from soundbench.scripts.models.dsp import (
-    aperture_smooth,
-    assign_plucked_string,
-    hollow_body,
-    pickup_circuit as _pickup_circuit,
+    add_slide_noise, aperture_smooth, assign_plucked_string, configure_tuning,
+    exp_pluck_pulse, hollow_body, pickup_circuit as _pickup_circuit,
+    validate_body_modes, validate_decay_curve, validate_finite_tables, validate_plucked_events,
 )
 from soundbench.scripts.models.string_loss import dispersion_stages, loss_bank
 from soundbench.scripts.paths import PRESETS, read_preset
@@ -82,12 +80,11 @@ def load_config(path=CONFIG):
         raise ValueError(f"expected tables {sorted(expected)} and optionally frets with pluck, got {sorted(c)}")
     e, s, x, b, bridge, p, a = (c[k] for k in ("engine", "strings", "excitation", "body", "bridge", "pickup", "amp"))
 
-    for name, table in (("engine", e), ("strings", s), ("excitation", x), ("body", b), ("bridge", bridge), ("pickup", p), ("frets", c.get("frets", {})), ("pluck", c.get("pluck", {}))):
-        for k, v in table.items():
-            if name == "excitation" and k == "fractional_pluck" and isinstance(v, bool):
-                continue
-            if not np.all(np.isfinite(np.asarray(v, dtype=float))):
-                raise ValueError(f"{name}.{k} must be finite")
+    validate_finite_tables(
+        (("engine", e), ("strings", s), ("excitation", x), ("body", b), ("bridge", bridge),
+         ("pickup", p), ("frets", c.get("frets", {})), ("pluck", c.get("pluck", {}))),
+        skip_bool=(("excitation", "fractional_pluck"),),
+    )
 
     if e["sample_rate"] != SR or e["output_gain"] <= 0 or not 0 <= e["tail_seconds"] <= 15:
         raise ValueError("invalid engine configuration")
@@ -115,9 +112,7 @@ def load_config(path=CONFIG):
         st = np.asarray(s["dispersion_stages"], dtype=float)
         if st.shape != (6, 3) or np.any(st < -0.98) or np.any(st > 0.0):
             raise ValueError("strings.dispersion_stages needs shape (6, 3) in [-0.98, 0]")
-    hz, times = np.array(s["decay_hz"], float), np.array(s["decay_t60"], float)
-    if hz.ndim != 1 or len(hz) < 2 or hz[0] <= 0 or hz[-1] > SR / 2 or np.any(np.diff(hz) <= 0) or times.shape != (6, len(hz)) or np.any(times <= 0):
-        raise ValueError("invalid decay curves")
+    validate_decay_curve(s, 6, SR)
     if any(not 0 <= m <= 0.5 for m in s["polarization_mix"]) or any(r <= 0 for r in s["polarization_rate"]) or any(abs(v) > 20 for v in s["polarization_cents"]):
         raise ValueError("invalid polarizations")
     if not 0.0 <= s["course_mix"] <= 0.65 or not 0.0 <= s["course_delay_ms"] <= 6.0 or not 0.0 <= s["course_position_spread"] <= 0.08:
@@ -135,10 +130,9 @@ def load_config(path=CONFIG):
         raise ValueError("invalid excitation dynamics or noise")
     if not 0 < x["contact_ms"] <= 5 or not 0 <= x["restrike_keep"] <= 1:
         raise ValueError("invalid pick contact")
-    if not 0 <= b["mix"] <= 1.0 or not (len(b["frequency_hz"]) == len(b["t60_seconds"]) == len(b["weights"])) or not len(b["weights"]):
+    if not 0 <= b["mix"] <= 1.0:
         raise ValueError("invalid hollow-body table")
-    if any(not 20 < f < 20000 for f in b["frequency_hz"]) or any(not 0 < t <= 0.5 for t in b["t60_seconds"]) or any(w < 0 for w in b["weights"]):
-        raise ValueError("invalid hollow-body modes")
+    validate_body_modes(b)
     if not 0 <= bridge["coupling"] <= 0.02:
         raise ValueError("invalid bridge coupling")
     if not (len(p["position"]) == len(p["aperture"]) == len(p["weight"])) or not len(p["position"]):
@@ -175,21 +169,7 @@ def load_config(path=CONFIG):
 
 def configure(c, tuning=None, capo=0):
     """Apply a named tuning or six absolute MIDI open pitches, high to low."""
-    c = json.loads(json.dumps(c))
-    if tuning is not None:
-        opens = TUNINGS.get(tuning) if isinstance(tuning, str) else tuning
-        if opens is None or np.shape(opens) != (6,):
-            raise ValueError(f"unknown tuning {tuning!r}; choose from {', '.join(sorted(TUNINGS))} or six MIDI pitches")
-        c["strings"]["open_midi"] = [float(p) for p in opens]
-    if not isinstance(capo, int) or not 0 <= capo <= 12:
-        raise ValueError("capo must be integer 0..12")
-    prev_capo = int(c["strings"].get("capo", 0))
-    if capo != prev_capo:
-        c["strings"]["open_midi"] = [float(p) - prev_capo + capo for p in c["strings"]["open_midi"]]
-        c["strings"]["capo"] = capo
-    if any(not 28 <= p <= 88 for p in c["strings"]["open_midi"]):
-        raise ValueError("open pitches must be in MIDI 28..88")
-    return c
+    return configure_tuning(c, tuning, capo, TUNINGS, track_capo=True)
 
 
 def assign_string(pitch, config, explicit=None, sounding=None, started=None):
@@ -394,23 +374,7 @@ def render(events, seconds, owners=1, config=None, *,
     (0 preset/pick, 1 flesh/thumb, 2 bright/hard pick).
     """
     c = config or load_config()
-    if not math.isfinite(seconds) or seconds < 0 or not isinstance(owners, int) or owners < 1:
-        raise ValueError("invalid duration or owner count")
-    rows = np.asarray(events, dtype=float).reshape(-1, 11)
-    if not np.all(np.isfinite(rows)):
-        raise ValueError("events must be finite")
-    for row in rows:
-        if (row[0] < 0 or row[1] not in range(6) or row[2] not in range(6) or row[3] not in range(owners)
-                or not 0 <= row[5] <= 127 or row[10] < 0 or row[10] != round(row[10]) or row[6] < 0
-                or row[7] not in (0, 1)
-                or (row[9] not in (0, 1, 2) if row[1] != 5 else not (row[9] == 0 or 0.005 <= row[9] <= 2))):
-            raise ValueError("invalid event")
-        if row[1] == 1 and row[8] not in (0, 1, 2):
-            raise ValueError("release policy must be normal, let ring, or force")
-        if row[1] in (0, 2, 3, 4):
-            assign_string(row[4], c, int(row[2]) + 1)
-
-    rows = rows[np.argsort(rows[:, 0], kind="stable")].copy()
+    rows = validate_plucked_events(events, seconds, owners, 6, assign_string, c)
     s, x, b, bridge, p, e = (c[k] for k in ("strings", "excitation", "body", "bridge", "pickup", "engine"))
     n_samples = round(seconds * SR)
     if n_samples == 0:
@@ -452,16 +416,7 @@ def render(events, seconds, owners=1, config=None, *,
     for i, row in enumerate(rows):
         st = int(row[2])
         own = int(row[3])
-        if row[1] == 2 and moves.get((int(row[0]), int(row[10])), 0) >= 2 and x["slide_noise"] > 0:
-            rng = np.random.default_rng(np.random.SeedSequence([e["seed"], int(row[10]), int(row[0])]))
-            if rng.random() < 0.35:
-                length = min(2400, max(144, int(row[6])))
-                burst = lfilter([1, -1], [1, -0.8], rng.normal(size=length)) * np.sin(np.pi * np.arange(length) / length) ** 2
-                burst /= max(np.sqrt(np.sum(burst * burst)), 1e-12)
-                onset = int(row[0])
-                end = min(n_samples, onset + length)
-                if end > onset:
-                    slides[own, onset:end] += burst[:end - onset] * x["slide_noise"]
+        add_slide_noise(slides, row, moves.get((int(row[0]), int(row[10])), 0), e["seed"], x["slide_noise"])
         if row[1] not in (0, 3, 4):
             continue
         rng = np.random.default_rng(np.random.SeedSequence([e["seed"], int(row[10]), st, own]))
@@ -471,14 +426,9 @@ def render(events, seconds, owners=1, config=None, *,
             raise ValueError("pluck position must be between 0 and 0.5")
         hardness = int(row[9])
         width = pick_strings[st] * (2.1 if hardness == 1 else 0.72 if hardness == 2 else 1.0)
-        pole = math.exp(-2.0 / (SR * width / 1000.0))
-        pulse = (1.0 - pole) * pole ** np.arange(512)
-        cutoff = lp_strings[st] * (0.55 if hardness == 1 else 1.35 if hardness == 2 else 1.0)
-        cutoff = min(20000.0, cutoff * max(row[5] / 127.0, 0.01) ** x["velocity_corner_exponent"])
-        alpha = 1.0 - math.exp(-2.0 * math.pi * cutoff / SR)
-        amplitude = (row[5] / 127.0) ** x["velocity_exponent"]
-        amplitude *= STROKE.get(int(row[1]), 1.0)
-        pulse = amplitude * lfilter([alpha], [1.0, -(1.0 - alpha)], pulse)
+        cutoff = lp_strings[st] * (0.55 if hardness == 1 else 1.35 if hardness == 2 else 1.0) * max(row[5] / 127.0, 0.01) ** x["velocity_corner_exponent"]
+        amplitude = (row[5] / 127.0) ** x["velocity_exponent"] * STROKE.get(int(row[1]), 1.0)
+        pulse = exp_pluck_pulse(width, cutoff, amplitude, SR)
         if stiffness is not None and not fretted:
             pulse = stiff_string.pluck(pulse, row[8], x.get("pluck_comb", 1.0), open_hz[st], stiffness[st], reach)
         pulses[i, :len(pulse)] = pulse

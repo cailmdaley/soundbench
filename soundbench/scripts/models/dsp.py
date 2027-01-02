@@ -1,6 +1,7 @@
 """Shared DSP filters, magnetic pickup circuits, hollow-body resonators and string allocation."""
 from __future__ import annotations
 
+import json
 import math
 
 import numpy as np
@@ -107,27 +108,121 @@ def pickup_circuit(y, pickup_cfg, *, tone_override=None, sr=SR, min_fc: float = 
     return sosfilt(sos, y, axis=-1)
 
 
+def exp_pluck_pulse(width_ms, cutoff_hz, amplitude, sr=SR, length=512):
+    """Exponential pluck excitation passed through a one-pole lowpass."""
+    pole = math.exp(-2.0 / (sr * width_ms / 1000.0))
+    alpha = 1.0 - math.exp(-2.0 * math.pi * min(cutoff_hz, 20000.0) / sr)
+    return amplitude * lfilter([alpha], [1.0, -(1.0 - alpha)], (1.0 - pole) * pole ** np.arange(length))
+
+
+def modal_resonators(signal_2d, freqs, t60s, weights, sr=SR, *, normalize: bool = False):
+    """Parallel causal peak-normalized 2nd-order modal resonators along axis=-1."""
+    weights = np.asarray(weights, dtype=np.float64)
+    if normalize:
+        w_norm = float(np.sum(np.abs(weights)))
+        if w_norm <= 1e-12:
+            return np.zeros_like(signal_2d)
+        weights = weights / w_norm
+    out = np.zeros_like(signal_2d)
+    for f, t60, w in zip(freqs, t60s, weights):
+        if abs(w) <= 1e-12:
+            continue
+        r, ang = math.exp(-math.log(1000.0) / (sr * t60)), 2.0 * math.pi * f / sr
+        b = (1.0 - r) * abs(1.0 - r * np.exp(-2j * ang))
+        out += w * lfilter([b], [1.0, -2.0 * r * math.cos(ang), r * r], signal_2d, axis=-1)
+    return out
+
+
 def hollow_body(signal_2d, body_cfg, sr=SR):
     """Parallel causal modal resonators for semi-hollow/hollow-body cavity & top."""
     mix = float(body_cfg.get("mix", 0.0))
     if mix <= 1e-9:
         return np.zeros_like(signal_2d)
-    freqs = np.asarray(body_cfg["frequency_hz"], dtype=np.float64)
-    t60s = np.asarray(body_cfg["t60_seconds"], dtype=np.float64)
-    weights = np.asarray(body_cfg["weights"], dtype=np.float64)
-    w_norm = float(np.sum(np.abs(weights)))
-    if w_norm <= 1e-12:
-        return np.zeros_like(signal_2d)
-    weights = weights / w_norm
-    out = np.zeros_like(signal_2d)
-    for f, t60, w in zip(freqs, t60s, weights):
-        if abs(w) <= 1e-12:
-            continue
-        r = math.exp(-math.log(1000.0) / (sr * t60))
-        ang = 2.0 * math.pi * f / sr
-        b = (1.0 - r) * abs(1.0 - r * np.exp(-2j * ang))
-        out += w * lfilter([b], [1.0, -2.0 * r * math.cos(ang), r * r], signal_2d, axis=-1)
-    return mix * out
+    return mix * modal_resonators(signal_2d, body_cfg["frequency_hz"], body_cfg["t60_seconds"], body_cfg["weights"], sr, normalize=True)
+
+
+def validate_finite_tables(tables, *, skip_str: bool = False, skip_bool=()):
+    """Verify every numeric entry across named config tables is finite."""
+    bool_ok = set(skip_bool)
+    for name, table in tables:
+        for k, v in table.items():
+            if (skip_str and isinstance(v, str)) or ((name, k) in bool_ok and isinstance(v, bool)):
+                continue
+            if not np.all(np.isfinite(np.asarray(v, dtype=float))):
+                raise ValueError(f"{name}.{k} must be finite")
+
+
+def validate_decay_curve(strings, count: int, sr: int = SR):
+    """Verify rising frequency knots <= Nyquist and positive (count, knots) T60 table."""
+    hz, times = np.asarray(strings["decay_hz"], float), np.asarray(strings["decay_t60"], float)
+    if hz.ndim != 1 or len(hz) < 2 or hz[0] <= 0 or hz[-1] > sr / 2 or np.any(np.diff(hz) <= 0) or times.shape != (count, len(hz)) or np.any(times <= 0):
+        raise ValueError("invalid decay curves")
+
+
+def validate_body_modes(body, *, max_hz: float = 20000.0, max_t60: float = 0.5,
+                        allow_negative_weights: bool = False, inclusive_min_hz: bool = False):
+    """Verify equal-length parallel body modal arrays and physical bounds."""
+    freqs, t60s, weights = body["frequency_hz"], body["t60_seconds"], body["weights"]
+    if not (len(freqs) == len(t60s) == len(weights)) or not weights:
+        raise ValueError("body arrays must have equal nonzero length")
+    if any((f < 20 if inclusive_min_hz else f <= 20) or f >= max_hz for f in freqs) or any(not 0 < t <= max_t60 for t in t60s):
+        raise ValueError("invalid body modes")
+    if (sum(abs(w) for w in weights) <= 0) if allow_negative_weights else any(w < 0 for w in weights):
+        raise ValueError("invalid body modes")
+
+
+def configure_tuning(config, tuning, capo, tunings, *, track_capo: bool = False):
+    """Apply a named or explicit six-string tuning and capo, checking MIDI 28..88 bounds."""
+    c = json.loads(json.dumps(config))
+    if tuning is not None:
+        opens = tunings.get(tuning) if isinstance(tuning, str) else tuning
+        if opens is None or np.shape(opens) != (6,):
+            raise ValueError(f"unknown tuning {tuning!r}; choose from {', '.join(sorted(tunings))} or six MIDI pitches")
+        c["strings"]["open_midi"] = [float(p) for p in opens]
+    if not isinstance(capo, int) or not 0 <= capo <= 12:
+        raise ValueError("capo must be integer 0..12")
+    delta = capo - (int(c["strings"].get("capo", 0)) if track_capo else 0)
+    if delta:
+        c["strings"]["open_midi"] = [float(p) + delta for p in c["strings"]["open_midi"]]
+    if track_capo:
+        c["strings"]["capo"] = capo
+    if any(not 28 <= p <= 88 for p in c["strings"]["open_midi"]):
+        raise ValueError("open pitches must be in MIDI 28..88")
+    return c
+
+
+def validate_plucked_events(events, seconds, owners, count: int, assign_fn, config):
+    """Validate and chronologically sort 11-column guitar/electric-guitar events."""
+    if not math.isfinite(seconds) or seconds < 0 or not isinstance(owners, int) or owners < 1:
+        raise ValueError("invalid duration or owner count")
+    rows = np.asarray(events, dtype=float).reshape(-1, 11)
+    if not np.all(np.isfinite(rows)):
+        raise ValueError("events must be finite")
+    for row in rows:
+        if (row[0] < 0 or row[1] not in range(6) or row[2] not in range(count) or row[3] not in range(owners)
+                or not 0 <= row[5] <= 127 or row[10] < 0 or row[10] != round(row[10]) or row[6] < 0
+                or row[7] not in (0, 1)
+                or (row[9] not in (0, 1, 2) if row[1] != 5 else not (row[9] == 0 or 0.005 <= row[9] <= 2))):
+            raise ValueError("invalid event")
+        if row[1] == 1 and row[8] not in (0, 1, 2):
+            raise ValueError("release policy must be normal, let ring, or force")
+        if row[1] in (0, 2, 3, 4):
+            assign_fn(row[4], config, int(row[2]) + 1)
+    return rows[np.argsort(rows[:, 0], kind="stable")].copy()
+
+
+def add_slide_noise(slides, row, move: float, seed: int, gain: float):
+    """Add a seeded finger-slide friction burst for pitch ramps >= 2 semitones."""
+    if row[1] == 2 and move >= 2 and gain > 0:
+        rng = np.random.default_rng(np.random.SeedSequence([seed, int(row[10]), int(row[0])]))
+        if rng.random() < 0.35:
+            length = min(2400, max(144, int(row[6])))
+            burst = lfilter([1, -1], [1, -0.8], rng.normal(size=length)) * np.sin(np.pi * np.arange(length) / length) ** 2
+            burst /= max(np.sqrt(np.sum(burst * burst)), 1e-12)
+            onset, owner = int(row[0]), int(row[3])
+            end = min(slides.shape[1], onset + length)
+            if end > onset:
+                slides[owner, onset:end] += burst[:end - onset] * gain
 
 
 def assign_plucked_string(pitch, config, explicit=None, sounding=None, started=None, *,

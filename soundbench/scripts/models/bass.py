@@ -11,7 +11,10 @@ import numpy as np
 from numba import njit
 from scipy.signal import lfilter
 from soundbench.scripts.models.banjo import _output_guard
-from soundbench.scripts.models.dsp import assign_plucked_string
+from soundbench.scripts.models.dsp import (
+    assign_plucked_string, modal_resonators,
+    validate_body_modes, validate_decay_curve, validate_finite_tables,
+)
 from soundbench.scripts.paths import preset_path, read_preset
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -23,10 +26,7 @@ def load_config(path=CONFIG):
     c = read_preset(path)
     if set(c) != {'engine', 'strings', 'excitation', 'body', 'fingerboard'}:
         raise ValueError('expected engine, strings, excitation, body, fingerboard')
-    for table in c.values():
-        for value in table.values():
-            if not np.all(np.isfinite(np.asarray(value, dtype=float))):
-                raise ValueError('parameters must be finite')
+    validate_finite_tables(c.items())
     e, s, x, b, f = (c[k] for k in ('engine','strings','excitation','body','fingerboard'))
     if e['sample_rate'] != 48000 or e['output_gain'] <= 0 or not 0.5 <= e['tail_seconds'] <= 5 or type(e['seed']) is not int or e['seed'] < 0:
         raise ValueError('invalid engine')
@@ -39,8 +39,7 @@ def load_config(path=CONFIG):
         raise ValueError('invalid neck/release')
     if not np.allclose(np.sqrt(np.array(s['tension_n'])/s['linear_density_kg_m'])/(2*np.array(s['length_m'])),440*2**((np.array(s['open_midi'])-69)/12),rtol=.002):
         raise ValueError('tension, density and length must agree with open tuning')
-    if np.shape(s['decay_t60']) != (4,len(s['decay_hz'])) or min(np.ravel(s['decay_t60'])) <= 0 or min(s['decay_hz']) <= 0 or np.any(np.diff(s['decay_hz']) <= 0):
-        raise ValueError('invalid string decay curves')
+    validate_decay_curve(s, 4)
     if not 0 < x['position'] < .5 or not 0 < x['contact_ms'] <= 15 or not 0 < x['lowpass_hz'] < 20000 or not 0 <= x['intonation_cents'] <= 15 or not 0 < x['displacement_m'] <= .01 or not 0 < x['velocity_exponent'] <= 3:
         raise ValueError('invalid excitation')
     for key,low,high in [('attack_gain',0,8),('attack_t60',.06,.6),('attack_loss_slope',.2,2),('release_noise_gain',0,.8),('release_noise_ms',1,15),('attack_velocity_power',0,10)]:
@@ -50,7 +49,8 @@ def load_config(path=CONFIG):
         raise ValueError('flesh contact must last 1.5..10 ms')
     if not 0 <= x['noise_gain'] <= .1 or not 0 <= x['position_jitter'] <= .1:
         raise ValueError('invalid contact noise/jitter')
-    if not len(b['weights']) or not (len(b['frequency_hz']) == len(b['t60_seconds']) == len(b['weights'])) or min(b['frequency_hz']) < 20 or max(b['frequency_hz']) >= 20000 or min(b['t60_seconds']) <= 0 or max(b['t60_seconds']) > .4 or min(b['weights']) < 0 or b['direct'] < 0:
+    validate_body_modes(b, max_t60=0.4, inclusive_min_hz=True)
+    if b['direct'] < 0:
         raise ValueError('invalid body modes')
     if not 0 < f['position'] < 1 or not 0 < f['clearance_m'] < .02 or not 0 <= f['restitution'] <= 1 or not 1 <= f['slap_displacement_multiplier'] <= 8 or not 0 <= f['impact_gain'] <= .1:
         raise ValueError('invalid contact')
@@ -268,13 +268,7 @@ def render(events, seconds, owners=1, config=None):
         f['position'],f['clearance_m'],f['restitution'],f['impact_gain'],
         round(x.get('flesh_contact_ms',3.)*sr/1000),attack_amplitudes,
         x.get('attack_t60',.3),x.get('attack_loss_slope',.8))
-    audio = b['direct']*string + impact
-    drive = string+impact
-    for hz,t60,weight in zip(b['frequency_hz'],b['t60_seconds'],b['weights']):
-        radius = math.exp(-math.log(1000)/(sr*t60))
-        angle = 2*np.pi*hz/sr
-        modal_in = (1-radius)*abs(1-radius*np.exp(-2j*angle))
-        audio += weight*lfilter([modal_in],[1,-2*radius*math.cos(angle),radius**2],drive,axis=1)
+    audio = b['direct']*string + impact + modal_resonators(string + impact, b['frequency_hz'], b['t60_seconds'], b['weights'], sr=sr)
     # Remove displacement offset without attenuating E1's fundamental significantly.
     audio = lfilter([1,-1],[1,-math.exp(-2*np.pi*8/sr)],audio,axis=1)*e['output_gain']
     return _output_guard(audio,.85,.98)
