@@ -81,8 +81,10 @@ def render_model_stems(performed_midi, score_midi, settings, bindings, output_di
                                  text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         return manifest, process
 
+    # Schedule the heaviest multi-worker renderers first so short stems fill the shadow.
+    ordered = sorted(jobs, key=lambda m: 0 if m == "piano" else (1 if m == "drums" else 2))
     with ThreadPoolExecutor(workers) as pool:
-        runs = dict(zip(jobs, pool.map(run, jobs)))
+        runs = dict(zip(ordered, pool.map(run, ordered)))
     stems = {}
     for model, (manifest, process) in runs.items():
         if process.returncode:
