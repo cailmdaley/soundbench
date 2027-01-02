@@ -133,16 +133,35 @@ def load_config(path=CONFIG, tuning='standard'):
     return c
 
 
-def assign_string(pitch, config, explicit=None, occupied=()):
+def assign_string(pitch, config, explicit=None, occupied=(), slack=0.0):
     if explicit is not None and (type(explicit) is not int or explicit not in range(1, 5)):
         raise ValueError('string must be 1..4, high to low')
     opens = config['strings']['open_midi']
-    choices = [explicit-1] if explicit is not None else range(4)
-    choices = [s for s in choices if 0 <= pitch-opens[s] <= config['strings']['max_semitones']]
+    pool = [explicit-1] if explicit is not None else range(4)
+    choices = [s for s in pool if 0 <= pitch-opens[s] <= config['strings']['max_semitones']]
     free = [s for s in choices if s not in occupied]
-    if not free:
-        raise ValueError(f'no free playable string for MIDI {pitch}; pin double stops')
-    return min(free, key=lambda s: (pitch-opens[s], s))
+    if free:
+        return min(free, key=lambda s: (pitch-opens[s], s))
+    if slack > 0:
+        relaxed = [s for s in pool if s not in occupied and -slack <= pitch-opens[s] < 0]
+        if relaxed:
+            return min(relaxed, key=lambda s: (opens[s]-pitch, s))
+    raise ValueError(f'no free playable string for MIDI {pitch}; pin double stops')
+
+
+def _assign_note_string(pitch_start, pitch_min, pitch_max, config, explicit=None, occupied=(), slack=0.0):
+    """Pick a free string covering a note's bend range, falling back to `slack` below open."""
+    if pitch_min == pitch_max:
+        return assign_string(pitch_start, config, explicit, occupied, slack=slack)
+    if explicit is not None and (type(explicit) is not int or explicit not in range(1, 5)):
+        raise ValueError('string must be 1..4, high to low')
+    opens = config['strings']['open_midi']
+    max_st = config['strings']['max_semitones']
+    pool = [explicit-1] if explicit is not None else range(4)
+    full = [s for s in pool if s not in occupied and opens[s] <= pitch_min and pitch_max <= opens[s]+max_st]
+    if full:
+        return min(full, key=lambda s: (pitch_start-opens[s], s))
+    return assign_string(pitch_start, config, explicit, occupied, slack=slack)
 
 
 # The bow junction runs at twice the output rate. Slip times fall on the
@@ -163,7 +182,7 @@ def _loss(serialized):
     without it, one 65-tap filter carries the whole curve.
     """
     s = json.loads(serialized)
-    low = min(s['open_midi'])-1
+    low = min(s['open_midi'])-2
     rates = np.log(1000)/np.array(s['decay_t60'])
     bank, delay = [], []
     for p in range(low, max(s['open_midi'])+s['max_semitones']+1):
@@ -438,6 +457,24 @@ def _curves(note, i, j):
     """Pitch, bow force, bow speed, contact point and finger force of one note over samples [i, j)."""
     t = (np.arange(i, j)-note['on'])/48000
     pitch = note['base']+note['slide']*np.maximum(0, 1-t/note['slide_seconds'])
+    bend0 = note.get('bend', 0.0)
+    bend_events = [(a, value) for a, control, value in note['controls'] if control == 'bend']
+    if bend0 != 0.0 or bend_events:
+        bend = np.full(j-i, bend0)
+        idx = np.arange(i, j)
+        ramp = max(1, round(.004*48000))
+        prev = bend0
+        for pos, (a, value) in enumerate(bend_events):
+            if a <= note['on']:
+                bend[:] = value
+                prev = value
+                continue
+            next_a = bend_events[pos+1][0] if pos+1 < len(bend_events) else a+ramp
+            span = max(1, min(ramp, next_a-a))
+            u = np.clip((idx-a)/span, 0., 1.)
+            bend = np.where(idx >= a, prev+(value-prev)*u, bend)
+            prev = value
+        pitch = pitch + bend
     vibrato_env = np.clip((t-note['vibrato_delay'])/note['vibrato_ramp'], 0, 1)
     pitch += note['vibrato']/100*np.sin(2*np.pi*note['vibrato_rate']*np.maximum(0, t-note['vibrato_delay'])+note['phase'])*vibrato_env
     if note['pizz']:
@@ -525,7 +562,25 @@ def plan(rows, seconds, config, owners, player=True):
     planned_end = np.zeros(4)
     planned_strings = []
     for row in ordered:
-        s = assign_string(row['pitch'], c, row.get('string'), np.where(planned_end > row['time']+1e-6)[0])
+        b0 = float(row.get('bend', 0.0))
+        if not math.isfinite(b0) or not -24.0 <= b0 <= 24.0:
+            raise ValueError('bend must be finite and in -24..24 semitones')
+        b_vals = [b0]
+        b_init = b0
+        for dt, control, value in row.get('controls', []):
+            if control == 'bend':
+                if not np.isfinite(dt+value) or not -24.0 <= value <= 24.0:
+                    raise ValueError('invalid bend control')
+                if dt == 0:
+                    b_init = float(value)
+                b_vals.append(float(value))
+        p_start = row['pitch'] + b_init
+        p_min = row['pitch'] + min(b_vals)
+        p_max = row['pitch'] + max(b_vals)
+        micro_or_bent = abs(row['pitch']-round(row['pitch'])) > 1e-6 or any(v != 0.0 for v in b_vals)
+        slack = min(2.0, max(0.75, -min(b_vals))) if micro_or_bent else 0.0
+        s = _assign_note_string(p_start, p_min, p_max, c, row.get('string'),
+                                np.where(planned_end > row['time']+1e-6)[0], slack=slack)
         planned_strings.append(s)
         planned_end[s] = row['off']
     # Resolve actual slur/crossing membership and bow-change segments on one
@@ -581,7 +636,7 @@ def plan(rows, seconds, config, owners, player=True):
         next_on_string[s] = ordered[j]
     for row_index, row in enumerate(ordered):
         allowed = {'time', 'off', 'pitch', 'velocity', 'owner', 'string', 'slur', 'force', 'speed', 'position', 'vibrato', 'vibrato_delay', 'vibrato_rate', 'slide', 'slide_seconds', 'chop', 'controls', 'player', 'bow_style', 'phrase_end', 'grit',
-                   'pizz', 'dynamics', 'stroke_seconds', 'drive'}
+                   'pizz', 'dynamics', 'stroke_seconds', 'drive', 'bend'}
         if set(row)-allowed:
             raise ValueError(f'unknown fiddle note keys: {set(row)-allowed}')
         if any(not np.isfinite(row[k]) for k in ('time', 'off', 'pitch', 'velocity')) or not 0 <= row['time'] < row['off'] <= seconds or not 1 <= row['velocity'] <= 127:
@@ -610,7 +665,20 @@ def plan(rows, seconds, config, owners, player=True):
             directions[s] = bow
         if not pizz:
             end[s] = row['off']
-        assignment.append({'time': row['time'], 'pitch': row['pitch'], 'string': s+1, 'owner': owner, 'slur': slur, 'crossing': crossing})
+        bend0 = float(row.get('bend', 0.0))
+        if not math.isfinite(bend0) or not -24.0 <= bend0 <= 24.0:
+            raise ValueError('bend must be finite and in -24..24 semitones')
+        bend_init = bend0
+        bend_vals = [bend0]
+        for dt, control, value in row.get('controls', []):
+            if control == 'bend':
+                if dt == 0:
+                    bend_init = float(value)
+                bend_vals.append(float(value))
+        pitch_start = row['pitch'] + bend_init
+        has_bend = any(v != 0.0 for v in bend_vals)
+        slack = min(2.0, max(0.75, -min(bend_vals))) if (abs(row['pitch']-round(row['pitch'])) > 1e-6 or has_bend) else 0.0
+        assignment.append({'time': row['time'], 'pitch': pitch_start, 'string': s+1, 'owner': owner, 'slur': slur, 'crossing': crossing})
         style = row.get('bow_style', 'normal')
         if style not in ('normal', 'surface', 'crunch', 'raw'):
             raise ValueError('bow_style must be normal, surface, crunch or raw')
@@ -630,13 +698,13 @@ def plan(rows, seconds, config, owners, player=True):
         slide_s = float(row.get('slide_seconds', .12))
         if not 0 <= vibrato <= 35 or not -3 <= slide <= 3 or not .01 <= slide_s <= 1:
             raise ValueError('vibrato 0..35 cents; slide -3..3 semitones, 0.01..1 seconds')
-        if row['pitch']+slide < opens[s]:
+        if pitch_start+slide < opens[s]-slack:
             raise ValueError('slide starts below open string')
-        if abs(row['pitch']-opens[s]) < .01:
+        if abs(pitch_start-opens[s]) < .01 and not has_bend:
             vibrato = 0.
         # The player hears the bow's flattening and places the finger (or
         # tunes the peg) to correct it.
-        base = row['pitch']+(fiddle_player.intonation(table, row['pitch']) if played and not pizz else 0.)
+        base = row['pitch']+(fiddle_player.intonation(table, pitch_start) if played and not pizz else 0.)
         f = row.get('force', c['bow']['force']*max(.12, c['strings']['impedance'][s])/.12)
         v = row.get('speed', c['bow']['speed'])
         grit = float(row.get('grit', .25))
@@ -651,7 +719,8 @@ def plan(rows, seconds, config, owners, player=True):
             if not np.isfinite(dt+value) or not 0 <= dt <= row['off']-row['time']:
                 raise ValueError('invalid control time')
             if not (control == 'force' and .002 <= value <= 1 or control == 'speed' and .01 <= value <= .5
-                    or control == 'position' and .04 <= value <= .3 or control in ('dynamics', 'drive') and 0 <= value <= 1):
+                    or control == 'position' and .04 <= value <= .3 or control in ('dynamics', 'drive') and 0 <= value <= 1
+                    or control == 'bend' and -24 <= value <= 24):
                 raise ValueError('invalid continuous bow control')
             events.append((min(off, on+round(dt*48000)), control, value))
         manual_force = 'force' in row or any(control == 'force' for _, control, _ in events)
@@ -679,13 +748,13 @@ def plan(rows, seconds, config, owners, player=True):
         if bite is not None:
             bite = .008 if crossing else min(bite, attack)
         change = .008 if rolled else .010 if connected_out else max(c['bow']['change_seconds'], .025) if played else c['bow']['change_seconds']
-        note = dict(string=s, on=on, off=off, duration=row['off']-row['time'], pitch=row['pitch'], base=base,
+        note = dict(string=s, on=on, off=off, duration=row['off']-row['time'], pitch=row['pitch'], base=base, bend=bend0,
                     slide=slide, slide_seconds=slide_s, vibrato=vibrato, vibrato_delay=vibrato_delay,
                     vibrato_rate=vibrato_rate, phase=rng.uniform(-.1, .1), force=f, speed=v, position=pos,
                     direction=start_direction, controls=events, played=played, style=style,
                     manual_force=manual_force, chop=chop, phrase_end=phrase_end, slur=slur,
                     continued=continued, attack=attack, bite=bite, change=change, impedance=c['strings']['impedance'][s],
-                    ratio=fiddle_player.force_ratio(table, row['pitch']), vibrato_ramp=g_vib_ramp, pizz=pizz,
+                    ratio=fiddle_player.force_ratio(table, pitch_start), vibrato_ramp=g_vib_ramp, pizz=pizz,
                     pluck_seconds=P['pluck_seconds'], pluck_release_ratio=P['pluck_release_ratio'],
                     pluck_lowpass_hz=P['pluck_lowpass_hz'], pluck_force=P['pluck_force'], dynamics=dynamics,
                     dynamics_speed=P['dynamics_speed'], dynamics_position=P['dynamics_position'],
@@ -697,13 +766,13 @@ def plan(rows, seconds, config, owners, player=True):
         release = max(.24, c['strings']['release_seconds']) if played else c['strings']['release_seconds']
         ring = .055 if played else 0.
         # The scored pitch, not the intonation-corrected one, says whether a finger is down.
-        stopped = abs(row['pitch']-opens[s]) > .01
+        stopped = abs(pitch_start-opens[s]) > .01 or has_bend
         note.update(pitch_end=pitch_end[0], force_end=force_end[0], speed_end=speed_end[0],
                     gap_end=min(n, round(next_row['time']*48000)) if continued else off,
                     ring_end=off+round(ring*48000), tail=min(n, off+round((ring+release)*48000)),
                     damping=np.exp(-math.log(1000)/(release*(440*2**((pitch_end[0]-69)/12)))) if stopped else 1.,
                     owner=owner, intensity=(row['velocity']/90)**1.2, grain=noise_scale,
-                    sway=noise_scale*(fiddle_player.steadiness(table, row['pitch']) if played else 1.))
+                    sway=noise_scale*(fiddle_player.steadiness(table, pitch_start) if played else 1.))
         notes.append(note)
     return notes, assignment
 

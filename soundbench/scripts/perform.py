@@ -419,6 +419,54 @@ def _pair_notes(events_by_track: list[list[Event]]):
     return pairs, onset_events, note_ons_by_track
 
 
+def _sync_pitchwheel_ticks(
+    events_by_track: list[list[Event]],
+    onset_events: list[Event],
+    pairs: dict[int, int],
+    output_ticks: dict[int, int],
+    warper: TimeWarper,
+) -> None:
+    """Keep pitchwheel events aligned with their shifted note onsets, bodies, and releases."""
+    by_id = {id(event): event for track in events_by_track for event in track}
+    onsets_at: dict[tuple[int, int, int], list[Event]] = defaultdict(list)
+    offs_at: dict[tuple[int, int, int], list[Event]] = defaultdict(list)
+    spans: dict[tuple[int, int], list[tuple[int, int, Event, Event]]] = defaultdict(list)
+    for onset in onset_events:
+        ch = onset.message.channel
+        onsets_at[(onset.track, ch, onset.tick)].append(onset)
+        partner_id = pairs.get(id(onset))
+        if partner_id is not None and partner_id in by_id:
+            off = by_id[partner_id]
+            offs_at[(off.track, ch, off.tick)].append(off)
+            spans[(onset.track, ch)].append((onset.tick, off.tick, onset, off))
+    for track_events in events_by_track:
+        for event in track_events:
+            if event.message.type != "pitchwheel":
+                continue
+            key = (event.track, event.message.channel)
+            at_onset = onsets_at.get((event.track, event.message.channel, event.tick))
+            if at_onset:
+                output_ticks[id(event)] = min(output_ticks[id(n)] for n in at_onset)
+                continue
+            covering = [
+                (on_t, onset, off)
+                for on_t, off_t, onset, off in spans.get(key, ())
+                if on_t < event.tick < off_t
+            ]
+            if covering:
+                _, onset, off = max(covering, key=lambda item: (item[0], item[1].order))
+                shift = output_ticks[id(onset)] - round(warper.apply(onset.tick))
+                shifted = round(warper.apply(event.tick)) + shift
+                output_ticks[id(event)] = max(
+                    output_ticks[id(onset)],
+                    min(output_ticks[id(off)], shifted),
+                )
+                continue
+            at_off = offs_at.get((event.track, event.message.channel, event.tick))
+            if at_off:
+                output_ticks[id(event)] = max(output_ticks[id(off)] for off in at_off)
+
+
 def _protect_retriggers(
     events_by_track: list[list[Event]],
     pairs: dict[int, int],
@@ -939,6 +987,7 @@ def perform_file(
         partner = pairs.get(id(event))
         if partner is not None:
             output_ticks[partner] = max(output_ticks[partner], output_ticks[id(event)] + 1)
+    _sync_pitchwheel_ticks(events_by_track, onset_events, pairs, output_ticks, warper)
 
     if the_room is not None:
         _room_pedal_ticks(events_by_track, onset_events, output_ticks, pedal_anchors,
@@ -973,13 +1022,16 @@ def perform_file(
                 message.velocity = min(127, max(1, round(velocity)))
                 note_count += 1
                 pitches.append(message.note)
-            priority = 0 if message.type == "note_off" or (
-                message.type == "note_on" and message.velocity == 0
-            ) else 1 if message.type == "note_on" else 0
+            priority = (
+                0 if message.type == "note_off" or (message.type == "note_on" and message.velocity == 0)
+                else 1 if message.type == "pitchwheel"
+                else 2 if message.type == "note_on"
+                else 0
+            )
             transformed.append((out_tick, priority, event.order, message))
         for extra_index, (target_track, out_tick, message) in enumerate(generated_pedals):
             if target_track == track_index:
-                priority = -1 if message.control != 64 else (0 if message.value < 64 else 1)
+                priority = -1 if message.control != 64 else (0 if message.value < 64 else 2)
                 transformed.append((out_tick, priority, 1_000_000 + extra_index, message))
         transformed.sort(key=lambda item: (item[0], item[1], item[2]))
         new_track = mido.MidiTrack()

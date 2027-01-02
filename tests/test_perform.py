@@ -462,6 +462,73 @@ class PerformTests(unittest.TestCase):
             self.assertGreater(warped[-1] - points[-1], 900)
             self.assertLess(abs(warper.apply(0)), 1e-9)
 
+    def test_pitchwheel_tracks_shifted_onsets_and_mid_note_bends(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "maqam.mid"
+            sidecar = root / "maqam.perform.toml"
+            output = root / "performed.mid"
+            midi = mido.MidiFile(type=1, ticks_per_beat=480)
+            midi.tracks.append(mido.MidiTrack([
+                mido.MetaMessage("set_tempo", tempo=500_000, time=0),
+                mido.MetaMessage("time_signature", numerator=4, denominator=4, time=0),
+                mido.MetaMessage("end_of_track", time=0),
+            ]))
+            # LilyPond-style quarter-tone sequence: E-half-flat (-2048) at 480,
+            # F natural (0) at 960 with a mid-note bend (+2048) at 1200.
+            midi.tracks.append(mido.MidiTrack([
+                mido.MetaMessage("track_name", name="kamanja", time=0),
+                mido.Message("note_on", channel=0, note=62, velocity=80, time=0),
+                mido.Message("note_off", channel=0, note=62, velocity=0, time=480),
+                mido.Message("pitchwheel", channel=0, pitch=-2048, time=0),
+                mido.Message("note_on", channel=0, note=64, velocity=80, time=0),
+                mido.Message("note_off", channel=0, note=64, velocity=0, time=480),
+                mido.Message("pitchwheel", channel=0, pitch=0, time=0),
+                mido.Message("note_on", channel=0, note=65, velocity=80, time=0),
+                mido.Message("pitchwheel", channel=0, pitch=2048, time=240),
+                mido.Message("note_off", channel=0, note=65, velocity=0, time=240),
+                mido.MetaMessage("end_of_track", time=0),
+            ]))
+            midi.save(source)
+            sidecar.write_text(
+                'seed = 7\n'
+                '[expression]\nmelody = "kamanja"\nmelody_lead_ms = 25\n'
+                '[groove]\nsubdivision = 4\ntiming_ms = [0, 45, -20, 10]\n'
+                '[humanize]\nonset_jitter_ms = 4\nvelocity_jitter = 0\n'
+            )
+            perform.perform_file(source, output, sidecar)
+            track_events = [
+                (idx, tick, msg) for idx, (_, tick, msg) in enumerate(absolute_messages(output))
+                if msg.type in ("note_on", "note_off", "pitchwheel")
+            ]
+            # Locate each note_on, its preceding onset pitchwheel, and mid-note bend
+            on_e = next((i, t) for i, t, m in track_events if m.type == "note_on" and m.note == 64 and m.velocity)
+            pw_e = next((i, t) for i, t, m in track_events if m.type == "pitchwheel" and m.pitch == -2048)
+            on_f = next((i, t) for i, t, m in track_events if m.type == "note_on" and m.note == 65 and m.velocity)
+            pw_f = next((i, t) for i, t, m in track_events if m.type == "pitchwheel" and m.pitch == 0)
+            pw_mid = next((i, t) for i, t, m in track_events if m.type == "pitchwheel" and m.pitch == 2048)
+            off_f = next((i, t) for i, t, m in track_events if m.type == "note_off" and m.note == 65)
+
+            # Onset-tied pitchwheels shifted away from score grid (480 / 960) in lockstep with note_on
+            self.assertNotEqual(on_e[1], 480)
+            self.assertNotEqual(on_f[1], 960)
+            self.assertEqual(pw_e[1], on_e[1])
+            self.assertLess(pw_e[0], on_e[0])
+            self.assertEqual(pw_f[1], on_f[1])
+            self.assertLess(pw_f[0], on_f[0])
+            # Mid-note bend keeps its 240-tick offset inside F's shifted span
+            self.assertEqual(pw_mid[1] - on_f[1], 240)
+            self.assertLess(pw_mid[1], off_f[1])
+
+            # With zero jitter/groove, equal-tick ordering is note_off < pitchwheel < note_on
+            plain_sidecar = root / "plain.perform.toml"
+            plain_out = root / "plain.mid"
+            plain_sidecar.write_text("[humanize]\nonset_jitter_ms = 0\nvelocity_jitter = 0\n")
+            perform.perform_file(source, plain_out, plain_sidecar)
+            at_480 = [m.type for _, t, m in absolute_messages(plain_out)
+                      if t == 480 and m.type in ("note_off", "pitchwheel", "note_on")]
+            self.assertEqual(at_480, ["note_off", "pitchwheel", "note_on"])
+
 
 if __name__ == "__main__":
     unittest.main()

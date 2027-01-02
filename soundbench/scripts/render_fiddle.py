@@ -14,6 +14,9 @@ import mido
 from soundbench.scripts.paths import data_path, preset_bytes, preset_path
 from soundbench.scripts.instrumentation import matching_tracks
 from soundbench.scripts.models.fiddle import load_config, render
+from soundbench.scripts.models.maqam import (
+    TUNING_OPTION_KEYS, note_pitch, parse_tuning, pitch_curve_for_note, read_pitchwheels,
+)
 from soundbench.scripts.perform import TempoMap
 from soundbench.scripts.render_model import write_wav
 
@@ -33,8 +36,10 @@ CONTINUOUS = ('force', 'speed', 'position', 'dynamics', 'drive')
 
 
 def schedule(midi, settings, indices, config, model='fiddle'):
-    """CCs are channel-scoped; controls update held notes as well as new notes."""
+    """CCs and pitchwheel are channel-scoped; controls update held notes as well as new notes."""
     tempo = TempoMap(midi)
+    options = settings.get(f'{model}_model', {})
+    maqam_tuning = parse_tuning(options)
     names = {i: midi.tracks[i].name for i in indices}
     pins = {}
     for selector, string in settings.get(f'{model}_strings', {}).items():
@@ -45,7 +50,9 @@ def schedule(midi, settings, indices, config, model='fiddle'):
             if index in pins:
                 raise ValueError('duplicate fiddle string binding')
             pins[index] = string
-    rows, channels, last = [], [], 0.
+    rows, channels, meta, last = [], [], [], 0.
+    track_bends = {index: read_pitchwheels(midi.tracks[index], tempo, maqam_tuning.bend_range_cents)
+                   for index in indices}
     for owner, index in enumerate(indices):
         states, active = {}, {}
         tick = 0
@@ -97,6 +104,7 @@ def schedule(midi, settings, indices, config, model='fiddle'):
                     note['string'] = pins[index]
                 rows.append(note)
                 channels.append((owner, msg.channel))
+                meta.append((index, msg.channel, msg.note))
                 active[key] = note
             elif msg.type in ('note_off', 'note_on'):
                 note = active.pop((msg.channel, msg.note), None)
@@ -120,6 +128,19 @@ def schedule(midi, settings, indices, config, model='fiddle'):
             if b['time']-a['time'] > .015 and a['off'] > b['time']:
                 a['off'] = b['time']
                 a['controls'] = [c for c in a['controls'] if c[0] <= a['off']-a['time']]
+    for row, (index, channel, raw_note) in zip(rows, meta):
+        base = raw_note if maqam_tuning.is_equal else note_pitch(raw_note, maqam_tuning)
+        row['pitch'] = base
+        ch_bends = track_bends[index].get(channel, ())
+        if ch_bends:
+            curve = pitch_curve_for_note(raw_note, row['time'], row['off'], ch_bends, maqam_tuning)
+            init_bend = curve[0][1] - float(base)
+            if abs(init_bend) > 1e-9:
+                row['bend'] = init_bend
+            if len(curve) > 1:
+                for dt, target in curve[1:]:
+                    row['controls'].append((dt, 'bend', target - float(base)))
+                row['controls'].sort(key=lambda c: c[0])
     return rows, max([r['off'] for r in rows]+[last])+config['engine']['tail_seconds']
 
 
@@ -133,8 +154,10 @@ def main():
     if model not in ('fiddle', 'viola', 'cello'):
         raise ValueError('manifest suffix must be .fiddle.json, .viola.json or .cello.json')
     options = data['settings'].get(f'{model}_model', {})
-    if set(options)-{'preset', 'tuning', 'output_gain'}:
-        raise ValueError(f'{model}_model accepts preset, tuning, output_gain')
+    allowed_options = {'preset', 'tuning', 'output_gain'} | TUNING_OPTION_KEYS
+    if set(options) - allowed_options:
+        raise ValueError(f'{model}_model accepts {", ".join(sorted(allowed_options))}')
+    parse_tuning(options)
     path = preset_path(model, options.get('preset'))
     config = load_config(path, options.get('tuning', 'standard'))
     if 'output_gain' in options:
