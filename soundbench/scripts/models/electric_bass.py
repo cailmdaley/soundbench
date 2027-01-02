@@ -106,6 +106,34 @@ def _compress_gains(y, threshold, ratio, attack, release):
     return out
 
 
+@njit(cache=True)
+def _apply_bass_drive_inplace(z, drive, asym):
+    """Apply symmetric or asymmetric bass amp saturation in-place across owners."""
+    owners, n = z.shape
+    if asym == 0.0:
+        for i in range(n):
+            total = 0.0
+            for o in range(owners):
+                total += z[o, i]
+            if abs(total) > 1e-20:
+                u = drive * total
+                gain = math.tanh(u) / u
+                for o in range(owners):
+                    z[o, i] *= gain
+    else:
+        ta = math.tanh(asym)
+        inv_slope = 1.0 / (1.0 - ta * ta)
+        for i in range(n):
+            total = 0.0
+            for o in range(owners):
+                total += z[o, i]
+            if abs(total) > 1e-20:
+                u = drive * total
+                gain = ((math.tanh(u + asym) - ta) * inv_slope) / u
+                for o in range(owners):
+                    z[o, i] *= gain
+
+
 def amp_stage(y, config):
     """One shared amp, with instantaneous gain attribution to source stems.
 
@@ -119,24 +147,15 @@ def amp_stage(y, config):
     asym = float(a.get('asymmetry', 0.0))
     # Oversampling puts most new saturation harmonics below the output Nyquist.
     if a['drive'] > 0:
-        z = resample_poly(y, 4, 1, axis=1)
-        drive = a['drive']; total = z.sum(axis=0)
-        gain = np.ones_like(total)
-        nonzero = abs(total) > 1e-20
-        if asym == 0.0:
-            gain[nonzero] = np.tanh(drive*total[nonzero])/(drive*total[nonzero])
-        else:
-            # Gentle even-harmonic tube warmth with exact zero-bias DC offset removal
-            # via multiplicative gain attribution (preserves linear stem summation).
-            u = drive * total[nonzero]
-            shaped = (np.tanh(u + asym) - math.tanh(asym)) / (1.0 - math.tanh(asym) ** 2)
-            gain[nonzero] = shaped / u
-        y = resample_poly(z*gain, 1, 4, axis=1)[:,:samples]
+        z = np.ascontiguousarray(resample_poly(y, 4, 1, axis=1), dtype=np.float64)
+        _apply_bass_drive_inplace(z, float(a['drive']), asym)
+        y = resample_poly(z, 1, 4, axis=1)[:, :samples]
     hp_hz = float(a.get('highpass_hz', 28.0))
-    y = sosfilt(butter(2, hp_hz, 'highpass', fs=SR, output='sos'), y, axis=1)
+    sos_parts = [butter(2, hp_hz, 'highpass', fs=SR, output='sos')]
     if abs(a.get('cab_resonance_db', 0.0)) > 1e-9:
-        y = sosfilt(peaking_sos(a.get('cab_resonance_hz', 85.0), a['cab_resonance_db'], a.get('cab_resonance_q', 1.1), SR), y, axis=1)
-    y = sosfilt(butter(2, a['cab_hz'], fs=SR, output='sos'), y, axis=1)
+        sos_parts.append(peaking_sos(a.get('cab_resonance_hz', 85.0), a['cab_resonance_db'], a.get('cab_resonance_q', 1.1), SR))
+    sos_parts.append(butter(2, a['cab_hz'], fs=SR, output='sos'))
+    y = sosfilt(np.vstack(sos_parts), y, axis=1)
     if a['compressor_ratio'] > 1:
         gain = _compress_gains(y.sum(axis=0), 10**(a['compressor_threshold_db']/20), a['compressor_ratio'],
                       math.exp(-1/(SR*a['attack_ms']/1000)), math.exp(-1/(SR*a['release_ms']/1000)))

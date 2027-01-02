@@ -141,6 +141,24 @@ def tone_stack_stage(y, tone=0.65, bright=0.0, sr=SR):
     return out[0] if mono else out
 
 
+@njit(cache=True)
+def _apply_valve_inplace(z, g_scalar, g_arr, use_arr, a):
+    """Apply asymmetric triode saturation in-place across owners with instantaneous gain attribution."""
+    owners, n = z.shape
+    for i in range(n):
+        total = 0.0
+        for o in range(owners):
+            total += z[o, i]
+        g = g_arr[i] if use_arr else g_scalar
+        u = g * total
+        au = abs(u)
+        if au > 1e-12:
+            h = u + a * (u * u) / (1.0 + au)
+            gain = math.tanh(h) / u
+            for o in range(owners):
+                z[o, i] *= gain
+
+
 def valve_stage(y, *, input_gain=1.0, drive=1.5, asymmetry=0.14, sag=0.15,
                 sag_threshold=0.25, sag_attack_ms=10.0, sag_release_ms=120.0, sr=SR):
     """Oversampled asymmetric triode/pentode valve stage with rectifier sag.
@@ -174,19 +192,13 @@ def valve_stage(y, *, input_gain=1.0, drive=1.5, asymmetry=0.14, sag=0.15,
         raise ValueError("drive must be nonnegative")
     if float(np.max(drive_arr)) > 0.0:
         a = float(np.clip(asymmetry, -0.35, 0.35))
-        z = resample_poly(y, 4, 1, axis=1)
-        total = z.sum(axis=0)
+        z = np.ascontiguousarray(resample_poly(y, 4, 1, axis=1), dtype=np.float64)
         if drive_arr.ndim == 0:
-            g = float(drive_arr)
+            _apply_valve_inplace(z, float(drive_arr), np.empty(0, dtype=np.float64), False, a)
         else:
-            g = np.interp(np.linspace(0.0, samples - 1, len(total)), np.arange(samples), drive_arr)
-        u = g * total
-        h = u + a * (u * u) / (1.0 + np.abs(u))
-        shaped = np.tanh(h)
-        gain = np.ones_like(total)
-        nz = np.abs(u) > 1e-12
-        gain[nz] = shaped[nz] / u[nz]
-        y = resample_poly(z * gain[None, :], 1, 4, axis=1)[:, :samples]
+            g_arr = np.interp(np.linspace(0.0, samples - 1, z.shape[1]), np.arange(samples), drive_arr)
+            _apply_valve_inplace(z, 0.0, g_arr, True, a)
+        y = resample_poly(z, 1, 4, axis=1)[:, :samples]
         if abs(a) > 1e-6:
             # Remove tiny even-harmonic DC shift linearly across stems.
             y = sosfilt(butter(1, 20.0, "highpass", fs=sr, output="sos"), y, axis=1)
