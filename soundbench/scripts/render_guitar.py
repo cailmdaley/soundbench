@@ -39,6 +39,7 @@ def schedule_guitar(
     note_fn,
     strum_fn,
     allow_barre: bool = False,
+    enable_pitchwheel: bool = False,
     extra_hardness: dict[str, int] | None = None,
     extra_events=None,
     tail_seconds: float | None = None,
@@ -121,13 +122,47 @@ def schedule_guitar(
                     or art.get("shape", "linear") not in ("linear", "ease")):
                 raise ValueError("pitch ramp needs finite to, positive duration_beats and linear/ease shape")
 
+    pws = {}
+    if enable_pitchwheel:
+        max_bend = max(0.0, float(config["strings"]["max_bend_semitones"]))
+        if max_bend > 0.0:
+            for index in indices:
+                track_pw, tick = [], 0
+                for msg in performed.tracks[index]:
+                    tick += msg.time
+                    if msg.type == "pitchwheel":
+                        track_pw.append((tempo.seconds_at(tick), max_bend * (msg.pitch / 8192.0)))
+                if track_pw:
+                    pws[index] = track_pw
+
+    def _bend_clamp(pitch_val, s_idx):
+        lo = config["strings"]["open_midi"][s_idx]
+        return min(lo + config["strings"]["max_fret"], max(lo, pitch_val))
+
+    def _choose_string(pitch_val, explicit, sounding, started, track_index, t_on, t_off):
+        if explicit is not None or track_index not in pws:
+            return assign_fn(pitch_val, config, explicit, sounding, started)
+        track_pw = pws[track_index]
+        held = next((semi for at_s, semi in reversed(track_pw) if at_s <= t_on), 0.0)
+        bends = [held] + [semi for at_s, semi in track_pw if t_on < at_s < t_off]
+        min_p, max_p = pitch_val + min(bends), pitch_val + max(bends)
+        if min_p == pitch_val and max_p == pitch_val:
+            return assign_fn(pitch_val, config, None, sounding, started)
+        opens, max_fret = config["strings"]["open_midi"], config["strings"]["max_fret"]
+        playable = [s for s in range(6) if opens[s] <= min_p and max_p <= opens[s] + max_fret]
+        if playable:
+            free = [s for s in playable if not sounding[s]]
+            return min(free, key=lambda s: (pitch_val - opens[s], s)) if free else min(playable, key=lambda s: (started[s], s))
+        return assign_fn(pitch_val, config, None, sounding, started)
+
     hardness_map = {"preset": 0, "pick": 0, "flesh": 1, "nail": 2, **(extra_hardness or {})}
     current = [None] * 6
-    events, assignment, damp_history = [], [], []
+    events, assignment, damp_history, pw_targets = [], [], [], []
     for r in sorted(rows, key=lambda r: (r["time"], -r["pitch"], r["owner"], r["token"])):
         if r.get("handled", False):
             continue
         art, t = r["art"], r["time"]
+        held_bend = next((semi for at_s, semi in reversed(pws.get(r["index"], ())) if at_s <= t), 0.0) if pws else 0.0
         kind = art.get("kind", "pluck")
         hardness = hardness_map.get(art.get("hardness", "preset"))
         if hardness is None:
@@ -160,7 +195,7 @@ def schedule_guitar(
             for q in sorted(chord, key=lambda q: -q["pitch"]):
                 sounding = [s in used or (old is not None and old["end"] > t) for s, old in enumerate(current)]
                 started = [old["time"] if old else -math.inf for old in current]
-                s = assign_fn(q["pitch"], config, q["explicit"], sounding, started)
+                s = _choose_string(q["pitch"], q["explicit"], sounding, started, q["index"], t, q["end"])
                 if s in used:
                     raise ValueError("chord cannot fit distinct strings; split/pin voices")
                 if kind in ("hammer", "pull"):
@@ -188,6 +223,10 @@ def schedule_guitar(
                 let_ring=options[r["index"]].get("let_ring", True),
                 tempo_bpm=tempo_bpm, reach=art.get("reach"),
             )
+            if held_bend != 0.0:
+                for ev in generated:
+                    if ev[1] in (0, 3, 4):
+                        ev[4] = _bend_clamp(ev[4] + held_bend, int(ev[2]))
             if kind != "chuck":
                 # Stroke offsets change attacks, not the authored sustain boundary.
                 ends = {q["string"] - 1: round(q["end"] * SR) for q in entries}
@@ -204,18 +243,23 @@ def schedule_guitar(
                     continue
                 q["token"] = int(max(struck, key=lambda ev: ev[0])[10])
                 damp_history.append(q)
-                assignment.append(dict(track=names[q["index"]], time_s=t, off_time_s=q["end"], pitch=q["pitch"], string=q["string"], kind=kind, token=q["token"]))
+                asg = dict(track=names[q["index"]], time_s=t, off_time_s=q["end"], pitch=q["pitch"], string=q["string"], kind=kind, token=q["token"])
+                assignment.append(asg)
+                pw_targets.append((q["index"], q["owner"], asg))
         else:
             k = 3 if kind == "hammer" else 4 if kind == "pull" else 0
+            start_pitch = _bend_clamp(r["pitch"] + held_bend, r["string"] - 1) if held_bend != 0.0 else r["pitch"]
             generated = note_fn(
-                t, max(t + 0.001, r["end"]), r["pitch"], r["velocity"], r["string"], r["token"],
+                t, max(t + 0.001, r["end"]), start_pitch, r["velocity"], r["string"], r["token"],
                 owner=r["owner"], kind=k, hardness=hardness,
                 let_ring=options[r["index"]].get("let_ring", False),
             )
             generated[0][8] = float(art.get("position", 0))
             events += generated
             damp_history.append(r)
-            assignment.append(dict(track=names[r["index"]], time_s=t, off_time_s=r["end"], pitch=r["pitch"], string=r["string"], kind=kind, token=r["token"]))
+            asg = dict(track=names[r["index"]], time_s=t, off_time_s=r["end"], pitch=r["pitch"], string=r["string"], kind=kind, token=r["token"])
+            assignment.append(asg)
+            pw_targets.append((r["index"], r["owner"], asg))
             if kind == "palm-mute":
                 events.append([round((t + 0.03) * SR), 5, r["string"] - 1, r["owner"], 0, 0, 0, 0, 0, 0, r["token"]])
             if kind in ("slide", "bend"):
@@ -224,6 +268,14 @@ def schedule_guitar(
                 end_tick = r["score_tick"] + float(art["duration_beats"]) * bars.beat_length_at(r["score_tick"])
                 length = round((at(r["index"], end_tick) - t) * SR)
                 events.append([round(t * SR), 2, r["string"] - 1, r["owner"], target, 0, max(1, length), art.get("shape") == "ease", 0, 0, r["token"]])
+
+    if pws:
+        for index, track_pw in pws.items():
+            for t_pw, semi in track_pw:
+                for rec_index, rec_owner, rec in pw_targets:
+                    if rec_index == index and rec["time_s"] < t_pw < rec["off_time_s"]:
+                        target = _bend_clamp(rec["pitch"] + semi, rec["string"] - 1)
+                        events.append([round(t_pw * SR), 2, rec["string"] - 1, rec_owner, target, 0, round(0.012 * SR), 0, 0, 0, rec["token"]])
 
     if extra_events is not None:
         extra_events(performed, indices, names, tempo, events, assignment)

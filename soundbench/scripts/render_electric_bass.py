@@ -5,6 +5,7 @@
 # ///
 """Render a shared four-string electric bass from MIDI notes and controllers."""
 from collections import defaultdict, deque
+import math
 import time
 
 import mido
@@ -18,8 +19,11 @@ from soundbench.scripts.render_common import (
 )
 
 
-def schedule(midi, indices, config):
+def schedule(midi, indices, config, bend_range=12.0):
     tempo = TempoMap(midi)
+    opens = config["strings"]["open_midi"]
+    max_fret = config["strings"]["max_fret"]
+    clamp = lambda s_idx, p: min(opens[s_idx] + max_fret, max(opens[s_idx], p))
     actions = []
     end = 0.0
     for owner, index in enumerate(indices):
@@ -50,16 +54,19 @@ def schedule(midi, indices, config):
             elif msg.control == 64 and msg.value >= 64:
                 raise ValueError("electric bass uses explicit note lengths, not CC64")
         elif msg.type == "pitchwheel":
-            bend[key] = 12 * msg.pitch / 8192
+            bend[key] = bend_range * msg.pitch / 8192
             for s, old in enumerate(current):
                 if old and old["key"] == key and old["held"]:
-                    target = old["pitch"] + bend[key]
-                    assign_string(target, config, s + 1)
+                    target = clamp(s, old["pitch"] + bend[key])
                     events.append([round(t * SR), 2, s, owner, target, 0, 0.010 * SR, 0, 0, 0, old["token"]])
         elif msg.type == "note_on" and msg.velocity:
             pin = cc[key][23] or None
             pitch = msg.note + bend[key]
-            s = assign_string(pitch, config, pin)
+            try:
+                s = assign_string(pitch, config, pin)
+            except ValueError:
+                s = assign_string(msg.note, config, pin)
+                pitch = clamp(s, pitch)
             # Legato must be deliberately pinned; automatic string allocation
             # cannot establish which physical string a slur means.
             old = current[s]
@@ -92,14 +99,17 @@ def schedule(midi, indices, config):
 def main():
     manifest, data = load_manifest(__doc__)
     options = data["settings"].get("electric_bass_model", {})
-    check_options(options, {"preset", "output_gain"}, "electric_bass_model")
+    check_options(options, {"preset", "output_gain", "bend_range"}, "electric_bass_model")
+    bend_range = float(options.get("bend_range", 12.0))
+    if not math.isfinite(bend_range) or not 0 < bend_range <= 24:
+        raise ValueError("bend_range must be in (0, 24] semitones")
     path = preset_path("electric-bass", options.get("preset"))
     config = load_config(path)
     if "output_gain" in options:
         config["engine"]["output_gain"] = validate_gain(options["output_gain"])
     midi = mido.MidiFile(data["performed_midi"])
     indices = [j["index"] for j in data["jobs"]]
-    events, seconds, assignment = schedule(midi, indices, config)
+    events, seconds, assignment = schedule(midi, indices, config, bend_range=bend_range)
     start = time.perf_counter()
     audio = render(events, seconds, len(indices), config)
     elapsed = time.perf_counter() - start

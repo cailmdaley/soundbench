@@ -62,9 +62,25 @@ def schedule(midi, settings, indices, config, instrument):
         t, off, state = r['on'],r['off'],r['state']
         if off <= t:
             raise ValueError('notes need positive duration')
+        bends = controls[r['index']][r['channel']]
+        held = next((p for at,p in reversed(bends) if at <= t),0.)
+        # Split one continuous curve at repeat picks without restarting its pitch.
+        curve = [(t,held)]+[(at,p) for at,p in bends if t < at <= off]
+        min_p = r['pitch'] + min(p for _, p in curve)
+        max_p = r['pitch'] + max(p for _, p in curve)
         sounding = [old is not None and old['off'] > t for old in current]
         started = [old['on'] if old else -math.inf for old in current]
-        s = guitar.assign_string(r['pitch'],config,r['explicit'],sounding,started)
+        if r['explicit'] is None and (min_p != r['pitch'] or max_p != r['pitch']):
+            opens = config['strings']['open_midi']
+            max_fret = config['strings']['max_fret']
+            playable = [i for i in range(count) if opens[i] <= min_p and max_p <= opens[i] + max_fret]
+            if playable:
+                free = [i for i in playable if not sounding[i]]
+                s = min(free, key=lambda i: (r['pitch'] - opens[i], i)) if free else min(playable, key=lambda i: (started[i], i))
+            else:
+                s = guitar.assign_string(r['pitch'],config,None,sounding,started)
+        else:
+            s = guitar.assign_string(r['pitch'],config,r['explicit'],sounding,started)
         kind = state[24]
         if kind not in (0,1,2):
             raise ValueError('CC24 is 0 pluck, 1 hammer, 2 pull')
@@ -86,23 +102,21 @@ def schedule(midi, settings, indices, config, instrument):
             generated = note(t,off,r['pitch'],r['velocity'],s+1,r['token'],owner=r['owner'],kind=3 if kind==1 else 4 if kind==2 else 0,direction='up' if state[25]>=64 else 'down')
             if mode == 127:
                 generated.append([round((t+.02)*SR),5,s,r['owner'],0,0,0,0,0,0,r['token']])
-        bends = controls[r['index']][r['channel']]
-        held = next((p for at,p in reversed(bends) if at <= t),0.)
-        # Split one continuous curve at repeat picks without restarting its pitch.
-        curve = [(t,held)]+[(at,p) for at,p in bends if t < at <= off]
+        open_p = config['strings']['open_midi'][s]
+        hi_p = open_p + config['strings']['max_fret']
+        clamp = lambda val: min(hi_p, max(open_p, val))
         curve_times,curve_pitches = np.array(curve).T
         for a in [ev for ev in generated if ev[1] in (0,3,4)]:
             start = a[0]/SR
             stop = min(off,min((ev[0]/SR for ev in generated if ev[1]==0 and ev[0]>a[0]),default=off))
             offset = float(np.interp(start,curve_times,curve_pitches))
-            a[4] += offset
-            guitar.assign_string(a[4],config,s+1)
+            a[4] = clamp(a[4] + offset)
             points = [(start,offset)]+[(at,p) for at,p in curve if start < at < stop]
             points.append((stop,float(np.interp(stop,curve_times,curve_pitches))))
             for (at,p),(end,q) in zip(points,points[1:]):
-                guitar.assign_string(r['pitch']+q,config,s+1)
-                if end > at and q != p:
-                    generated.append([round(at*SR),2,s,r['owner'],r['pitch']+q,0,max(1,round((end-at)*SR)),0,0,0,a[10]])
+                p0, p1 = clamp(r['pitch']+p), clamp(r['pitch']+q)
+                if end > at and p1 != p0:
+                    generated.append([round(at*SR),2,s,r['owner'],p1,0,max(1,round((end-at)*SR)),0,0,0,a[10]])
         events += generated
         current[s] = r
         assignment.append(dict(track=names[r['index']],time_s=t,off_time_s=off,pitch=r['pitch'],string=s+1,kind=mode or kind,token=r['token']))

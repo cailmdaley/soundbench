@@ -57,27 +57,6 @@ def _effective_amp(config):
     return amp_eff
 
 
-def _apply_pitchwheel(performed, indices, names, tempo, events, assignment, config):
-    max_bend = max(0.0, float(config["strings"]["max_bend_semitones"]))
-    if max_bend <= 0.0:
-        return
-    for owner, index in enumerate(indices):
-        tick = 0
-        for msg in performed.tracks[index]:
-            tick += msg.time
-            if msg.type == "pitchwheel":
-                t = tempo.seconds_at(tick)
-                semi = max_bend * (msg.pitch / 8192.0)
-                for rec in assignment:
-                    if rec["track"] == names[index] and rec["time_s"] <= t < rec["off_time_s"]:
-                        target = rec["pitch"] + semi
-                        try:
-                            assign_string(target, config, rec["string"])
-                        except ValueError:
-                            continue
-                        events.append([round(t * SR), 2, rec["string"] - 1, owner, target, 0, round(0.012 * SR), 0, 0, 0, rec["token"]])
-
-
 def schedule(performed, score, settings, indices, config):
     tail = float(config["engine"]["tail_seconds"])
     amp_eff = _effective_amp(config)
@@ -87,8 +66,7 @@ def schedule(performed, score, settings, indices, config):
     return schedule_guitar(
         performed, score, settings, indices, config,
         prefix="electric_guitar", assign_fn=assign_string, note_fn=note, strum_fn=strum,
-        allow_barre=True, extra_hardness={"bright": 2},
-        extra_events=lambda p, idx, nm, tm, ev, asg: _apply_pitchwheel(p, idx, nm, tm, ev, asg, config),
+        allow_barre=True, enable_pitchwheel=True, extra_hardness={"bright": 2},
         tail_seconds=tail, finish_margin=min(1.0, tail * 0.45),
     )
 
