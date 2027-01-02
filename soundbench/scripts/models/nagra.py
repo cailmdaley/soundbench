@@ -40,7 +40,9 @@ from soundbench.scripts.paths import ROOMS, merged as _merged_tables
 
 try:
     from numba import njit as _njit
+    _HAS_NUMBA = True
 except ImportError:
+    _HAS_NUMBA = False
     def _njit(*args, **kwargs):
         return (lambda f: f) if args and not callable(args[0]) else (args[0] if args else (lambda f: f))
 
@@ -229,6 +231,8 @@ def smooth_noise(rng, n, hz, sr=SAMPLE_RATE):
     a = math.exp(-2 * math.pi * hz / rate)
     w = lfilter([1 - a], [1, -a], lfilter([1 - a], [1, -a], w))
     w = (w - w.mean()) / (w.std() + 1e-12)
+    if _HAS_NUMBA:
+        return _interp_linear_rate_numba(np.ascontiguousarray(w, dtype=np.float64), int(n), float(rate) / float(sr))
     return np.interp(np.arange(n) / sr * rate, np.arange(steps), w)
 
 
@@ -504,10 +508,20 @@ def _program_rms(x, sr=SAMPLE_RATE):
         n = len(arr)
         if n == 0:
             return 0.0
-        if n < block:
-            rms = float(_block_rms_stereo_numba(arr, n)[0])
-            return rms if rms > 1e-4 else 0.0
-        rms = _block_rms_stereo_numba(arr, block)
+        if _HAS_NUMBA:
+            if n < block:
+                rms = float(_block_rms_stereo_numba(arr, n)[0])
+                return rms if rms > 1e-4 else 0.0
+            rms = _block_rms_stereo_numba(arr, block)
+        else:
+            power = 0.5 * np.sum(arr ** 2, axis=1)
+            usable = len(power) // block * block
+            if usable == 0:
+                rms_v = math.sqrt(float(np.mean(power)))
+                return rms_v if rms_v > 1e-4 else 0.0
+            rms = np.sqrt(np.mean(power[:usable].reshape(-1, block), axis=1))
+            if usable < len(power):
+                rms = np.append(rms, math.sqrt(float(np.mean(power[usable:]))))
         active = rms[rms > max(1e-4, float(rms.max(initial=0)) * 1e-3)]
         return float(np.percentile(active, 95)) if len(active) else 0.0
     power = x ** 2
@@ -529,10 +543,13 @@ _program_rms_stereo = _program_rms
 # ------------------------------------------------------------------ tape
 
 def _saturate_tape_channel(ch, t, sr):
-    k, b = t["drive"], t["asymmetry"]
-    slope = k * (1 - math.tanh(k * b) ** 2)
+    k, b = float(t["drive"]), float(t["asymmetry"])
     e = shelf(ch, t["emphasis_hz"], t["emphasis_db"], sr)
-    e = (np.tanh(k * (e + b)) - math.tanh(k * b)) / slope
+    if _HAS_NUMBA:
+        _tanh_sat_inplace_numba(e, k, b)
+    else:
+        slope = k * (1 - math.tanh(k * b) ** 2)
+        e = (np.tanh(k * (e + b)) - math.tanh(k * b)) / slope
     return shelf(e, t["emphasis_hz"], t["emphasis_db"], sr, inverse=True)
 
 
@@ -644,14 +661,22 @@ def splice(rolls, changes, cfg_by_roll, rng, sr=SAMPLE_RATE):
             f = min(out_n, int(p["stop_fade_s"] * sr))
             env[out_n - f:] *= np.linspace(1, 0, f) ** 2
         read = position * sr + np.concatenate(([0.0], np.cumsum(ratio[:-1])))
-        axis = np.arange(len(source))
         is_last = i + 1 == len(plan)
         if stereo:
-            y = np.column_stack([
-                np.interp(read, axis, source[:, c], left=0.0, right=float(source[-1, c]) if is_last else 0.0)
-                for c in range(2)
-            ])
+            if _HAS_NUMBA:
+                y = _interp_unit_stereo_numba(
+                    np.ascontiguousarray(read, dtype=np.float64),
+                    np.ascontiguousarray(source, dtype=np.float64),
+                    is_last,
+                )
+            else:
+                axis = np.arange(len(source))
+                y = np.column_stack([
+                    np.interp(read, axis, source[:, c], left=0.0, right=float(source[-1, c]) if is_last else 0.0)
+                    for c in range(2)
+                ])
         else:
+            axis = np.arange(len(source))
             y = np.interp(read, axis, source, left=0.0, right=float(source[-1]) if is_last else 0.0)
         out_offset_s = sum(len(q) for q in pieces) / sr
         if stereo:
@@ -671,21 +696,27 @@ splice_stereo = splice
 def playback_colour(y, cfg, rng, sr=SAMPLE_RATE, output_offset_s=0.0):
     t = cfg["tape"]
     lp_sos = butter_sos(2, t["lowpass_hz"], "lowpass", sr)
-    hp_hiss = butter_sos(1, t["hiss_highpass_hz"], "highpass", sr)
-    lp_hiss = butter_sos(2, t["hiss_lowpass_hz"], "lowpass", sr)
-    noise_fade = cfg.get("_noise_fade")
-    fade_env = _noise_fade_env(len(y), sr, (noise_fade[0] - output_offset_s, noise_fade[1])) if noise_fade is not None else None
+    hiss_db = float(t["hiss_dbfs"])
+    add_hiss = hiss_db > -250.0
+    if add_hiss:
+        hiss_sos = np.vstack((
+            butter_sos(1, t["hiss_highpass_hz"], "highpass", sr),
+            butter_sos(2, t["hiss_lowpass_hz"], "lowpass", sr),
+        ))
+        noise_fade = cfg.get("_noise_fade")
+        fade_env = _noise_fade_env(len(y), sr, (noise_fade[0] - output_offset_s, noise_fade[1])) if noise_fade is not None else None
 
     def colour_channel(ch):
         ch = peaking(ch, t["head_bump_hz"], t["head_bump_db"], t["head_bump_q"], sr)
         ch = sosfilt(lp_sos, ch)
-        hiss = rng.standard_normal(len(ch))
-        hiss = sosfilt(hp_hiss, hiss)
-        hiss = sosfilt(lp_hiss, hiss)
-        hiss *= 10 ** (t["hiss_dbfs"] / 20) / (hiss.std() + 1e-20)
-        if fade_env is not None:
-            hiss *= fade_env
-        return ch + hiss
+        if add_hiss:
+            hiss = rng.standard_normal(len(ch))
+            hiss = sosfilt(hiss_sos, hiss)
+            hiss *= 10 ** (hiss_db / 20) / (hiss.std() + 1e-20)
+            if fade_env is not None:
+                hiss *= fade_env
+            ch += hiss
+        return ch
 
     if y.ndim == 1:
         return colour_channel(y)
@@ -725,6 +756,101 @@ def render(stems, rolls, changes, cfg, ir, seed, sr=SAMPLE_RATE):
 
 
 # ------------------------------------------------------------------ stereo chain
+
+@_njit(cache=True)
+def _interp_linear_rate_numba(w, n, scale):
+    out = np.empty(n, dtype=np.float64)
+    last = len(w) - 1
+    for i in range(n):
+        x = i * scale
+        if x <= 0.0:
+            out[i] = w[0]
+        elif x >= last:
+            out[i] = w[last]
+        else:
+            idx = int(x)
+            f = x - idx
+            out[i] = w[idx] + f * (w[idx + 1] - w[idx])
+    return out
+
+
+@_njit(cache=True)
+def _block_power_stereo_numba(x, hop):
+    n = x.shape[0]
+    n_blocks = (n + hop - 1) // hop
+    out = np.empty(n_blocks, dtype=np.float64)
+    inv_2h = 0.5 / hop
+    for b in range(n_blocks):
+        i0 = b * hop
+        i1 = i0 + hop
+        if i1 > n:
+            i1 = n
+        acc = 0.0
+        for i in range(i0, i1):
+            l = x[i, 0]
+            r = x[i, 1]
+            acc += l * l + r * r
+        out[b] = acc * inv_2h
+    return out
+
+
+@_njit(cache=True)
+def _apply_block_gain_stereo_numba(x, gain_blk, hop):
+    n = x.shape[0]
+    n_blocks = len(gain_blk)
+    out = np.empty((n, 2), dtype=np.float64)
+    inv_hop = 1.0 / hop
+    for i in range(n):
+        u = i * inv_hop + 0.5
+        if u <= 0.0:
+            g = 1.0
+        elif u >= n_blocks:
+            g = gain_blk[n_blocks - 1]
+        else:
+            idx = int(u)
+            f = u - idx
+            g0 = 1.0 if idx == 0 else gain_blk[idx - 1]
+            g1 = gain_blk[idx]
+            g = g0 + f * (g1 - g0)
+        out[i, 0] = x[i, 0] * g
+        out[i, 1] = x[i, 1] * g
+    return out
+
+
+@_njit(cache=True)
+def _tanh_sat_inplace_numba(e, k, b):
+    tb = math.tanh(k * b)
+    inv_slope = 1.0 / (k * (1.0 - tb * tb))
+    for i in range(len(e)):
+        e[i] = (math.tanh(k * (e[i] + b)) - tb) * inv_slope
+
+
+@_njit(cache=True)
+def _interp_unit_stereo_numba(read, source, use_right_edge):
+    n = len(read)
+    m = source.shape[0]
+    last = m - 1
+    out = np.empty((n, 2), dtype=np.float64)
+    r0 = source[last, 0] if use_right_edge else 0.0
+    r1 = source[last, 1] if use_right_edge else 0.0
+    for i in range(n):
+        r = read[i]
+        if r < 0.0:
+            out[i, 0] = 0.0
+            out[i, 1] = 0.0
+        elif r > last:
+            out[i, 0] = r0
+            out[i, 1] = r1
+        elif r == last:
+            out[i, 0] = source[last, 0]
+            out[i, 1] = source[last, 1]
+        else:
+            idx = int(r)
+            f = r - idx
+            out[i, 0] = source[idx, 0] + f * (source[idx + 1, 0] - source[idx, 0])
+            out[i, 1] = source[idx, 1] + f * (source[idx + 1, 1] - source[idx, 1])
+    return out
+
 
 @_njit(cache=True)
 def _block_rms_stereo_numba(x, block):
@@ -899,11 +1025,15 @@ def _bus_compress_stereo(x, t_cfg, sr=SAMPLE_RATE):
     hop = max(1, round(0.005 * sr))
     n = len(x)
     n_blocks = (n + hop - 1) // hop
-    pad = n_blocks * hop - n
-    power = 0.5 * np.sum(x ** 2, axis=1)
-    if pad:
-        power = np.pad(power, (0, pad))
-    blk_pow = np.mean(power.reshape(n_blocks, hop), axis=1)
+    if _HAS_NUMBA:
+        arr = np.ascontiguousarray(x, dtype=np.float64)
+        blk_pow = _block_power_stereo_numba(arr, hop)
+    else:
+        pad = n_blocks * hop - n
+        power = 0.5 * np.sum(x ** 2, axis=1)
+        if pad:
+            power = np.pad(power, (0, pad))
+        blk_pow = np.mean(power.reshape(n_blocks, hop), axis=1)
 
     # Smooth linear power so attack time is invariant to preceding silence depth.
     dt = hop / sr
@@ -921,6 +1051,8 @@ def _bus_compress_stereo(x, t_cfg, sr=SAMPLE_RATE):
     gr[above] = -slope * over[above]
 
     gain_blk = 10.0 ** (gr / 20.0)
+    if _HAS_NUMBA:
+        return _apply_block_gain_stereo_numba(arr, gain_blk, hop)
     centers = np.r_[-0.5 * hop, (np.arange(n_blocks) + 0.5) * hop]
     gain = np.interp(np.arange(n), centers, np.r_[1.0, gain_blk])
     return x * gain[:, None]
