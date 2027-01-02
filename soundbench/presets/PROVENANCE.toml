@@ -1335,3 +1335,100 @@ title = "VSCO 2 Community Edition: Solo Violin arco vibrato (p)"
 url = "https://github.com/sgossner/VSCO-2-CE"
 recording_terms = "CC0 1.0"
 relation = "Outer-register warm anchor calibration for fiddle/kamanja; no waveform is bundled"
+
+[[sets]]
+name = "Mizmar"
+files = [
+    "mizmar/default.toml",
+    "mizmar/arghul.toml",
+]
+basis = "Implicit Bernoulli beating-reed waveguide coupled to either a conical wooden bore with 12 dB/oct flared-bell high-pass and 3-band nasal formant cluster (default: Sa'idi Egyptian mizmar) or dual cylindrical cane bores with a fingered melody pipe and continuous mouth-coupled bass drone (arghul), incorporating non-periodic 1:phi circular-breathing modulation, pressure-coupled dynamic radiation/asymmetry bite, and embouchure brightness tilt (adapting concepts from Anomaly's blood-sound, MIT); fitted via JAX GPU optimization (mizmar_fit.py: Stage 1 Sobol/DE/CMA-ES on the nonlinear reed waveguide with 18 full-compass pp/mf/ff speaking probes + Stage 2 Optax Adam A-weighted multi-scale STFT and active-band 1/3-octave polish, >=30% unique pitches held out). On loudness-matched (-23.0 LUFS, 0.00 LU delta) held-out recordings: `default` (4 held-out pitches MIDI 55/63/70/85) achieves 13.97 dB active (f >= 0.85 f0) / 21.92 dB full 1/3-octave RMSE, 14.89 dB harmonic RMSE, conical odd/even balance -0.94 vs -4.43 dB, 4.76c pitch MAE, 9.5c max compass error with 0/105 non-speaking notes across MIDI 52-86, Bayati 3.0c / Hijaz 2.01c / pitchwheel 3.0c quarter-tone accuracy, and 6.94e-16 float64 (0.001 dB float32) Numba-vs-JAX parity; `arghul` (5 held-out melody pitches + 3 held-out drone clips) achieves 7.98 dB active / 7.91 dB full melody 1/3-octave RMSE, 8.75 dB harmonic RMSE, cylindrical odd/even balance 14.93 vs 13.90 dB, 4.0c pitch MAE, 7.0c max compass error with 0/90 non-speaking notes across MIDI 50-79, Bayati 4.52c / Hijaz 2.51c quarter-tone accuracy, 13.39 dB active drone RMSE, and 1.03e-15 float64 (0.0003 dB float32) parity."
+limits = "Conical shawm calibration pools Cairo street mizmar and regional zurna/zourna/suona field recordings whose ~12-14 dB median HNR ambient/percussion background raises empty-band RMSE outside the matched 1.25-10 kHz nasal formant envelope; arghul calibrates its cylindrical melody bore on cylindrical-bore duduk recordings and its continuous bass drone on cylindrical single-reed bagpipe drone recordings, with inter-pipe mouth-cavity coupling and circular-breathing gesture dynamics as physical priors. No waveform is bundled and no listening approval is recorded."
+
+[[sets.sources]]
+creator = "AhmadAiuby"
+title = "Traditional Mezmar in Attaba - Cairo, Freesound 683129"
+url = "https://freesound.org/people/AhmadAiuby/sounds/683129/"
+recording_terms = "CC0 1.0"
+sha256 = "9dc787375dc0a86f3a63148f48826f0d3d6e86d85785df4aebed75ba3962c226"
+relation = "Primary Egyptian mizmar calibration for mizmar/default; no waveform is bundled"
+
+[[sets.sources]]
+creator = "cormi"
+title = "zourna_01B_060.wav, Freesound 161585"
+url = "https://freesound.org/people/cormi/sounds/161585/"
+recording_terms = "CC0 1.0"
+sha256 = "cb49c2b2c3f9c6be0359798cdd13e9916a55d937c5371ba4fd8d62f1981e5822"
+relation = "Primary conical double-reed shawm calibration for mizmar/default; no waveform is bundled"
+
+[[sets.sources]]
+creator = "cdrk"
+title = "zurna_0001_[turkish]_4_shots_mono.wav, Freesound 18661"
+url = "https://freesound.org/people/cdrk/sounds/18661/"
+recording_terms = "CC BY 4.0"
+sha256 = "513708fbd1acab4d6ff0e89f42b2201a43a08c1e4164dfc7c036023ab416325f"
+relation = "Primary conical double-reed shawm calibration for mizmar/default; no waveform is bundled"
+
+[[sets.sources]]
+creator = "malek41tah (Radio Aporee)"
+title = "zurnaalger.flac (Internet Archive aporee_60050_68967)"
+url = "https://archive.org/details/aporee_60050_68967"
+recording_terms = "CC BY 3.0"
+sha256 = "e8dc6b354846a0b199cc68725067461bed3dcc52c31a6e2691f68254e7c2455f"
+relation = "Primary conical double-reed shawm calibration for mizmar/default; no waveform is bundled"
+
+[[sets.sources]]
+creator = "jiemojiemo"
+title = "suona.wav, Freesound 514114"
+url = "https://freesound.org/people/jiemojiemo/sounds/514114/"
+recording_terms = "CC0 1.0"
+sha256 = "c4526cb72ffd576392aa40a6efad62c1508642b3d4ff88c34df64e31b3af57b6"
+relation = "Supplementary upper-register double-reed shawm calibration for mizmar/default; no waveform is bundled"
+
+[[sets.sources]]
+creator = "juskiddink"
+title = "Duduk.wav, Freesound 180004"
+url = "https://freesound.org/people/juskiddink/sounds/180004/"
+recording_terms = "CC BY 4.0"
+sha256 = "a1ee6c644dcd9cc09f251a1a28da4be94afd1b6cef0fffbd9bc347fab893f8ee"
+relation = "Primary cylindrical-bore reed melody calibration for mizmar/arghul; no waveform is bundled"
+
+[[sets.sources]]
+creator = "juskiddink"
+title = "Duduk 2.wav, Freesound 183454"
+url = "https://freesound.org/people/juskiddink/sounds/183454/"
+recording_terms = "CC BY 4.0"
+sha256 = "8f2334da0c22689874e21563b425c3b366e954a3621456507628706301194cc2"
+relation = "Primary cylindrical-bore reed melody calibration for mizmar/arghul; no waveform is bundled"
+
+[[sets.sources]]
+creator = "juskiddink"
+title = "Duduk 3.wav, Freesound 184267"
+url = "https://freesound.org/people/juskiddink/sounds/184267/"
+recording_terms = "CC BY 4.0"
+sha256 = "60acd325a0ddf3a46265149a3c20b1a005d406ff11a19aae8d0d9a2fee62d108"
+relation = "Primary cylindrical-bore reed melody calibration for mizmar/arghul; no waveform is bundled"
+
+[[sets.sources]]
+creator = "luis_audp"
+title = "mittelalter sackpheife drone.mp3, Freesound 260864"
+url = "https://freesound.org/people/luis_audp/sounds/260864/"
+recording_terms = "CC0 1.0"
+sha256 = "67d464b18b3641a04af8e2d368facde6f5434a77d4a97410106b453f5976490d"
+relation = "Primary cylindrical single-reed bass drone calibration for mizmar/arghul; no waveform is bundled"
+
+[[sets.sources]]
+creator = "lonemonk"
+title = "Bagpipe Drone - Solo 1.wav, Freesound 32877"
+url = "https://freesound.org/people/lonemonk/sounds/32877/"
+recording_terms = "CC BY 4.0"
+sha256 = "44d1718dcb632e049f72c1818f7cbf76c30ccfc1238ac10a80e1f211d961eb46"
+relation = "Supplementary cylindrical single-reed drone calibration for mizmar/arghul; no waveform is bundled"
+
+[[sets.sources]]
+creator = "lonemonk"
+title = "Bagpipe Drone - Solo 2.wav, Freesound 32878"
+url = "https://freesound.org/people/lonemonk/sounds/32878/"
+recording_terms = "CC BY 4.0"
+sha256 = "e6d571ee62789df5d860105fecefe8264d9d653b461f1cdc50c55d08a13b9557"
+relation = "Held-out cylindrical single-reed drone validation for mizmar/arghul; no waveform is bundled"

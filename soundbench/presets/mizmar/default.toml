@@ -1,0 +1,106 @@
+sample_rate = 48000
+seed = 2401
+output_gain = 0.0887
+compass = [
+    52,
+    86,
+]
+bore_type = "conical"
+pressure = [
+    0.8093918953519685,
+    1.4040331028234463,
+]
+pressure_slope = -0.05922042199274986
+embouchure = 0.5670420536055674
+zeta = 0.76
+loss_pole = 0.6089560451961002
+refl_gain = 0.9775976305326699
+radiation = 4.558971100908794
+rad_smooth_hz = 7483.401174669321
+reed_asym = 0.17927
+bell_hp_hz = 424.27
+bell_hp_order = 2
+formants = [
+    [
+        1368.94,
+        7.949,
+        1.398,
+    ],
+    [
+        2005.59,
+        3.847,
+        1.241,
+    ],
+    [
+        4081.89,
+        0.162,
+        1.627,
+    ],
+]
+lowpass_hz = 6028.69
+noise = 0.030572224607441193
+reed_turbulence = 0.12858269973833994
+breath_noise = 0.00222
+attack_s = 0.022
+release_s = 0.085
+slur_s = 0.055
+finger_s = 0.0045
+tail_seconds = 0.9
+circular_breathing = true
+circular_gap_s = 0.045
+repeat_cut_ms = 24.0
+scoop_cents = 35.0
+scoop_s = 0.032
+vibrato_cents = 20.0
+vibrato_hz = 5.4
+vibrato_breath = 0.05
+wobble_cents = 3.2
+tremor_cents = 2.6
+pressure_pitch_cents = 32.0
+bore_correction = [
+    -70.6961,
+    0.15534,
+    -82.6738,
+]
+tuning_cents = [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+]
+drone_gain = 0.0
+drone_midi = 50
+drone_zeta = 0.5
+drone_loss_pole = 0.68
+drone_refl_gain = 0.95
+drone_radiation = 1.6
+drone_reed_asym = 0.35
+drone_bell_hp_hz = 160.0
+drone_formants = [
+    [
+        420.0,
+        4.0,
+        1.5,
+    ],
+    [
+        1250.0,
+        3.5,
+        1.8,
+    ],
+]
+drone_lowpass_hz = 3200.0
+drone_coupling = 0.0
+drone_beating_hz = 0.0
+drone_bore_correction = [
+    0.0,
+    0.0,
+    0.0,
+]
