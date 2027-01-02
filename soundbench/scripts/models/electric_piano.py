@@ -13,6 +13,7 @@ Two-times synthesis and polyphase decimation suppress nonlinear aliasing.
 """
 import math
 import numpy as np
+from numba import njit
 from scipy.signal import resample_poly, butter, oaconvolve, sosfilt
 from .keys_common import SR, ROOT, load_config as _load, validate, curve, smooth, finish
 from soundbench.scripts.paths import preset_path
@@ -97,30 +98,143 @@ def pedal_release(note, controls, seconds):
     return next((t for t,_,v in events if t>off and v<64),seconds)
 
 
+@njit(cache=True)
+def _add_ep_note(out, start, length, rel_dur, hz, swing, offset, loss, drag, gap,
+                 beat_gain, beat_hz, mount_gain, mount_hz, mount_loss,
+                 bell_hz, bell_lvl, bell_rate, attack_s, release_s, sr):
+    """Accumulate one oversampled tine/tonebar voice through the magnetic pickup into `out`."""
+    if length <= 0:
+        return
+    inv_sr = 1.0 / sr
+    two_pi = 2.0 * math.pi
+    w0 = two_pi * hz * inv_sr
+    c0, s0 = math.cos(w0), math.sin(w0)
+    r_loss = math.exp(-loss * inv_sr)
+    has_beat = beat_gain != 0.0
+    wb = two_pi * beat_hz * inv_sr
+    cb, sb = math.cos(wb), math.sin(wb)
+    wm = two_pi * mount_hz * inv_sr
+    cm, sm = math.cos(wm), math.sin(wm)
+    r_mount = math.exp(-mount_loss * inv_sr)
+    n_bell = len(bell_hz)
+    bc = np.empty(n_bell, dtype=np.float64)
+    bs = np.empty(n_bell, dtype=np.float64)
+    br_dec = np.empty(n_bell, dtype=np.float64)
+    b_cr = np.empty(n_bell, dtype=np.float64)
+    b_si = np.empty(n_bell, dtype=np.float64)
+    for k in range(n_bell):
+        wk = two_pi * bell_hz[k] * inv_sr
+        rk = math.exp(-bell_rate[k] * inv_sr)
+        bc[k] = rk * math.cos(wk)
+        bs[k] = rk * math.sin(wk)
+        br_dec[k] = rk
+        b_cr[k] = bell_lvl[k]
+        b_si[k] = 0.0
+    r_atk = math.exp(-inv_sr / attack_s)
+    tau_d = 0.004 if 0.004 < 0.2 * release_s else 0.2 * release_s
+    inv_rel = 1.0 / release_s
+    inv_tau_d = 1.0 / tau_d
+    drag_ratio = drag * swing / loss
+    gap2 = gap * gap
+    v_scale = sr / (two_pi * 440.0)
+    fade = 1.0
+    c_f, s_f = 1.0, 0.0
+    c_b, s_b = 1.0, 0.0
+    m_cr, m_si = mount_gain * swing, 0.0
+    mr_c, mr_s = r_mount * cm, r_mount * sm
+    e_atk = 1.0
+    prev_flux = 0.0
+    for i in range(length):
+        t = i * inv_sr
+        if i > 0 and (i & 4095) == 0:
+            fade = math.exp(-loss * t)
+            ang = two_pi * hz * t
+            c_f, s_f = math.cos(ang), math.sin(ang)
+            if has_beat:
+                ab = two_pi * beat_hz * t
+                c_b, s_b = math.cos(ab), math.sin(ab)
+            em = mount_gain * swing * math.exp(-mount_loss * t)
+            am = two_pi * mount_hz * t
+            m_cr, m_si = em * math.cos(am), em * math.sin(am)
+            for k in range(n_bell):
+                ek = bell_lvl[k] * math.exp(-bell_rate[k] * t)
+                ak = two_pi * bell_hz[k] * t
+                b_cr[k], b_si[k] = ek * math.cos(ak), ek * math.sin(ak)
+        x = swing * fade / (1.0 + drag_ratio * (1.0 - fade)) * s_f
+        if has_beat:
+            x += beat_gain * swing * fade * s_b
+        x += m_si
+        for k in range(n_bell):
+            x += b_si[k]
+        x *= 1.0 - e_atk
+        if t > rel_dur:
+            u = t - rel_dur
+            x *= math.exp(-(u - tau_d * (1.0 - math.exp(-u * inv_tau_d))) * inv_rel)
+        dx = offset - x
+        flux = 1.0 / math.sqrt(gap2 + dx * dx)
+        if i == 0:
+            prev_flux = flux
+        else:
+            out[start + i] += (flux - prev_flux) * v_scale
+            prev_flux = flux
+        fade *= r_loss
+        nc = c_f * c0 - s_f * s0
+        s_f = c_f * s0 + s_f * c0
+        c_f = nc
+        if has_beat:
+            nb = c_b * cb - s_b * sb
+            s_b = c_b * sb + s_b * cb
+            c_b = nb
+        nm = m_cr * mr_c - m_si * mr_s
+        m_si = m_cr * mr_s + m_si * mr_c
+        m_cr = nm
+        for k in range(n_bell):
+            nk = b_cr[k] * bc[k] - b_si[k] * bs[k]
+            b_si[k] = b_cr[k] * bs[k] + b_si[k] * bc[k]
+            b_cr[k] = nk
+        e_atk *= r_atk
+
+
 def render(notes, seconds, config=None, controls=()):
     cfg = config or load_config(); validate(notes,seconds,controls,28,100)
     sr=SR*2; n=round(seconds*sr); out=np.zeros(n)
     rng=np.random.default_rng(cfg['engine']['seed'])
+    thump_sos = butter(2, 220, fs=sr, output='sos')
+    tine = cfg['tine']; bar = cfg['tonebar']
+    gap = float(cfg['pickup']['gap'])
+    attack_s = float(cfg['hammer']['attack_s'])
+    release_s = float(cfg['damper']['release_s'])
+    beat_gain = float(bar['beat_gain'])
+    beat_mult = 2.0 ** (bar['beat_cents'] / 1200.0)
     for note in sorted(notes,key=lambda x:(x['time'],x['pitch'],x['off'],x['velocity'])):
+        pitch, velocity = note['pitch'], note['velocity']
         start=round(note['time']*sr); release=pedal_release(note,controls,seconds)
-        end=min(n,round((release+cfg['damper']['release_s']*12)*sr))
-        t=np.arange(end-start)/sr
-        offset=key_state(note['pitch'],note['velocity'],cfg)[1]
-        x=displacement(note['pitch'],note['velocity'],cfg,t)*(1-np.exp(-t/cfg['hammer']['attack_s']))
-        rel_s=cfg['damper']['release_s']
-        tau_d=min(.004,.2*rel_s)
-        u_rel=np.maximum(t-(release-note['time']),0.0)
-        x*=np.exp(-(u_rel-tau_d*(1.0-np.exp(-u_rel/tau_d)))/rel_s)
-        voltage=pickup_voltage(x,offset,cfg['pickup']['gap'],sr)
-        # Induced voltage grows with pitch as the swing shrinks, which balances the keyboard.
-        voltage/=2*np.pi*440
-        out[start:end]+=voltage
-        when=round(release*sr)
-        count=min(round(.09*sr),n-when)
-        if count>0:
-            tt=np.arange(count)/sr
-            thump=sosfilt(butter(2,220,fs=sr,output='sos'),rng.normal(size=count))
-            out[when:when+count]+=cfg['damper']['thump_gain']*(note['velocity']/127)**.5*thump*(1-np.exp(-tt/.0005))*np.exp(-tt/.018)
+        end = min(n, round((release + release_s * 12) * sr))
+        swing, offset, loss, drag = key_state(pitch, velocity, cfg)
+        hz = 440.0 * 2.0 ** ((pitch - 69.0) / 12.0)
+        mount_hz = bar["mount_hz"] * 2.0 ** ((pitch - 60.0) / bar["mount_octave_keys"])
+        mount_loss = bar["mount_loss"] * 2.0 ** ((pitch - 60.0) / 12.0 * bar["mount_loss_register"])
+        bright = 10.0 ** (tine["bell_db_per_velocity"] * (velocity - 100.0) / 20.0)
+        octave = (pitch - 60.0) / 12.0
+        b_hz, b_lvl, b_rate = [], [], []
+        for ratio, gain, tilt, rate in zip(tine["ratios"], tine["bell_gain"], tine["bell_db_per_octave"], tine["bell_loss"]):
+            if hz * ratio < SR * 0.45:
+                b_hz.append(hz * ratio)
+                b_lvl.append(gain * bright * 10.0 ** (tilt * octave / 20.0) * swing)
+                b_rate.append(rate * 2.0 ** (octave * tine["bell_loss_register"]))
+        _add_ep_note(
+            out, start, end - start, float(release - note["time"]),
+            hz, swing, offset, loss, drag, gap,
+            beat_gain, hz * beat_mult, float(bar["mount_gain"]), mount_hz, mount_loss,
+            np.asarray(b_hz, dtype=np.float64), np.asarray(b_lvl, dtype=np.float64), np.asarray(b_rate, dtype=np.float64),
+            attack_s, release_s, float(sr),
+        )
+        when = round(release * sr)
+        count = min(round(0.09 * sr), n - when)
+        if count > 0:
+            tt = np.arange(count) / sr
+            thump = sosfilt(thump_sos, rng.normal(size=count))
+            out[when : when + count] += cfg["damper"]["thump_gain"] * (velocity / 127) ** 0.5 * thump * (1 - np.exp(-tt / 0.0005)) * np.exp(-tt / 0.018)
     drive=cfg['amp']['drive']
     out=np.tanh(out*drive)/drive
     out=resample_poly(out,1,2)[:round(seconds*SR)]

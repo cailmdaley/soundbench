@@ -12,6 +12,8 @@ rank (`pipe_organ_fit.py`): harmonic levels, loudness, breath, speech and releas
 """
 import math
 import numpy as np
+from numba import njit
+from scipy.fft import irfft as _irfft, rfft as _rfft
 from scipy.signal import butter, sosfilt
 from .keys_common import SR, ROOT, load_config as _load, validate, curve, smooth, finish
 from soundbench.scripts.paths import preset_path
@@ -112,13 +114,65 @@ def ramp_samples(tau0, hmax):
     return int(12*attack_tau(tau0, hmax)*SR)
 
 
+@njit(cache=True)
+def _pipe_harmonics(total, f0, harmonics, amps, phases, tau0, per_h_attack, sr):
+    """Synthesize a pipe's additive harmonic series using re-anchored phasors."""
+    y = np.zeros(total, dtype=np.float64)
+    if total <= 0 or len(harmonics) == 0:
+        return y
+    inv_sr = 1.0 / sr
+    two_pi = 2.0 * math.pi
+    for k in range(len(harmonics)):
+        h = harmonics[k]
+        a = amps[k]
+        ph = phases[k]
+        freq = f0 * h
+        w = two_pi * freq * inv_sr
+        cw, sw = math.cos(w), math.sin(w)
+        cr = si = 0.0
+        if per_h_attack:
+            h_tau = tau0 * (1.0 + 0.35 * math.sqrt(h - 1.0))
+            m = int(12.0 * h_tau * sr)
+            if m > total:
+                m = total
+            rb = math.exp(-inv_sr / h_tau)
+            eb = 1.0
+            for i in range(m):
+                if (i & 4095) == 0:
+                    ang = two_pi * freq * (i * inv_sr) + ph
+                    cr, si = a * math.cos(ang), a * math.sin(ang)
+                y[i] += si * (1.0 - eb)
+                ncr = cr * cw - si * sw
+                si = cr * sw + si * cw
+                cr = ncr
+                eb *= rb
+            for i in range(m, total):
+                if (i & 4095) == 0:
+                    ang = two_pi * freq * (i * inv_sr) + ph
+                    cr, si = a * math.cos(ang), a * math.sin(ang)
+                y[i] += si
+                ncr = cr * cw - si * sw
+                si = cr * sw + si * cw
+                cr = ncr
+        else:
+            for i in range(total):
+                if (i & 4095) == 0:
+                    ang = two_pi * freq * (i * inv_sr) + ph
+                    cr, si = a * math.cos(ang), a * math.sin(ang)
+                y[i] += si
+                ncr = cr * cw - si * sw
+                si = cr * sw + si * cw
+                cr = ncr
+    return y
+
+
 def breath(f0, fam, n, rng):
     """Air noise as the pipe colors it: loudest around its own resonances. Per unit-RMS tone."""
     size = 2**math.ceil(math.log2(n+4096)); f = np.fft.rfftfreq(size, 1/SR)
     db = np.interp(np.log(np.maximum(f, 1)), np.log(np.array(fam['breath_ratio'])*f0), fam['breath_db'])
     # Bin power of white noise of unit variance is 2/SR per hertz, one-sided.
     gain = 10**(db/20)*math.sqrt(SR/2)*np.minimum(1, (f/40)**2)
-    return np.fft.irfft(np.fft.rfft(rng.standard_normal(size))*gain, size)[:n]
+    return _irfft(_rfft(rng.standard_normal(size))*gain, size)[:n]
 
 
 def measured_pipe(f0, on, total, fam, rs, rn):
@@ -126,9 +180,7 @@ def measured_pipe(f0, on, total, fam, rs, rn):
     t = np.arange(total)/SR
     harmonics, amps = spectrum(f0, fam, rs)
     phases = rs.uniform(0, 2*np.pi, len(harmonics))
-    y = np.zeros(total)
-    for h, a, ph in zip(harmonics, amps, phases):
-        y += a*np.sin(2*np.pi*f0*h*t+ph)
+    y = _pipe_harmonics(total, float(f0), harmonics.astype(np.float64), amps.astype(np.float64), phases, 0.0, False, float(SR))
     y = y+breath(f0, fam, total, rn)
     tau = fam['attack_s']*(130/max(f0, 30))**fam['attack_power']
     y *= (1-np.exp(-t/tau))*10**(at_knots(f0, fam, 'level_db')[0]/20)
@@ -143,13 +195,7 @@ def pipe(f0, on, total, fam, cfg, rs, rn):
     harmonics, amps = spectrum(f0, fam, rs)
     phases = rs.uniform(0, 2*np.pi, len(harmonics))
     tau0 = fam['attack_s']*(130/max(f0, 30))**.3
-    y = np.zeros(total)
-    if len(harmonics):
-        m = min(total, ramp_samples(tau0, harmonics[-1]))
-        for h, a, ph in zip(harmonics, amps, phases):
-            s = a*np.sin(2*np.pi*f0*h*t+ph)
-            s[:m] *= 1-np.exp(-t[:m]/attack_tau(tau0, h))
-            y += s
+    y = _pipe_harmonics(total, float(f0), harmonics.astype(np.float64), amps.astype(np.float64), phases, float(tau0), True, float(SR))
     # Speech: a short burst of band-limited noise around the 2nd-3rd harmonic.
     d = fam['chiff_ms']/1000; c = min(int(4*d*SR), total)
     centre = min(max(f0*fam['chiff_harmonic'], 250), 4500)

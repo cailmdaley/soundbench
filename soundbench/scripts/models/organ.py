@@ -96,6 +96,41 @@ def _wooden_cabinet_er(stereo, *, mix=0.32, lp_hz=2100.0, size=1.0, seed=1729, s
     return stereo + float(mix) * wet
 
 
+@njit(cache=True)
+def _dispersive_chorus_channel(x, t_rate, ph_off, depth, cc1_mod, a, taps, wet_amt):
+    """Dual-phase dispersive allpass chorus on one channel, fusing all taps in registers."""
+    n = len(x)
+    out = np.empty(n, dtype=np.float64)
+    st_x = np.zeros(taps, dtype=np.float64)
+    st_y = np.zeros(taps, dtype=np.float64)
+    t_vals = np.empty(taps + 1, dtype=np.float64)
+    max_pos = taps - 1.0001
+    dry_mix = 1.0 - 0.5 * wet_amt
+    for i in range(n):
+        xi = x[i]
+        t_vals[0] = xi
+        cur = xi
+        for j in range(taps):
+            # 1st-order allpass: y = a*x + x_prev - a*y_prev
+            y = a * cur + st_x[j] - a * st_y[j]
+            st_x[j] = cur
+            st_y[j] = y
+            cur = y
+            t_vals[j + 1] = cur
+        ph = (i * t_rate + ph_off) % 1.0
+        tri = 1.0 - abs(2.0 * ph - 1.0)
+        pos = tri * (taps - 1) * depth * cc1_mod[i]
+        if pos < 0.0:
+            pos = 0.0
+        elif pos > max_pos:
+            pos = max_pos
+        lo = int(pos)
+        u = pos - lo
+        wet = t_vals[lo] * (1.0 - u) + t_vals[lo + 1] * u
+        out[i] = dry_mix * xi + wet_amt * wet
+    return out
+
+
 def _stereo_dispersive_chorus(stereo, controls, ch_cfg, sr=SR):
     """Dual-phase stereo dispersive allpass chorus (B-3 C3 / Lowrey symphonic celeste)."""
     wet_amt = float(ch_cfg.get('wet', 0.0))
@@ -108,22 +143,10 @@ def _stereo_dispersive_chorus(stereo, controls, ch_cfg, sr=SR):
     taps = int(ch_cfg.get('taps', 14))
     has_cc1 = any(c == 1 for _, c, _ in controls)
     cc1_mod = smooth(curve(controls, 1, n, 64.0) / 64.0, 0.02) if (has_cc1 and ch_cfg.get('cc1_scales', False)) else np.ones(n)
-    t = np.arange(n, dtype=np.float64) / sr
     out = np.empty_like(stereo)
+    t_rate = rate_hz / sr
     for ch, ph_off in ((0, 0.0), (1, 0.35)):
-        phase = (t * rate_hz + ph_off) % 1.0
-        tri = 1.0 - np.abs(2.0 * phase - 1.0)
-        pos = np.clip(tri * (taps - 1) * depth * cc1_mod, 0.0, taps - 1.0001)
-        lo = pos.astype(np.int64)
-        u = pos - lo
-        wet = np.zeros(n, dtype=np.float64)
-        tap = stereo[:, ch].copy()
-        for j in range(taps + 1):
-            if j:
-                tap = lfilter([a, 1.0], [1.0, a], tap)
-            w = np.where(lo == j, 1.0 - u, 0.0) + np.where(lo + 1 == j, u, 0.0)
-            wet += tap * w
-        out[:, ch] = (1.0 - 0.5 * wet_amt) * stereo[:, ch] + wet_amt * wet
+        out[:, ch] = _dispersive_chorus_channel(np.ascontiguousarray(stereo[:, ch]), t_rate, ph_off, depth, cc1_mod, a, taps, wet_amt)
     return out
 
 
@@ -393,33 +416,54 @@ def percussion_triggers(notes):
     return result
 
 
+@njit(cache=True)
+def _scanner_numba(y, modes, rate_hz, a, sr):
+    """Fused 16-tap dispersive line-box scanner in registers."""
+    n = len(y)
+    out = np.empty(n, dtype=np.float64)
+    st_x = np.zeros(16, dtype=np.float64)
+    st_y = np.zeros(16, dtype=np.float64)
+    t_vals = np.empty(17, dtype=np.float64)
+    t_rate = rate_hz / sr
+    for i in range(n):
+        yi = y[i]
+        t_vals[0] = yi
+        cur = yi
+        for j in range(16):
+            yv = a * cur + st_x[j] - a * st_y[j]
+            st_x[j] = cur
+            st_y[j] = yv
+            cur = yv
+            t_vals[j + 1] = cur
+        mode = modes[i]
+        if mode == 0:
+            out[i] = yi
+            continue
+        depth = ((mode - 1) % 3 + 1) / 3.0
+        ph = (i * t_rate) % 1.0
+        tri = 1.0 - abs(2.0 * ph - 1.0)
+        pos = tri * 15.0 * depth
+        lo = int(pos)
+        if lo > 15:
+            lo = 15
+        u = pos - lo
+        wet = t_vals[lo] * (1.0 - u) + t_vals[lo + 1] * u
+        out[i] = 0.5 * (wet + yi) if mode >= 4 else wet
+    return out
+
+
 def scanner(y, modes, cfg):
     """Sixteen dispersive line-box taps scanned in a triangular cycle.
 
     First-order allpass sections approximate the LC delay-line dispersion;
     scanner contacts crossfade neighboring taps. C mixes wet and dry paths.
     """
-    s = cfg['scanner']; n = len(y)
-    phase = (np.arange(n)/SR*s['rate_hz']) % 1
-    triangle = 1-np.abs(2*phase-1)
-    result = y.copy()
-    tap = y.copy()
-    # Tap delays grow toward low frequencies, as in a dispersive line box.
-    a = s['allpass_coefficient']
-    for mode in sorted(set(modes)-{0}):
-        depth = ((mode-1)%3+1)/3
-        position = triangle*15*depth
-        lo = position.astype(int); u = position-lo
-        wet = np.zeros(n)
-        tap = y.copy()
-        for j in range(17):
-            if j:
-                tap = lfilter([a,1], [1,a], tap)
-            wet += tap*(np.where(lo == j, 1-u, 0)+np.where(lo+1 == j, u, 0))
-        if mode >= 4: wet = .5*(wet+y)
-        mask = modes == mode
-        result[mask] = wet[mask]
-    return result
+    if not np.any(modes):
+        return y.copy()
+    s = cfg['scanner']
+    return _scanner_numba(np.ascontiguousarray(y, dtype=np.float64),
+                          np.ascontiguousarray(modes, dtype=np.int64),
+                          float(s['rate_hz']), float(s['allpass_coefficient']), float(SR))
 
 
 @njit(cache=True)
@@ -451,18 +495,174 @@ def room_paths(room, source, microphone, reflection, order=2):
 
 @njit(cache=True)
 def _rotor_in_room(band, phase, paths, radius, directivity, sr):
-    out = np.zeros(len(band)); c = np.cos(paths[:, 1]); s = np.sin(paths[:, 1])
-    nearest = paths[0, 0]-radius
-    for i in range(len(band)):
-        pc = math.cos(phase[i]); ps = math.sin(phase[i]); total = 0.0
-        for k in range(len(paths)):
-            facing = pc*c[k]+ps*s[k]
-            at = i-(paths[k, 0]-nearest-radius*paths[k, 2]*facing)/343*sr
-            j = int(math.floor(at)); u = at-j
-            if j < 0 or j+1 >= len(band): continue
-            total += paths[k, 3]*(1+directivity*facing)*((1-u)*band[j]+u*band[j+1])
+    n = len(band)
+    n_paths = len(paths)
+    out = np.zeros(n, dtype=np.float64)
+    c = np.empty(n_paths, dtype=np.float64)
+    s = np.empty(n_paths, dtype=np.float64)
+    base_d = np.empty(n_paths, dtype=np.float64)
+    mod_d = np.empty(n_paths, dtype=np.float64)
+    gk = np.empty(n_paths, dtype=np.float64)
+    gdk = np.empty(n_paths, dtype=np.float64)
+    nearest = paths[0, 0] - radius
+    sr_c = sr / 343.0
+    max_d = 0.0
+    for k in range(n_paths):
+        c[k] = math.cos(paths[k, 1])
+        s[k] = math.sin(paths[k, 1])
+        bd = (paths[k, 0] - nearest) * sr_c
+        md = radius * paths[k, 2] * sr_c
+        base_d[k] = bd
+        mod_d[k] = md
+        gk[k] = paths[k, 3]
+        gdk[k] = paths[k, 3] * directivity
+        if bd + md > max_d:
+            max_d = bd + md
+    safe_lo = int(math.ceil(max_d)) + 2
+    if safe_lo > n:
+        safe_lo = n
+    safe_hi = n - 1 if n > 0 else 0
+    for i in range(safe_lo):
+        pc = math.cos(phase[i])
+        ps = math.sin(phase[i])
+        total = 0.0
+        for k in range(n_paths):
+            facing = pc * c[k] + ps * s[k]
+            at = i - base_d[k] + mod_d[k] * facing
+            j = int(math.floor(at))
+            if j < 0 or j + 1 >= n:
+                continue
+            u = at - j
+            total += (gk[k] + gdk[k] * facing) * ((1.0 - u) * band[j] + u * band[j + 1])
+        out[i] = total
+    for i in range(safe_lo, safe_hi):
+        pc = math.cos(phase[i])
+        ps = math.sin(phase[i])
+        total = 0.0
+        for k in range(n_paths):
+            facing = pc * c[k] + ps * s[k]
+            at = i - base_d[k] + mod_d[k] * facing
+            j = int(at)
+            u = at - j
+            total += (gk[k] + gdk[k] * facing) * (band[j] + u * (band[j + 1] - band[j]))
+        out[i] = total
+    if safe_hi >= safe_lo and n > 0:
+        i = n - 1
+        pc = math.cos(phase[i])
+        ps = math.sin(phase[i])
+        total = 0.0
+        for k in range(n_paths):
+            facing = pc * c[k] + ps * s[k]
+            at = i - base_d[k] + mod_d[k] * facing
+            j = int(math.floor(at))
+            if j < 0 or j + 1 >= n:
+                continue
+            u = at - j
+            total += (gk[k] + gdk[k] * facing) * ((1.0 - u) * band[j] + u * band[j + 1])
         out[i] = total
     return out
+
+
+@njit(cache=True)
+def _rotor_in_room_stereo(band, phase, paths_l, paths_r, radius, directivity, sr, out):
+    """Add both microphones' room-reflected rotor paths sharing one phase evaluation per sample."""
+    n = len(band)
+    nl = len(paths_l)
+    nr = len(paths_r)
+    cl, sl = np.empty(nl), np.empty(nl)
+    bdl, mdl = np.empty(nl), np.empty(nl)
+    gkl, gdkl = np.empty(nl), np.empty(nl)
+    cr, sr_a = np.empty(nr), np.empty(nr)
+    bdr, mdr = np.empty(nr), np.empty(nr)
+    gkr, gdkr = np.empty(nr), np.empty(nr)
+    sr_c = sr / 343.0
+    nearest_l = paths_l[0, 0] - radius
+    nearest_r = paths_r[0, 0] - radius
+    max_d = 0.0
+    for k in range(nl):
+        cl[k] = math.cos(paths_l[k, 1])
+        sl[k] = math.sin(paths_l[k, 1])
+        bd = (paths_l[k, 0] - nearest_l) * sr_c
+        md = radius * paths_l[k, 2] * sr_c
+        bdl[k], mdl[k] = bd, md
+        gkl[k], gdkl[k] = paths_l[k, 3], paths_l[k, 3] * directivity
+        if bd + md > max_d:
+            max_d = bd + md
+    for k in range(nr):
+        cr[k] = math.cos(paths_r[k, 1])
+        sr_a[k] = math.sin(paths_r[k, 1])
+        bd = (paths_r[k, 0] - nearest_r) * sr_c
+        md = radius * paths_r[k, 2] * sr_c
+        bdr[k], mdr[k] = bd, md
+        gkr[k], gdkr[k] = paths_r[k, 3], paths_r[k, 3] * directivity
+        if bd + md > max_d:
+            max_d = bd + md
+    safe_lo = int(math.ceil(max_d)) + 2
+    if safe_lo > n:
+        safe_lo = n
+    safe_hi = n - 1 if n > 0 else 0
+    for i in range(safe_lo):
+        pc = math.cos(phase[i])
+        ps = math.sin(phase[i])
+        tl = 0.0
+        for k in range(nl):
+            facing = pc * cl[k] + ps * sl[k]
+            at = i - bdl[k] + mdl[k] * facing
+            j = int(math.floor(at))
+            if 0 <= j and j + 1 < n:
+                u = at - j
+                tl += (gkl[k] + gdkl[k] * facing) * ((1.0 - u) * band[j] + u * band[j + 1])
+        tr = 0.0
+        for k in range(nr):
+            facing = pc * cr[k] + ps * sr_a[k]
+            at = i - bdr[k] + mdr[k] * facing
+            j = int(math.floor(at))
+            if 0 <= j and j + 1 < n:
+                u = at - j
+                tr += (gkr[k] + gdkr[k] * facing) * ((1.0 - u) * band[j] + u * band[j + 1])
+        out[i, 0] += tl
+        out[i, 1] += tr
+    for i in range(safe_lo, safe_hi):
+        pc = math.cos(phase[i])
+        ps = math.sin(phase[i])
+        tl = 0.0
+        for k in range(nl):
+            facing = pc * cl[k] + ps * sl[k]
+            at = i - bdl[k] + mdl[k] * facing
+            j = int(at)
+            u = at - j
+            tl += (gkl[k] + gdkl[k] * facing) * (band[j] + u * (band[j + 1] - band[j]))
+        tr = 0.0
+        for k in range(nr):
+            facing = pc * cr[k] + ps * sr_a[k]
+            at = i - bdr[k] + mdr[k] * facing
+            j = int(at)
+            u = at - j
+            tr += (gkr[k] + gdkr[k] * facing) * (band[j] + u * (band[j + 1] - band[j]))
+        out[i, 0] += tl
+        out[i, 1] += tr
+    if safe_hi >= safe_lo and n > 0:
+        i = n - 1
+        pc = math.cos(phase[i])
+        ps = math.sin(phase[i])
+        tl = 0.0
+        for k in range(nl):
+            facing = pc * cl[k] + ps * sl[k]
+            at = i - bdl[k] + mdl[k] * facing
+            j = int(math.floor(at))
+            if 0 <= j and j + 1 < n:
+                u = at - j
+                tl += (gkl[k] + gdkl[k] * facing) * ((1.0 - u) * band[j] + u * band[j + 1])
+        tr = 0.0
+        for k in range(nr):
+            facing = pc * cr[k] + ps * sr_a[k]
+            at = i - bdr[k] + mdr[k] * facing
+            j = int(math.floor(at))
+            if 0 <= j and j + 1 < n:
+                u = at - j
+                tr += (gkr[k] + gdkr[k] * facing) * ((1.0 - u) * band[j] + u * band[j + 1])
+        out[i, 0] += tl
+        out[i, 1] += tr
 
 
 def leslie_in_room(y, controls, cfg):
@@ -471,12 +671,19 @@ def leslie_in_room(y, controls, cfg):
     target = curve(controls, 68, n, l['speed'])
     low = sosfilt(butter(2, l['crossover_hz'], fs=SR, output='sos'), y)
     source = np.array(l['room_position_m'], float); out = np.zeros((n, 2))
+    mics = l['room_microphones_rad']
+    paths_pair = [
+        room_paths(l['room_m'], source, source + [l['distance_m']*math.cos(angle), l['distance_m']*math.sin(angle), .2], l['room_reflection'])
+        for angle in mics
+    ]
     for band, name, direction in ((y-low, 'horn', 1), (low, 'drum', -1)):
         _, phase = rotor(target, l[name+'_slow_hz'], l[name+'_fast_hz'], l[name+'_ramp_s'], SR)
-        for ch, angle in enumerate(l['room_microphones_rad']):
-            microphone = source+[l['distance_m']*math.cos(angle), l['distance_m']*math.sin(angle), .2]
-            paths = room_paths(l['room_m'], source, microphone, l['room_reflection'])
-            out[:, ch] += _rotor_in_room(band, direction*phase, paths, l[name+'_radius_m'], l[name+'_am_depth'], SR)
+        dphase = direction * phase
+        if len(paths_pair) == 2:
+            _rotor_in_room_stereo(band, dphase, paths_pair[0], paths_pair[1], l[name+'_radius_m'], l[name+'_am_depth'], SR, out)
+        else:
+            for ch, paths in enumerate(paths_pair):
+                out[:, ch] += _rotor_in_room(band, dphase, paths, l[name+'_radius_m'], l[name+'_am_depth'], SR)
     return out
 
 
@@ -673,18 +880,7 @@ def _render_reed_voice(notes, seconds, cfg, controls):
 
             rk_atk = key_atk * float(rk.get('attack_mult', 1.0))
             rank_y = np.zeros(length, dtype=np.float64)
-            base_ang = 2.0 * np.pi * f0 * tau_seg
-            for h_k, a_k, ph_k in zip(h_nums, h_amps, h_phases):
-                if h_k * f0 > SR * 0.44:
-                    continue
-                s_k = a_k * np.sin(h_k * base_ang + ph_k)
-                if harm_attack_lag > 0.0:
-                    h_atk = rk_atk * (1.0 + harm_attack_lag * math.sqrt(h_k - 1.0))
-                    s_k *= (1.0 - np.exp(-rel_t / max(h_atk, 1e-4)))
-                rank_y += s_k
-
-            if harm_attack_lag == 0.0:
-                rank_y *= (1.0 - np.exp(-rel_t / max(rk_atk, 1e-4)))
+            _add_reed_rank(rank_y, tau_seg, f0, h_nums, h_amps, h_phases, rk_atk, harm_attack_lag, float(SR))
 
             if bar_curves is not None and 'drawbar' in rk:
                 rank_y *= bar_curves[int(rk['drawbar'])][start:end] * (8.0 / max(bars[int(rk['drawbar'])], 1))
@@ -809,6 +1005,107 @@ def _render_reed_voice(notes, seconds, cfg, controls):
     return finish(out, cfg['engine']['output_gain'])
 
 
+@njit(cache=True)
+def _add_tonewheel(out, start, end, off_rel, release_s, hz, ph, wob, turn_hz, wob_ph,
+                   shaft, shaft_hz, gate_head, amp_arr, amp_scalar, use_amp_arr,
+                   enabled, steal_perc, scale, sr):
+    """Accumulate one tonewheel partial with wobble, contact bounce, attack/release into `out`."""
+    length = end - start
+    if length <= 0:
+        return
+    inv_sr = 1.0 / sr
+    two_pi = 2.0 * math.pi
+    w = two_pi * hz * inv_sr
+    cw, sw = math.cos(w), math.sin(w)
+    has_wob = (wob != 0.0) or (shaft != 0.0)
+    wt = two_pi * turn_hz * inv_sr
+    ct, st = math.cos(wt), math.sin(wt)
+    ws = two_pi * shaft_hz * inv_sr
+    cs_s, ss_s = math.cos(ws), math.sin(ws)
+    atk_inv = 1.0 / (sr * 0.002)
+    atk_n = int(sr * 0.002)
+    tau_r = 0.003 if 0.003 < release_s else release_s
+    inv_rel = 1.0 / release_s
+    inv_tau_r = 1.0 / tau_r
+    n_gate = len(gate_head)
+    cr = si = 0.0
+    tr = ti = 0.0
+    sr_r = sr_i = 0.0
+    for r in range(length):
+        if (r & 4095) == 0:
+            t_cur = (start + r) * inv_sr
+            ang = two_pi * hz * t_cur + ph
+            cr, si = math.cos(ang), math.sin(ang)
+            if has_wob:
+                ang_t = two_pi * turn_hz * t_cur + wob_ph
+                tr, ti = math.cos(ang_t), math.sin(ang_t)
+                ang_s = two_pi * shaft_hz * t_cur
+                sr_r, sr_i = math.cos(ang_s), math.sin(ang_s)
+        tone = si
+        if has_wob:
+            tone *= 1.0 + wob * ti + shaft * sr_i
+        env = r * atk_inv if r < atk_n else 1.0
+        if r > off_rel:
+            u_rel = (r - off_rel) * inv_sr
+            env *= math.exp(-(u_rel - tau_r * (1.0 - math.exp(-u_rel * inv_tau_r))) * inv_rel)
+        if r < n_gate:
+            env *= gate_head[r]
+        idx = start + r
+        if steal_perc and enabled[idx]:
+            amp = 0.0
+        elif use_amp_arr:
+            amp = amp_arr[idx]
+        else:
+            amp = amp_scalar
+        out[idx] += scale * env * amp * tone
+        ncr = cr * cw - si * sw
+        si = cr * sw + si * cw
+        cr = ncr
+        if has_wob:
+            ntr = tr * ct - ti * st
+            ti = tr * st + ti * ct
+            tr = ntr
+            nsr = sr_r * cs_s - sr_i * ss_s
+            sr_i = sr_r * ss_s + sr_i * cs_s
+            sr_r = nsr
+
+
+@njit(cache=True)
+def _add_reed_rank(rank_y, tau_seg, f0, h_nums, h_amps, h_phases, rk_atk, harm_attack_lag, sr):
+    """Synthesize one reed-organ rank's harmonics with optional harmonic speech lag."""
+    length = len(rank_y)
+    n_h = len(h_nums)
+    two_pi_f0 = 2.0 * math.pi * f0
+    inv_sr = 1.0 / sr
+    limit = sr * 0.44
+    for m in range(n_h):
+        hk = h_nums[m]
+        if hk * f0 > limit:
+            continue
+        ak = h_amps[m]
+        phk = h_phases[m]
+        w_h = two_pi_f0 * hk
+        if harm_attack_lag > 0.0:
+            h_atk = rk_atk * (1.0 + harm_attack_lag * math.sqrt(hk - 1.0))
+            if h_atk < 1e-4:
+                h_atk = 1e-4
+            rb = math.exp(-inv_sr / h_atk)
+            eb = 1.0
+            for i in range(length):
+                rank_y[i] += ak * math.sin(w_h * tau_seg[i] + phk) * (1.0 - eb)
+                eb *= rb
+        else:
+            for i in range(length):
+                rank_y[i] += ak * math.sin(w_h * tau_seg[i] + phk)
+    if harm_attack_lag == 0.0:
+        tau = rk_atk if rk_atk > 1e-4 else 1e-4
+        rb = math.exp(-inv_sr / tau)
+        eb = 1.0
+        for i in range(length):
+            rank_y[i] *= 1.0 - eb
+            eb *= rb
+
+
 def render(notes, seconds, config=None, controls=()):
     cfg = config or load_config()
     if cfg.get('voice', {}).get('kind', 'tonewheel') != 'tonewheel':
@@ -818,74 +1115,105 @@ def render(notes, seconds, config=None, controls=()):
     seed = cfg['engine']['seed']; rng = np.random.default_rng(seed)
     phases = np.random.default_rng(seed).uniform(0,2*np.pi,91)
     bars = registration(cfg['drawbars']['registration'])
-    bar_curves = [smooth(curve(controls,12+j,n,b*127/8),.004)*8/127 for j,b in enumerate(bars)]
-    enabled = curve(controls,80,n,127 if cfg['percussion']['enabled'] else 0) >= 64
-    click = cfg['contacts']['click_gain']; release = cfg['contacts']['release_s']
+    has_drawbar_cc = any(12 <= c <= 20 for _, c, _ in controls)
     wheels = cfg['tonewheels']; closed = cfg['drawbars'].get('closed_leakage', 0.0)*bool(bars.any())
+    if has_drawbar_cc:
+        bar_amps = [np.where(bc > 0, 2.0 ** ((bc - 8.0) * 0.5), closed)
+                    for bc in (smooth(curve(controls, 12+j, n, b*127/8), .004)*8/127 for j, b in enumerate(bars))]
+        bar_scalars = [0.0] * 9
+    else:
+        bar_amps = [np.empty(0, dtype=np.float64)] * 9
+        bar_scalars = [2.0 ** ((float(b) - 8.0) * 0.5) if b > 0 else float(closed) for b in bars]
+    has_perc_cc = any(c == 80 for _, c, _ in controls)
+    enabled = curve(controls,80,n,127 if cfg['percussion']['enabled'] else 0) >= 64
+    any_perc = bool(np.any(enabled))
+    click = cfg['contacts']['click_gain']; release = cfg['contacts']['release_s']
     trueness = np.random.default_rng([seed, 91])
     wobble = wheels.get('wobble', 0.0)*2**trueness.uniform(-1, 1, 91); wobble_at = trueness.uniform(0, 2*np.pi, 91)
-    shaft = wheels.get('shaft_wobble', 0.0)
-
-    def wheel(p, t):
-        tone = np.sin(2*np.pi*wheel_frequency(p)*t+phases[p-24])
-        if wobble[p-24] or shaft:
-            turn = SHAFT_HZ*GEARS[p%12,0]/GEARS[p%12,1]
-            tone *= 1+wobble[p-24]*np.sin(2*np.pi*turn*t+wobble_at[p-24])+shaft*np.sin(2*np.pi*SHAFT_HZ*t)
-        return tone
+    shaft = float(wheels.get('shaft_wobble', 0.0))
+    empty_gate = np.empty(0, dtype=np.float64)
+    empty_amp = np.empty(0, dtype=np.float64)
+    click_bp_sos = butter(2, [1400, 6000], 'bandpass', fs=SR, output='sos')
+    bounce_limit = round(.003 * SR)
+    gate_settle = 240
+    a_gate = math.exp(-1.0 / (0.00012 * SR))
+    wheel_freqs = [wheel_frequency(p) for p in range(24, 115)]
+    wheel_turns = [SHAFT_HZ * GEARS[p % 12, 0] / GEARS[p % 12, 1] for p in range(24, 115)]
 
     for note in sorted(notes,key=lambda x:(x['time'],x['pitch'],x['off'],x['velocity'])):
         start = round(note['time']*SR); off = round(note['off']*SR)
-        end = min(n,off+round(release*12*SR)); t = np.arange(start,end)/SR
-        env = np.ones(len(t)); r = np.arange(end-start)
-        env *= np.minimum(1,r/(SR*.002))
-        u_rel = np.maximum(r-(off-start),0.0)/SR
-        tau_r = min(.003, release)
-        env *= np.exp(-(u_rel-tau_r*(1.0-np.exp(-u_rel/tau_r)))/release)
+        end = min(n,off+round(release*12*SR))
+        length = end - start
+        if length <= 0:
+            continue
+        off_rel = off - start
         for j, offset in enumerate(OFFSETS):
-            p = wheel_pitch(note['pitch']+offset); hz = wheel_frequency(p)
+            p = wheel_pitch(note['pitch']+offset)
+            hz = wheel_freqs[p - 24]
             if hz > SR*.45: continue
             contact = round(rng.uniform(0,.0018)*SR)
-            gate = np.ones(len(t)); gate[:contact] = 0
             # Alternating closed/open microcontacts settle within 3 ms.
-            edge = contact; state = 1
-            while edge < min(len(t),contact+round(.003*SR)):
-                next_edge = min(len(t),edge+max(1,round(rng.exponential(.00018)*SR)))
-                gate[edge:next_edge] = state
+            bounce_end = min(length, contact + bounce_limit)
+            flips = []
+            edge = contact; state = 1; last_edge = contact
+            while edge < bounce_end:
+                next_edge = min(length, edge + max(1, round(rng.exponential(.00018)*SR)))
+                flips.append((edge, next_edge, state))
+                if next_edge > last_edge:
+                    last_edge = next_edge
                 state = 1-state; edge = next_edge
-            e = env*smooth(gate,.00012)
-            amp = np.where(bar_curves[j][start:end]>0,2**((bar_curves[j][start:end]-8)*.5),closed)
-            # B-3 percussion steals the ninth contact (1-foot drawbar).
-            if j == 8: amp = amp*(~enabled[start:end])
-            out[start:end] += .075*e*amp*wheel(p, t)
-        for offset in LEAKS if wheels['leakage'] else ():
-            out[start:end] += .075*env*wheels['leakage']*wheel(wheel_pitch(note['pitch']+offset), t)
+            if not has_drawbar_cc and bar_scalars[j] == 0.0:
+                continue
+            g_len = min(length, last_edge + gate_settle)
+            gate = np.ones(g_len, dtype=np.float64)
+            gate[:min(contact, g_len)] = 0.0
+            for e0, e1, st in flips:
+                gate[e0:min(e1, g_len)] = st
+            gate_sm = lfilter([1.0 - a_gate], [1.0, -a_gate], gate, zi=[a_gate * gate[0]])[0]
+            steal = (j == 8) and any_perc
+            _add_tonewheel(out, start, end, off_rel, release, hz, phases[p-24],
+                           wobble[p-24], wheel_turns[p-24], wobble_at[p-24],
+                           shaft, SHAFT_HZ, gate_sm, bar_amps[j], bar_scalars[j],
+                           has_drawbar_cc, enabled, steal, 0.075, float(SR))
+        if wheels['leakage']:
+            leak_scale = 0.075 * wheels['leakage']
+            for offset in LEAKS:
+                p = wheel_pitch(note['pitch']+offset)
+                _add_tonewheel(out, start, end, off_rel, release, wheel_freqs[p-24], phases[p-24],
+                               wobble[p-24], wheel_turns[p-24], wobble_at[p-24],
+                               shaft, SHAFT_HZ, empty_gate, empty_amp, 1.0,
+                               False, enabled, False, leak_scale, float(SR))
         # Stochastic electrical contact bounce, not velocity-scaled white attack.
         for when, amount in ((start,1),(off,.45)):
             count = min(round(.012*SR),n-when)
             if count <= 0: continue
             tt = np.arange(count)/SR
             noise = rng.normal(size=count)
-            noise = sosfilt(butter(2,[1400,6000],'bandpass',fs=SR,output='sos'),noise)
+            noise = sosfilt(click_bp_sos, noise)
             out[when:when+count] += click*amount*noise*(1.0-np.exp(-tt/.0008))*np.exp(-tt/cfg['contacts']['click_decay_s'])
     pc = cfg['percussion']
-    triggers = [t for t,_ in percussion_triggers(notes)]
-    for note in sorted(notes,key=lambda x:(x['time'],x['pitch'])):
-        start_time = max(t for t in triggers if t <= note['time'])
-        start = round(note['time']*SR)
-        if not enabled[min(start,n-1)]: continue
-        harmonic = 3 if curve(controls,81,n,127 if pc['harmonic']==3 else 0)[start]>=64 else 2
-        fast = curve(controls,82,n,127 if pc['fast'] else 0)[start]>=64
-        soft = curve(controls,83,n,127 if pc['soft'] else 0)[start]>=64
-        tau = pc['fast_decay_s'] if fast else pc['slow_decay_s']
-        end = min(n,round(note['off']*SR)+round(release*12*SR))
-        t = np.arange(start,end)/SR; age = t-start_time
-        envelope = (1-np.exp(-age/.001))*np.exp(-age/tau)
+    if any_perc:
+        triggers = [t for t,_ in percussion_triggers(notes)]
+        c81 = curve(controls,81,n,127 if pc['harmonic']==3 else 0)
+        c82 = curve(controls,82,n,127 if pc['fast'] else 0)
+        c83 = curve(controls,83,n,127 if pc['soft'] else 0)
         tau_r = min(.003, release)
-        u_rel_p = np.maximum(t-note['off'],0.0)
-        envelope *= np.exp(-(u_rel_p-tau_r*(1.0-np.exp(-u_rel_p/tau_r)))/release)
-        envelope *= np.minimum(1,np.maximum(t-note['time'],0)/.001)
-        p = wheel_pitch(note['pitch']+(12 if harmonic==2 else 19))
-        out[start:end] += pc['gain']*(.55 if soft else 1)*envelope*np.sin(2*np.pi*wheel_frequency(p)*t+phases[p-24])
+        for note in sorted(notes,key=lambda x:(x['time'],x['pitch'])):
+            start_time = max(t for t in triggers if t <= note['time'])
+            start = round(note['time']*SR)
+            if not enabled[min(start,n-1)]: continue
+            harmonic = 3 if c81[start]>=64 else 2
+            fast = c82[start]>=64
+            soft = c83[start]>=64
+            tau = pc['fast_decay_s'] if fast else pc['slow_decay_s']
+            end = min(n,round(note['off']*SR)+round(release*12*SR))
+            t = np.arange(start,end)/SR; age = t-start_time
+            envelope = (1-np.exp(-age/.001))*np.exp(-age/tau)
+            u_rel_p = np.maximum(t-note['off'],0.0)
+            envelope *= np.exp(-(u_rel_p-tau_r*(1.0-np.exp(-u_rel_p/tau_r)))/release)
+            envelope *= np.minimum(1,np.maximum(t-note['time'],0)/.001)
+            p = wheel_pitch(note['pitch']+(12 if harmonic==2 else 19))
+            out[start:end] += pc['gain']*(.55 if soft else 1)*envelope*np.sin(2*np.pi*wheel_freqs[p-24]*t+phases[p-24])
     modes = np.rint(curve(controls,1,n,cfg['scanner']['mode']*127/6)*6/127).astype(int)
     out = scanner(out,modes,cfg)
     expression = smooth(curve(controls,11,n,127)/127,.01)
