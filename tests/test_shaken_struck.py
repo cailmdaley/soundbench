@@ -197,6 +197,117 @@ class ShakenTests(unittest.TestCase):
             shaken.render([note(61)], 1., shaken.load_config("shaker"))
         with self.assertRaises(ValueError):
             shaken.render([note(62)], 1., shaken.load_config("handclaps"))
+        # Backward compatibility: tambourine/default keeps its 4-key map (60-63).
+        c_def = shaken.load_config("tambourine")
+        self.assertEqual(shaken.allowed_keys(c_def), (60, 61, 62, 63))
+        for bad in (59, 64, 65, 66):
+            with self.assertRaises(ValueError):
+                shaken.render([note(bad)], 1., c_def)
+
+
+class RiqqTests(unittest.TestCase):
+    def setUp(self):
+        self.c = shaken.load_config("tambourine", shaken.preset_path("tambourine", "riqq"))
+
+    def test_all_seven_strokes_finite_audible_nonclipping_and_released(self):
+        self.assertEqual(shaken.allowed_keys(self.c), (60, 61, 62, 63, 64, 65, 66))
+        for pitch in shaken.RIQQ_KEYS:
+            hold = .45 if pitch == 62 else .1
+            with self.subTest(pitch=pitch):
+                y = shaken.render([note(pitch, 127, .05, .05 + hold)], 2.5, self.c)
+                peak = float(np.max(np.abs(y)))
+                self.assertTrue(np.isfinite(y).all())
+                self.assertLess(peak, 1.0)
+                self.assertGreater(peak, 1e-4)
+                self.assertLess(float(np.max(np.abs(y[-4800:]))), peak * 5e-3)
+        for bad in (59, 67):
+            with self.assertRaises(ValueError):
+                shaken.render([note(bad)], 1., self.c)
+
+    def test_skin_head_dum_tak_ka_slap_and_brass_jingle_contrast(self):
+        dum = shaken.render([note(61, 100, .05, .15)], 1.2, self.c)
+        tak = shaken.render([note(63, 100, .05, .15)], 1.2, self.c)
+        ka = shaken.render([note(64, 100, .05, .15)], 1.2, self.c)
+        slap = shaken.render([note(65, 100, .05, .15)], 1.2, self.c)
+        zill = shaken.render([note(66, 100, .05, .15)], 1.5, self.c)
+
+        lo_sos = butter(4, [150, 1200], "bandpass", fs=SR, output="sos")
+        hi_sos = butter(4, [2500, 16000], "bandpass", fs=SR, output="sos")
+
+        def ratio_db(y):
+            return level_db(sosfiltfilt(hi_sos, y)) - level_db(sosfiltfilt(lo_sos, y))
+
+        # Dum is skin-head dominated; jingle_hit is brass-shimmer dominated; tak sits brighter than dum.
+        self.assertGreater(ratio_db(zill), ratio_db(dum) + 8.0)
+        self.assertGreater(ratio_db(tak), ratio_db(dum) + 1.5)
+        # Ka is softer than tak at equal velocity.
+        self.assertGreater(level_db(tak), level_db(ka) + 0.5)
+        # Slap arrests jingles faster than open dum and chokes a ringing prior dum.
+        self.assertLess(sounding(high_band(slap), 25), sounding(high_band(dum), 25))
+        dum_alone = shaken.render([note(61, 110, .05, .15)], 1.0, self.c)
+        slap_alone = shaken.render([note(65, 100, .12, .20)], 1.0, self.c)
+        dum_choked = shaken.render([note(61, 110, .05, .15), note(65, 100, .12, .20)], 1.0, self.c)
+        pre = int((.12 - self.c["strokes"]["slap_jingle_ms"] / 2000.0 - .002) * SR)
+        np.testing.assert_array_equal(dum_alone[:pre], dum_choked[:pre])
+        head_sos = butter(4, [150, 1000], "bandpass", fs=SR, output="sos")
+        tail = slice(int(.20 * SR), int(.35 * SR))
+        self.assertGreater(
+            level_db(sosfiltfilt(head_sos, dum_alone)[tail]),
+            level_db(sosfiltfilt(head_sos, dum_choked - slap_alone)[tail]) + 12.0,
+        )
+
+    def test_velocity_scaling_and_dynamic_brass_brightness(self):
+        for pitch in shaken.RIQQ_KEYS:
+            hold = .4 if pitch == 62 else .1
+            with self.subTest(pitch=pitch):
+                ys = [shaken.render([note(pitch, int(v), .05, .05 + hold)], 1.5, self.c) for v in (45, 72, 98, 124)]
+                levels = [level_db(y) for y in ys]
+                self.assertTrue(all(b > a + 1.0 for a, b in zip(levels, levels[1:])), levels)
+        # Hammered brass jingles brighten above bright_pivot_hz from soft to loud velocity.
+        mid_sos = butter(4, [2000, 4500], "bandpass", fs=SR, output="sos")
+        top_sos = butter(4, [6500, 16000], "bandpass", fs=SR, output="sos")
+        for pitch in (60, 63):
+            with self.subTest(bright_pitch=pitch):
+                soft = shaken.render([note(pitch, 45, .05, .15)], 1.2, self.c)
+                loud = shaken.render([note(pitch, 124, .05, .15)], 1.2, self.c)
+                tilt_soft = level_db(sosfiltfilt(top_sos, soft)) - level_db(sosfiltfilt(mid_sos, soft))
+                tilt_loud = level_db(sosfiltfilt(top_sos, loud)) - level_db(sosfiltfilt(mid_sos, loud))
+                self.assertGreater(tilt_loud, tilt_soft + 1.0)
+
+    def test_roll_sustains_and_arrests(self):
+        long_r = shaken.render([note(62, 92, .05, 1.05)], 2.2, self.c)
+        short_r = shaken.render([note(62, 92, .05, .15)], 2.2, self.c)
+        during, after = slice(int(.6 * SR), int(1.0 * SR)), slice(int(1.6 * SR), int(2.0 * SR))
+        self.assertGreater(level_db(long_r[during]), level_db(short_r[during]) + 18.0)
+        self.assertGreater(level_db(long_r[during]), level_db(long_r[after]) + 25.0)
+
+    def test_deterministic_seeded_and_length_invariant(self):
+        rows = [note(61, 100, .05, .15), note(63, 95, .25, .35), note(64, 75, .40, .50),
+                note(65, 105, .55, .65), note(66, 110, .75, .85), note(60, 90, 1.0, 1.1)]
+        a = shaken.render(rows, 2.6, self.c)
+        np.testing.assert_array_equal(a, shaken.render(rows, 2.6, self.c))
+        np.testing.assert_array_equal(a[:int(2.2 * SR)], shaken.render(rows, 5.5, self.c)[:int(2.2 * SR)])
+        other = copy.deepcopy(self.c)
+        other["engine"]["seed"] += 1
+        self.assertFalse(np.array_equal(a, shaken.render(rows, 2.6, other)))
+
+    def test_api_and_dispatcher_integration(self):
+        self.assertEqual(soundbench.presets("tambourine")[0], "default")
+        self.assertIn("riqq", soundbench.presets("tambourine"))
+        maqsum = [
+            soundbench.Note(61, 0.00, 0.12, 108),
+            soundbench.Note(64, 0.15, 0.10, 65),
+            soundbench.Note(63, 0.30, 0.12, 98),
+            soundbench.Note(65, 0.50, 0.12, 104),
+            soundbench.Note(60, 0.70, 0.12, 90),
+            soundbench.Note(66, 0.90, 0.15, 110),
+            soundbench.Note(62, 1.15, 0.45, 92),
+        ]
+        audio, sr = soundbench.render("tambourine", maqsum, preset="riqq")
+        self.assertEqual(sr, SR)
+        self.assertTrue(np.isfinite(audio).all())
+        self.assertLess(float(np.max(np.abs(audio))), 1.0)
+        self.assertGreater(float(np.max(np.abs(audio))), 1e-3)
 
 
 class BarTests(unittest.TestCase):

@@ -61,3 +61,17 @@ At velocity 80, over each gesture's loudest 100 ms, a roll sits +0.6 dB against 
 Against the reference player's 160 BPM eighths, loudness-matched, every octave band from 300 Hz to 16 kHz lies within 3 dB (no excess below 3 kHz).
 Rolls are smoother than VCSL's recorded rolls (3–5 dB vs 10–15 dB stroke-rate modulation; grain ~2.0 vs 2.6–2.8) and do not excite the head resonance as Iowa's concert rolls do.
 There is no thumb roll, no hand-muted jingles and no control over shake direction beyond the alternation.
+
+## Egyptian riqq (`preset = "riqq"`)
+
+Selecting `preset = "riqq"` switches the tambourine model to an Egyptian hammered brass-jingle riqq with an 8-mode stretched skin/mylar head (including velocity-dependent tension pitch bend and sympathetic jingle buzz), flexural doublet splitting and soft-to-loud brass brightness coupling, and a 7-stroke MIDI map:
+
+| MIDI | LilyPond absolute pitch | Gesture | Note length | Useful velocity |
+| --- | --- | --- | --- | --- |
+| 60 (C4) | `c'` | Shake: hand throw with post-stroke frame arrest | Ignored after the stroke | 50–115 |
+| 61 (C♯4) | `cis'` | Dum: open center skin stroke with tension pitch drop and free jingle rattle | Ignored after the hit | 45–120 |
+| 62 (D4) | `d'` | Roll: held tremolo of alternating strokes, arrested at note-off | Held to note-off | 40–110 |
+| 63 (D♯4) | `dis'` | Tak: crisp dominant-hand rim stroke with upper head partials and brass ping | Ignored after the hit | 55–120 |
+| 64 (E4) | `e'` | Ka: softer off-hand rim stroke for maqsum and baladi fills | Ignored after the hit | 40–105 |
+| 65 (F4) | `f'` | Slap (sak): muted palm slap that chokes any ringing prior stroke and arrests jingles | Ignored after the hit | 60–120 |
+| 66 (F♯4) | `fis'` | Jingle hit: direct hammered brass zill strike with long metallic shimmer | Ignored after the hit | 55–120 |

@@ -618,6 +618,49 @@ recording_terms = "CC0 1.0"
 relation = "Push/pull timing and level lean measured from it, and held-out check of 160 BPM separation and 300 Hz–16 kHz spectrum; no waveform is bundled"
 
 [[sets]]
+name = "Tambourine, Egyptian riqq"
+files = [
+    "tambourine/riqq.toml",
+]
+basis = "Extended tambourine physical model (shaken.py) with an 8-mode stretched skin/mylar head with nonlinear tension pitch bend, sympathetic jingle buzz, post-onset hand choking on slaps, 10 hand-hammered brass jingles with flexural doublet splitting and soft-to-loud dynamic brightness coupling, direct brass zill strikes, and 7-gesture MIDI map (60 shake, 61 dum, 62 roll, 63 tak, 64 ka, 65 slap, 66 jingle_hit). Fitted on GPU via JAX global search and autodiff (riqq_fit.py) to 48 isolated takes (32 train, 16 held-out = 33.3% across all 7 stroke types); held-out RMSE is 4.47 dB low-band envelope, 5.83 dB high-band envelope, 2.55–3.39 dB hammered-brass colour across dum/tak/ka/slap, 0.50 dB grain MAE, and 2.89e-13 max float64 JAX-vs-Numba parity across all 7 keys."
+limits = "Solo dum, tak, ka, and slap strokes come from one recorded Egyptian riqq (Freesound 394882) and brass accents from a second Egyptian riqq (Wikimedia Riq_demo2, whose 22.05 kHz capture rolls off above 11 kHz while the fitted model retains brass overtones up to 17 kHz from the full-bandwidth sources) plus open brass zills; isolated dry shakes and held rolls use Western tambourine recordings for envelope, arrest, and tremolo dynamics only (zero spectral colour weight) so hammered brass timbre stays anchored to the Egyptian riqq and zills."
+
+[[sets.sources]]
+creator = "musicbrain"
+title = "riq_rhythm1 (Freesound 394882; SHA-256 ba5d579a4653bc0209475e01f81bb0816df4e7fdf1d13d959b7cb5dc608179cf)"
+url = "https://freesound.org/people/musicbrain/sounds/394882/"
+recording_terms = "CC BY 4.0"
+relation = "Calibration and held-out evaluation of dum, tak, ka, and slap skin-head modes, jingle coupling, and relative stroke dynamics; no waveform is bundled"
+
+[[sets.sources]]
+creator = "User:Derbake (Wikimedia Commons)"
+title = "File:Riq_demo2.wav (SHA-256 6933b3b250a86593416611952afe09c7d1d2f0ce2e6aeeb0895090a3eddfc2d8)"
+url = "https://commons.wikimedia.org/wiki/File:Riq_demo2.wav"
+recording_terms = "CC BY-SA 4.0"
+relation = "Calibration and held-out evaluation of Egyptian riqq hammered brass jingle accents; no waveform is bundled"
+
+[[sets.sources]]
+creator = "pjcohen"
+title = "Brass zills (Freesound 414476 SHA-256 5f9461e80df289b685b103d61aa3423608dd274048b1e5d92f23de353d419eea; 414478 SHA-256 f9833766a99860f4bdce822f1fd5c5155d0d179fdbfab93231452885584dfd3f) and dry shakes (Freesound 382887 SHA-256 d0efa2e7612ab68af53fd63e3540c712f4344fcaf316f6e39fff018a3c32829e; 382889 SHA-256 62b395877be328c7e813d529efc138d73fcaca33c141884ba60309a1376d9f08; 382890 SHA-256 9bf8edba1eeb26e7ee201befa8797512b9a2f87abe966663fbe2fe617d89bc59)"
+url = "https://freesound.org/people/pjcohen/sounds/414476/"
+recording_terms = "CC BY 4.0"
+relation = "Calibration of open brass zill ring and isolated shake envelope/arrest dynamics; no waveform is bundled"
+
+[[sets.sources]]
+creator = "Luc Henrion"
+title = "Brass zill strike (Freesound 439616; SHA-256 e9567a9e72a44dfcf7cd91801c113cf5344bf5d61e16ac6cb63a4bcefca6bae8)"
+url = "https://freesound.org/people/Luc%20Henrion/sounds/439616/"
+recording_terms = "CC0 1.0"
+relation = "Held-out evaluation of open brass zill strike; no waveform is bundled"
+
+[[sets.sources]]
+creator = "Versilian Studios"
+title = "Versilian Community Sample Library (VCSL), Tambourine 2 shakes (rr3 SHA-256 af9eb210ae8a8e8a6af9e65253e04e65c5c55ab8858b09d89d995527f36423c1; rr4 SHA-256 b4f07441b32e0137a2f7acc8b3a5a174dd47ee214047e9c54463c3f2c4886c4e) and rolls (v1 SHA-256 510c7c9cb7dc589c36d0d284e56532809d4def3e34727806fa160859fd8572e0; v2 SHA-256 3ddfa680229699c4d0c6118315565bdbb70535ea1a416aabcc088269800f8a31; v3 SHA-256 b07ed1446c90f8cdff29231ed8ecc4489317425bc32d27ce942dfde9156cb385)"
+url = "https://github.com/sgossner/VCSL/tree/master/Idiophones/Struck%20Idiophones/Tambourine%202"
+recording_terms = "CC0 1.0"
+relation = "Envelope, arrest, and roll tremolo calibration and held-out evaluation; no waveform is bundled"
+
+[[sets]]
 name = "Shaker"
 files = [
     "shaker/default.toml",

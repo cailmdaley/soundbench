@@ -46,8 +46,12 @@ from soundbench.scripts.paths import preset_path, read_preset
 
 SR = 48000
 INSTRUMENTS = ("tambourine", "shaker", "handclaps")
-# 60 shake, 61 palm on the head, 62 roll (held), 63 fingertip tap.
+# 60 shake, 61 palm/dum on the head, 62 roll (held), 63 fingertip tap / tak.
+# Presets carrying a `[strokes]` table (such as `tambourine/riqq.toml`) also
+# unlock 64 ka (soft off-hand rim), 65 slap (muted sak with hand-arrested
+# jingles), and 66 jingle_hit (direct heavy hammered brass zill strike).
 KEYS = {"tambourine": (60, 61, 62, 63), "shaker": (60, 62), "handclaps": (60,)}
+RIQQ_KEYS = (60, 61, 62, 63, 64, 65, 66)
 ENGINE = {"sample_rate", "seed", "tail_seconds", "output_gain"}
 HAND = {"stroke_ms", "pull_level", "pull_ms", "timing_ms", "level_db", "roll_hz", "roll_level", "velocity_exponent"}
 TAMBOURINE_HAND = HAND | {"arrest"}
@@ -55,6 +59,16 @@ PARTICLES = {"objects", "rate", "decay_ms", "rest", "spread_cents", "frequencies
              "shell_frequencies", "shell_t60", "shell_weights", "shell_gain"}
 TAMBOURINE_PARTICLES = (PARTICLES - {"rest"}) | {"friction"}
 HEAD = {"frequencies", "t60", "weights", "palm_ms", "gain", "jingle_energy", "tap_energy", "velocity_exponent"}
+RIQQ_STROKES = {
+    "doublet_cents", "loud_bright_db", "bright_pivot_hz", "zill_ring_scale",
+    "head_bend_cents", "head_bend_ms", "head_buzz_gain", "head_choke_ms",
+    "tak_head_gain", "tak_head_weights", "tak_contact_ms", "tak_jingle_energy", "tak_zill_ping", "tak_arrest",
+    "ka_head_gain", "ka_head_weights", "ka_contact_ms", "ka_jingle_energy", "ka_zill_ping", "ka_arrest",
+    "slap_head_gain", "slap_head_weights", "slap_head_t60_scale", "slap_contact_ms",
+    "slap_noise_gain", "slap_noise_hz", "slap_noise_q", "slap_noise_ms",
+    "slap_jingle_energy", "slap_jingle_ms", "slap_arrest",
+    "zill_direct_gain", "zill_contact_ms", "zill_jingle_energy", "zill_head_gain", "zill_head_weights",
+}
 CLAPS = {"clappers", "frequency_hz", "spread_cents", "variation_cents", "q", "q_spread",
          "burst_ms", "slap_gain", "slap_hz", "timing_ms", "level_db", "velocity_exponent"}
 SCHEMA = {"tambourine": {"engine": ENGINE, "hand": TAMBOURINE_HAND, "particles": TAMBOURINE_PARTICLES, "head": HEAD},
@@ -62,11 +76,20 @@ SCHEMA = {"tambourine": {"engine": ENGINE, "hand": TAMBOURINE_HAND, "particles":
           "handclaps": {"engine": ENGINE, "claps": CLAPS}}
 
 
+def allowed_keys(config):
+    """MIDI keys accepted by this loaded preset."""
+    if config["instrument"] == "tambourine" and "strokes" in config:
+        return RIQQ_KEYS
+    return KEYS[config["instrument"]]
+
+
 def load_config(instrument, path=None):
     c = read_preset(path or preset_path(instrument))
     if c.get("instrument") != instrument or instrument not in INSTRUMENTS:
         raise ValueError("preset instrument does not match model")
-    schema = SCHEMA[instrument]
+    schema = dict(SCHEMA[instrument])
+    if instrument == "tambourine" and "strokes" in c:
+        schema["strokes"] = RIQQ_STROKES
     if set(c) - {"instrument"} != set(schema) or any(set(c[s]) != keys for s, keys in schema.items()):
         raise ValueError(f"unexpected {instrument} preset schema")
     for section in schema:
@@ -85,6 +108,21 @@ def load_config(instrument, path=None):
             f, t, w = (np.asarray(p[prefix+k], float) for k in ("frequencies", "t60", "weights"))
             if f.ndim != 1 or f.shape != t.shape or f.shape != w.shape or np.any(f < 20) or np.any(f > 20000) or np.any(t <= 0):
                 raise ValueError(f"invalid {prefix or 'object '}modes")
+    if "strokes" in c:
+        s = c["strokes"]
+        n_head = len(c["head"]["frequencies"])
+        for wk in ("tak_head_weights", "ka_head_weights", "slap_head_weights", "zill_head_weights"):
+            a = np.asarray(s[wk], float)
+            if a.ndim != 1 or len(a) != n_head:
+                raise ValueError(f"strokes.{wk} must match head mode count ({n_head})")
+        if s["bright_pivot_hz"] < 200 or s["bright_pivot_hz"] > 18000 or s["zill_ring_scale"] <= 0:
+            raise ValueError("invalid strokes brass parameters")
+        if s["head_bend_ms"] <= 0 or s["head_choke_ms"] <= 0 or s["slap_head_t60_scale"] <= 0:
+            raise ValueError("invalid strokes head parameters")
+        if s["slap_noise_hz"] < 200 or s["slap_noise_hz"] > 18000 or s["slap_noise_q"] <= 0 or s["slap_noise_ms"] <= 0:
+            raise ValueError("invalid strokes slap noise parameters")
+        if s["tak_contact_ms"] <= 0 or s["ka_contact_ms"] <= 0 or s["slap_contact_ms"] <= 0 or s["zill_contact_ms"] <= 0 or s["slap_jingle_ms"] <= 0:
+            raise ValueError("invalid strokes contact durations")
     if instrument == "handclaps":
         k = c["claps"]
         if type(k["clappers"]) is not int or not 1 <= k["clappers"] <= 32 or not 100 <= k["frequency_hz"] <= 8000 or k["q"] <= 0 or k["burst_ms"] <= 0:
@@ -174,6 +212,227 @@ def _collide_friction(injection, brake, gamma0, friction, rate, uniform, choice,
             at[count], which[count], impulse[count] = i, choice[i], v*size[i]*math.sqrt(hits)
             count += 1
     return at[:count], which[:count], impulse[:count]
+
+
+@njit(cache=True)
+def _collide_friction_vel(injection, brake, gamma0, friction, rate, uniform, choice, size):
+    """PhISEM collision loop also returning instantaneous rattle speed `v` per collision
+    for velocity-dependent dynamic jingle brightness coupling."""
+    n = len(injection)
+    dt = 1. / 48000.
+    at = np.empty(max(16, n//64), np.int64)
+    which = np.empty(len(at))
+    impulse = np.empty(len(at))
+    speed = np.empty(len(at))
+    count = 0
+    v = 0.
+    for i in range(n):
+        if injection[i] > 0.:
+            v = math.sqrt(v*v+injection[i])
+        if v > 0.:
+            v = v*math.exp(-(gamma0+brake[i])*dt)-friction*dt
+            if v < 0.:
+                v = 0.
+        hits = 0
+        if v > 0.:
+            expected = rate*v*dt
+            if expected > 50.:
+                hits = int(round(expected))
+            else:
+                prob = math.exp(-expected)
+                cum = prob
+                while uniform[i] > cum and prob > 0.:
+                    hits += 1
+                    prob *= expected/hits
+                    cum += prob
+        if hits > 0:
+            if count == len(at):
+                at = np.concatenate((at, np.empty(len(at), np.int64)))
+                which = np.concatenate((which, np.empty(len(which))))
+                impulse = np.concatenate((impulse, np.empty(len(impulse))))
+                speed = np.concatenate((speed, np.empty(len(speed))))
+            at[count] = i
+            which[count] = choice[i]
+            impulse[count] = v*size[i]*math.sqrt(hits)
+            speed[count] = v
+            count += 1
+    return at[:count], which[:count], impulse[:count], speed[:count]
+
+
+@njit(cache=True)
+def _modal_head_stroke(force, frequencies, t60, weights, bend_cents, bend_ms, choke_at, choke_ms, sr):
+    """Coupled-form state-space modal head synthesis with tapered tension-bend
+    pitch drop and optional post-onset hand choke (unconditionally stable under
+    time-varying frequency and damping)."""
+    n = len(force)
+    m_count = len(frequencies)
+    out = np.zeros(n)
+    dt = 1. / sr
+    tau_b = max(1e-4, bend_ms / 1000.)
+    choke_mul = math.exp(-dt / max(1e-4, choke_ms / 1000.)) if choke_at >= 0 else 1.
+    for m in range(m_count):
+        w_m = weights[m]
+        if w_m == 0. or frequencies[m] >= .45*sr:
+            continue
+        r0 = math.exp(-math.log(1000.) / (t60[m] * sr))
+        bend_w = 1. - .6 * (m / max(1., float(m_count - 1)))
+        b_st = bend_cents * bend_w / 1200.
+        re = 0.
+        im = 0.
+        b_env = 1.
+        b_dec = math.exp(-dt / tau_b)
+        has_bend = b_st > 1e-6
+        w_const = 2. * math.pi * frequencies[m] * dt
+        cw_c = math.cos(w_const)
+        sw_c = math.sin(w_const)
+        for i in range(n):
+            f_in = force[i]
+            if f_in == 0. and re == 0. and im == 0.:
+                continue
+            r = r0 * choke_mul if (choke_at >= 0 and i >= choke_at) else r0
+            if has_bend and b_env > 1e-5:
+                wi = w_const * (2. ** (b_st * b_env))
+                cw = math.cos(wi)
+                sw = math.sin(wi)
+                b_env *= b_dec
+            else:
+                cw = cw_c
+                sw = sw_c
+            re_new = r * (cw * re - sw * im) + f_in
+            im_new = r * (sw * re + cw * im)
+            if -1e-25 < re_new < 1e-25 and -1e-25 < im_new < 1e-25 and f_in == 0.:
+                re_new = 0.
+                im_new = 0.
+            re = re_new
+            im = im_new
+            out[i] += w_m * re
+    return out
+
+
+@njit(cache=True)
+def _bandpass_bank_riqq(n, at, which, impulse, speed, tuning, signs, frequencies, t60, weights,
+                        doublet_cents, loud_bright_db, bright_pivot_hz, sr):
+    """Two-zero bandpass modal bank for hand-hammered brass jingles with flexural
+    doublet splitting and soft-to-loud dynamic brightness coupling."""
+    out = np.zeros(n)
+    force_base = np.zeros(n)
+    force_hi = np.zeros(n)
+    n_ev = len(at)
+    n_modes = len(frequencies)
+    use_doublet = doublet_cents > 1e-4
+    d_hi = 2. ** (doublet_cents / 2400.) if use_doublet else 1.
+    d_lo = 1. / d_hi
+    d_scale = 0.7071067811865476 if use_doublet else 1.
+    hi_boost = np.zeros(n_modes)
+    if loud_bright_db > 1e-4:
+        lin_delta = 10. ** (loud_bright_db / 20.) - 1.
+        for m in range(n_modes):
+            u_f = 1. / (1. + math.exp(-4. * math.log(max(frequencies[m], 20.) / max(bright_pivot_hz, 200.))))
+            hi_boost[m] = lin_delta * u_f
+    for j in range(len(tuning)):
+        has_any = False
+        for k in range(n_ev):
+            if which[k] == j:
+                idx = at[k]
+                imp = impulse[k]
+                force_base[idx] += imp
+                bf = min(1., speed[k] / 0.85) ** 1.2
+                force_hi[idx] += imp * bf
+                has_any = True
+        if has_any:
+            tj = tuning[j]
+            for m in range(n_modes):
+                f_base = frequencies[m] * tj
+                if f_base >= .45 * sr:
+                    continue
+                hb = hi_boost[m]
+                n_sub = 2 if use_doublet else 1
+                for sub in range(n_sub):
+                    f = f_base * (d_lo if sub == 0 else d_hi) if use_doublet else f_base
+                    if f >= .45 * sr:
+                        continue
+                    tm = t60[m] * (1. if sub == 0 else 0.92)
+                    r = math.exp(-math.log(1000.) / (tm * sr))
+                    w = 2. * math.pi * f / sr
+                    a1 = 2. * r * math.cos(w)
+                    a2 = r * r
+                    sgn = signs[j, m] if sub == 0 else -signs[j, m]
+                    gain = .5 * weights[m] * d_scale * sgn
+                    y1 = 0.
+                    y2 = 0.
+                    x1 = 0.
+                    x2 = 0.
+                    for i in range(n):
+                        x0 = force_base[i] + hb * force_hi[i]
+                        if x0 != 0. or x1 != 0. or x2 != 0. or y1 != 0. or y2 != 0.:
+                            y0 = gain * (x0 - x2) + a1 * y1 - a2 * y2
+                            if -1e-25 < y0 < 1e-25 and -1e-25 < y1 < 1e-25 and x0 == 0. and x1 == 0.:
+                                y0 = 0.
+                                y1 = 0.
+                            out[i] += y0
+                            x2 = x1
+                            x1 = x0
+                            y2 = y1
+                            y1 = y0
+            for k in range(n_ev):
+                if which[k] == j:
+                    idx = at[k]
+                    force_base[idx] = 0.
+                    force_hi[idx] = 0.
+    return out
+
+
+@njit(cache=True)
+def _bandpass_direct_zill(force, tuning_j, signs_j, frequencies, t60, weights,
+                          doublet_cents, loud_bright_db, bright_pivot_hz, vel_frac,
+                          choke_at, choke_ms, sr):
+    """Direct brass zill strike into one hammered brass disc pair with flexural
+    doublets, velocity brightness coupling, and optional subsequent hand choke."""
+    n = len(force)
+    out = np.zeros(n)
+    use_doublet = doublet_cents > 1e-4
+    d_hi = 2. ** (doublet_cents / 2400.) if use_doublet else 1.
+    d_lo = 1. / d_hi
+    d_scale = 0.7071067811865476 if use_doublet else 1.
+    bf = min(1., max(0., vel_frac)) ** 1.2
+    lin_delta = (10. ** (loud_bright_db / 20.) - 1.) if loud_bright_db > 1e-4 else 0.
+    dt = 1. / sr
+    choke_mul = math.exp(-dt / max(1e-4, choke_ms / 1000.)) if choke_at >= 0 else 1.
+    for m in range(len(frequencies)):
+        f_base = frequencies[m] * tuning_j
+        if f_base >= .45 * sr:
+            continue
+        u_f = 1. / (1. + math.exp(-4. * math.log(max(frequencies[m], 20.) / max(bright_pivot_hz, 200.))))
+        scale_m = 1. + lin_delta * u_f * bf
+        n_sub = 2 if use_doublet else 1
+        for sub in range(n_sub):
+            f = f_base * (d_lo if sub == 0 else d_hi) if use_doublet else f_base
+            if f >= .45 * sr:
+                continue
+            tm = t60[m] * (1. if sub == 0 else 0.92)
+            r0 = math.exp(-math.log(1000.) / (tm * sr))
+            w = 2. * math.pi * f * dt
+            cw = math.cos(w)
+            sw = math.sin(w)
+            sgn = signs_j[m] if sub == 0 else -signs_j[m]
+            # Coupled-form bandpass response matched in peak gain to two-zero bandpass
+            gain = weights[m] * d_scale * sgn * scale_m
+            re = 0.
+            im = 0.
+            for i in range(n):
+                x0 = force[i]
+                if x0 == 0. and re == 0. and im == 0.:
+                    continue
+                r = r0 * choke_mul if (choke_at >= 0 and i >= choke_at) else r0
+                re_new = r * (cw * re - sw * im) + gain * x0
+                im_new = r * (sw * re + cw * im)
+                if -1e-25 < re_new < 1e-25 and -1e-25 < im_new < 1e-25 and x0 == 0.:
+                    re_new = 0.
+                    im_new = 0.
+                re = re_new
+                im = im_new
+                out[i] += im
+    return out
 
 
 @njit(cache=True)
@@ -334,7 +593,227 @@ def hand_brake(n, windows, contacts, arrest):
     return brake
 
 
+def hand_brake_riqq(n, intervals):
+    """Per-sample arrest rate across riqq gestures.
+
+    Each interval is `(open_start_s, open_end_s, post_arrest)`. While any
+    gesture's open window is active the hand releases the frame (`0.0`); once
+    all open windows close, the most recently ended gesture's `post_arrest`
+    governs the jingle damping (0 on open dum/jingle_hit, `hand.arrest` on
+    shakes/rolls, strong `slap_arrest` on muted slaps).
+    """
+    brake = np.zeros(n)
+    events = []
+    for a, b, post in intervals:
+        sa = max(0, min(n, round(a * SR)))
+        sb = max(sa, min(n, round(b * SR)))
+        events.append((sa, 1, 1, 0.))
+        events.append((sb, 0, -1, float(post)))
+    events.sort()
+    open_count, cur_arrest, pos = 0, 0., 0
+    for idx, _, kind, post in events:
+        if idx > pos and open_count == 0 and cur_arrest > 0.:
+            brake[pos:idx] = cur_arrest
+        pos = idx
+        if kind == 1:
+            open_count += 1
+        else:
+            open_count = max(0, open_count - 1)
+            cur_arrest = post
+    if pos < n and open_count == 0 and cur_arrest > 0.:
+        brake[pos:n] = cur_arrest
+    return brake
+
+
+def riqq_render(rows, seconds, c, track_id=0):
+    """Extended tambourine renderer for Egyptian riqq (keys 60..66)."""
+    e, h, p, head, s = c["engine"], c["hand"], c["particles"], c["head"], c["strokes"]
+    n = round(seconds * SR)
+    sorted_rows = sorted(rows, key=lambda r: (r["time"], r["pitch"]))
+    slap_times = [r["time"] for r in sorted_rows if r["pitch"] == 65]
+
+    def next_slap_after(t):
+        for ts in slap_times:
+            if ts > t + 1e-4:
+                return ts
+        return None
+
+    strokes, intervals, contacts = [], [], []
+    pull, last_shake = False, -1.
+    for row in sorted_rows:
+        rng = note_rng(e["seed"], track_id, row["time"], SR, row["pitch"])
+        pitch, vel = row["pitch"], row["velocity"]
+        v_frac = vel / 127.
+        if pitch == 60:
+            pull = not pull if row["time"] - last_shake < .6 else False
+            last_shake = row["time"]
+            at = max(0., row["time"] + (h["pull_ms"] / 1000 if pull else 0) + rng.normal(0, h["timing_ms"] / 1000))
+            gain = (h["pull_level"] if pull else 1.) * 10 ** (rng.normal(0, h["level_db"]) / 10)
+            w_ms = h["stroke_ms"]
+            strokes.append((at, (v_frac ** h["velocity_exponent"]) * gain, w_ms))
+            width = max(2, round(w_ms * SR / 1000))
+            start = max(0, round(at * SR) - width // 2)
+            intervals.append((start / SR, (start + width) / SR, h["arrest"]))
+        elif pitch == 62:
+            t, flip, end = row["time"], False, row["off"]
+            w_ms = h["stroke_ms"] * .6
+            width = max(2, round(w_ms * SR / 1000))
+            lvl = v_frac ** h["velocity_exponent"]
+            while t < row["off"]:
+                gain = (h["pull_level"] if flip else 1.) * 10 ** (rng.normal(0, h["level_db"]) / 10)
+                strokes.append((t, lvl * gain * h["roll_level"], w_ms))
+                start = max(0, round(t * SR) - width // 2)
+                end = max(end, (start + width) / SR)
+                t += 1 / h["roll_hz"] * (1 + rng.normal(0, .06))
+                flip = not flip
+            intervals.append((row["time"], end, h["arrest"]))
+        else:
+            lvl = v_frac ** head["velocity_exponent"]
+            contacts.append((row["time"], pitch, lvl, v_frac, rng))
+            if pitch in (61, 66):
+                intervals.append((row["time"], row["time"] + .005, 0.))
+            elif pitch == 63:
+                intervals.append((row["time"], row["time"] + .018, s["tak_arrest"]))
+            elif pitch == 64:
+                intervals.append((row["time"], row["time"] + .014, s["ka_arrest"]))
+            elif pitch == 65:
+                intervals.append((row["time"], row["time"] + s["slap_jingle_ms"] / 1000., s["slap_arrest"]))
+
+    injection = np.zeros(n)
+    for at, energy, width in strokes:
+        injection += stroke(n, SR, at, width, energy)
+
+    obj_rng = np.random.default_rng(e["seed"])
+    tuning = 2 ** (obj_rng.normal(0, p["spread_cents"], p["objects"]) / 1200)
+    jf, jt60, jw = (np.asarray(p[k], float) for k in ("frequencies", "t60", "weights"))
+    signs = np.where(obj_rng.random((p["objects"], len(jf))) < .5, -1., 1.)
+    hf, ht60, hw = (np.asarray(head[k], float) for k in ("frequencies", "t60", "weights"))
+    tak_hw = np.asarray(s["tak_head_weights"], float)
+    ka_hw = np.asarray(s["ka_head_weights"], float)
+    slap_hw = np.asarray(s["slap_head_weights"], float)
+    zill_hw = np.asarray(s["zill_head_weights"], float)
+
+    out = np.zeros(n)
+    buzz_src = np.zeros(n)
+    for at, pitch, level, v_frac, rng in contacts:
+        start = round(at * SR)
+        if start >= n:
+            continue
+        rem = n - start
+        slap_after = next_slap_after(at)
+        choke_idx = max(0, round((slap_after - at) * SR)) if slap_after is not None else -1
+
+        if pitch == 61:  # riqq_dum
+            injection += stroke(n, SR, at, 2., level * head["jingle_energy"])
+            h_len = min(rem, round(.9 * SR))
+            force = contact(h_len, SR, head["palm_ms"]) * level
+            bend = s["head_bend_cents"] * (v_frac ** 2)
+            h_sig = head["gain"] * _modal_head_stroke(
+                force, hf, ht60, hw, bend, s["head_bend_ms"], choke_idx, s["head_choke_ms"], SR
+            )
+            out[start:start + h_len] += h_sig
+            if s["head_buzz_gain"] > 0.:
+                # Fixed-length deterministic buzz so render duration never alters a stroke.
+                b_noise = rng.normal(size=h_len)
+                pk = max(float(np.max(np.abs(h_sig))), 1e-9)
+                ov = np.maximum(0., np.abs(h_sig) / pk - .12)
+                buzz = (ov * ov / (ov + .18)) * b_noise * pk * s["head_buzz_gain"]
+                buzz_src[start:start + h_len] += buzz
+        elif pitch == 63:  # riqq_tak
+            injection += stroke(n, SR, at, 1.5, level * s["tak_jingle_energy"])
+            h_len = min(rem, round(.7 * SR))
+            force = contact(h_len, SR, s["tak_contact_ms"]) * level
+            out[start:start + h_len] += s["tak_head_gain"] * _modal_head_stroke(
+                force, hf, ht60, tak_hw, .2 * s["head_bend_cents"] * (v_frac ** 2),
+                s["head_bend_ms"], choke_idx, s["head_choke_ms"], SR
+            )
+            if s["tak_zill_ping"] > 0.:
+                j_idx = int(rng.integers(0, p["objects"]))
+                z_len = min(rem, round(.55 * SR))
+                z_force = contact(z_len, SR, s["zill_contact_ms"]) * level * s["tak_zill_ping"]
+                out[start:start + z_len] += _bandpass_direct_zill(
+                    z_force, tuning[j_idx], signs[j_idx], jf, jt60, jw,
+                    s["doublet_cents"], s["loud_bright_db"], s["bright_pivot_hz"],
+                    v_frac, choke_idx, s["head_choke_ms"], SR
+                )
+        elif pitch == 64:  # riqq_ka
+            injection += stroke(n, SR, at, 1.2, level * s["ka_jingle_energy"])
+            h_len = min(rem, round(.6 * SR))
+            force = contact(h_len, SR, s["ka_contact_ms"]) * level
+            out[start:start + h_len] += s["ka_head_gain"] * _modal_head_stroke(
+                force, hf, ht60 * .85, ka_hw, 0., s["head_bend_ms"], choke_idx, s["head_choke_ms"], SR
+            )
+            if s["ka_zill_ping"] > 0.:
+                j_idx = int(rng.integers(0, p["objects"]))
+                z_len = min(rem, round(.45 * SR))
+                z_force = contact(z_len, SR, s["zill_contact_ms"]) * level * s["ka_zill_ping"]
+                out[start:start + z_len] += _bandpass_direct_zill(
+                    z_force, tuning[j_idx], signs[j_idx], jf, jt60 * .85, jw,
+                    s["doublet_cents"], s["loud_bright_db"], s["bright_pivot_hz"],
+                    v_frac * .8, choke_idx, s["head_choke_ms"], SR
+                )
+        elif pitch == 65:  # riqq_slap (muted sak)
+            injection += stroke(n, SR, at, s["slap_jingle_ms"], level * s["slap_jingle_energy"])
+            h_len = min(rem, round(.45 * SR))
+            force = contact(h_len, SR, s["slap_contact_ms"]) * level
+            out[start:start + h_len] += s["slap_head_gain"] * _modal_head_stroke(
+                force, hf, ht60 * s["slap_head_t60_scale"], slap_hw, 0., s["head_bend_ms"], -1, s["head_choke_ms"], SR
+            )
+            if s["slap_noise_gain"] > 0.:
+                n_len = min(rem, round(.12 * SR))
+                tt = np.arange(n_len) / SR
+                env = np.exp(-tt / (s["slap_noise_ms"] / 1000.)) * (1. - np.exp(-tt / .00025))
+                raw_n = rng.normal(size=n_len) * env
+                r_bp = math.exp(-math.pi * s["slap_noise_hz"] / (s["slap_noise_q"] * SR))
+                w_bp = 2. * math.pi * s["slap_noise_hz"] / SR
+                slap_n = lfilter([1. - r_bp, 0., -(1. - r_bp)], [1., -2. * r_bp * math.cos(w_bp), r_bp * r_bp], raw_n)
+                out[start:start + n_len] += s["slap_noise_gain"] * level * slap_n
+        elif pitch == 66:  # riqq_jingle_hit (direct heavy brass zill strike)
+            injection += stroke(n, SR, at, 1.5, level * s["zill_jingle_energy"])
+            z_len = min(rem, round(1.5 * SR))
+            z_force = contact(z_len, SR, s["zill_contact_ms"]) * level * s["zill_direct_gain"]
+            j1 = int(rng.integers(0, p["objects"]))
+            j2 = (j1 + 1) % p["objects"]
+            zt60 = jt60 * s["zill_ring_scale"]
+            out[start:start + z_len] += _bandpass_direct_zill(
+                z_force, tuning[j1], signs[j1], jf, zt60, jw,
+                s["doublet_cents"], s["loud_bright_db"], s["bright_pivot_hz"],
+                v_frac, choke_idx, s["head_choke_ms"], SR
+            )
+            if p["objects"] > 1:
+                out[start:start + z_len] += .35 * _bandpass_direct_zill(
+                    z_force, tuning[j2], signs[j2], jf, zt60 * .85, jw,
+                    s["doublet_cents"], s["loud_bright_db"], s["bright_pivot_hz"],
+                    v_frac, choke_idx, s["head_choke_ms"], SR
+                )
+            if s["zill_head_gain"] > 0.:
+                h_len = min(rem, round(.4 * SR))
+                h_force = contact(h_len, SR, s["tak_contact_ms"]) * level
+                out[start:start + h_len] += s["zill_head_gain"] * _modal_head_stroke(
+                    h_force, hf, ht60 * .5, zill_hw, 0., s["head_bend_ms"], choke_idx, s["head_choke_ms"], SR
+                )
+
+    gamma0 = 1. / (2. * p["decay_ms"] / 1000.)
+    brake = hand_brake_riqq(n, intervals)
+    at_c, which_c, imp_c, spd_c = _collide_friction_vel(
+        injection, brake, gamma0, p["friction"], p["rate"], *draws(e["seed"], track_id, n)
+    )
+    which_i = (which_c * p["objects"]).astype(np.int64)
+    out += _bandpass_bank_riqq(
+        n, at_c, which_i, imp_c, spd_c, tuning, signs, jf, jt60, jw,
+        s["doublet_cents"], s["loud_bright_db"], s["bright_pivot_hz"], SR
+    )
+    total = np.zeros(n)
+    np.add.at(total, at_c, imp_c)
+    out += p["shell_gain"] * bandpass_modal(total, p["shell_frequencies"], p["shell_t60"], p["shell_weights"], SR)
+    if s["head_buzz_gain"] > 0. and np.any(buzz_src):
+        out += bandpass_modal(buzz_src, jf[:min(6, len(jf))], jt60[:min(6, len(jt60))] * .35, jw[:min(6, len(jw))] * .15, SR)
+    return out
+
+
 def particle_render(rows, seconds, c, track_id=0):
+    if c["instrument"] == "tambourine" and "strokes" in c:
+        return riqq_render(rows, seconds, c, track_id)
     e, p = c["engine"], c["particles"]
     n = round(seconds*SR)
     strokes, windows, contacts = hand_strokes(rows, c, track_id)
@@ -430,9 +909,10 @@ def render(rows, seconds, config, track_id=0):
     instrument = c["instrument"]
     if not math.isfinite(seconds) or not 0 < seconds <= 3600:
         raise ValueError("render duration must be finite and in (0, 3600]")
+    keys = allowed_keys(c)
     for row in rows:
-        if row["pitch"] not in KEYS[instrument] or not 1 <= row["velocity"] <= 127:
-            raise ValueError(f"{instrument} keys are {KEYS[instrument]}, velocity 1–127")
+        if row["pitch"] not in keys or not 1 <= row["velocity"] <= 127:
+            raise ValueError(f"{instrument} keys are {keys}, velocity 1–127")
         if not all(math.isfinite(row[k]) for k in ("time", "off")) or not 0 <= row["time"] < row["off"] <= seconds:
             raise ValueError(f"invalid {instrument} gesture {row}")
     y = (clap_render if instrument == "handclaps" else particle_render)(rows, seconds, c, track_id)
