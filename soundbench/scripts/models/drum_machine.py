@@ -451,13 +451,19 @@ class Metal:
         return resample_poly(x, 1, oversample)/len(idx)
 
 
-def vca(x, env, drive, bias=.3):
+def vca(x, env, drive, bias=.3, oversample=4):
     """The metal's transistor VCA: a soft, asymmetric clip of the enveloped signal. Loud, it
-    intermodulates the squares into the dense cloud of sum and difference tones; quiet, it is linear."""
+    intermodulates the squares into the dense cloud of sum and difference tones; quiet, it is linear.
+    Oversampling keeps upper intermodulation products from folding across Nyquist."""
     if drive <= 0:
         return x*env
     rms = np.sqrt(np.mean(x*x))+1e-12
     tb = math.tanh(bias)
+    n = len(x)
+    if oversample > 1 and n > 0:
+        z = resample_poly(x*env, oversample, 1)
+        y = (np.tanh(drive*z/rms+bias)-tb)/(drive*(1-tb*tb))*rms
+        return resample_poly(y, 1, oversample)[:n]
     return (np.tanh(drive*x/rms*env+bias)-tb)/(drive*(1-tb*tb))*rms
 
 
@@ -815,4 +821,6 @@ def render(rows, seconds, machine, config=None, bass=False):
             if size > 0:
                 out[start:start+size, 0] += y[:size]*gain*math.cos(angle)
                 out[start:start+size, 1] += y[:size]*gain*math.sin(angle)
+    p = math.exp(-2*math.pi*10/sr)
+    out = lfilter([(1+p)/2, -(1+p)/2], [1, -p], out, axis=0)
     return out*e["output_gain"]
