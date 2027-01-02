@@ -617,8 +617,8 @@ def _body_audio_mono(pitch, velocity, seconds, config, start, frequencies, activ
     data=config['body']; sr=config['engine']['sample_rate']
     rms=interpolate(data,'rms',pitch,velocity)
     settings = config['body_settings']
-    noise_gain = settings.get('noise_gain', 1)
-    decay_scale = settings.get('decay_scale', 1)
+    noise_gain = float(settings.get('noise_gain', 1))
+    decay_scale = float(settings.get('decay_scale', 1))
     n=round(seconds*sr)
     if n<=0: return np.zeros(0)
     work_n = n if active_n is None or active_n + sr // 2 >= n - 4800 else min(n, active_n + sr // 2)
@@ -807,7 +807,7 @@ def render(notes, seconds, config=None, controls=(), workers=1):
         with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context('fork')) as pool:
             out = np.concatenate(list(pool.map(span, bounds[:-1], bounds[1:])))
     if config['resonance']['gain']:
-        _sympathetic(out, pedal, config['resonance']['gain'], sr)
+        _sympathetic(out, pedal, float(config['resonance']['gain']), int(sr))
     # Global static gain; no note normalization or hidden limiter.
     out *= config['engine']['output_gain']
     return out
@@ -922,9 +922,9 @@ def _render_span(rows, seconds, config, pedal, soft, total, lo, hi):
                 poles, residues = cc
                 _add_coupled(out, lo, total, start, force, poles, residues * shape[:, None], stereo, damp, sr)
             else:
-                detune = config.get('adjustments', {}).get('pitch_detune_cents', {}).get(
-                    str(pitch), config['strings']['detune_cents'] * config.get('adjustments', {}).get('detune_scale', 1))
-                _add_modes(out, lo, total, start, force, freq, a_s_s, a_f_s, r_s, r_f, stereo, damp, sr,
+                detune = float(config.get('adjustments', {}).get('pitch_detune_cents', {}).get(
+                    str(pitch), config['strings']['detune_cents'] * config.get('adjustments', {}).get('detune_scale', 1)))
+                _add_modes(out, lo, total, start, force, freq, a_s_s, a_f_s, r_s, r_f, stereo, damp, int(sr),
                            detune, count_strings, commuted)
             n_modes = len(r_s)
             z_arr = zeros_cache.get(n_modes)
