@@ -95,7 +95,7 @@ def load_config(model, path=None):
     return c
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def _modal_signal_numba(force, frequencies, times, weights, sr):
     """Exact sampled damped-mode impulse responses, with early stop past decay."""
     n = len(force)

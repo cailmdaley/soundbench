@@ -43,12 +43,12 @@ def selected_config(settings):
     return c, path, config_digest(path, options)
 
 
-def render_channels(rows, seconds, c, pedals):
+def render_channels(rows, seconds, c, pedals, workers=1):
     # Independent MIDI channels have independent pedals, but share mic geometry.
     channels = sorted({r["channel"] for r in rows})
     y = np.zeros((round(seconds * c["engine"]["sample_rate"]), 2))
     for channel in channels:
-        y += render([r for r in rows if r["channel"] == channel], seconds, c, pedals.get(channel, []))
+        y += render([r for r in rows if r["channel"] == channel], seconds, c, pedals.get(channel, []), workers=workers)
     return y
 
 
@@ -59,9 +59,10 @@ def main():
     seconds = midi_end_seconds(midi, c["engine"]["tail_seconds"])
     stems, played, peaks = {}, {}, {}
     start = time.perf_counter()
+    workers = max(1, int(data.get("workers", 1)))
     for job in data["jobs"]:
         rows, pedals = gestures(midi, job["index"])
-        audio = render_channels(rows, seconds, c, pedals)
+        audio = render_channels(rows, seconds, c, pedals, workers=workers)
         peak = float(np.max(abs(audio), initial=0))
         write_pcm32_wav(Path(job["output"]), audio, c["engine"]["sample_rate"], label="drum stem")
         index = str(job["index"])

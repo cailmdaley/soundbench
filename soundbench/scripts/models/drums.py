@@ -7,6 +7,8 @@ are passive reduced coupling, not a geometrically nonlinear thin-plate PDE.
 """
 from __future__ import annotations
 
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 import copy
 from functools import lru_cache
 import math
@@ -111,7 +113,7 @@ def band_masks(n, sr=48000):
     return hz, masks
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def _measured_modes(y, f, t60, amps, phases, bend, fall, bend_w, use_bend_w, bloom_depth, bloom_ms, atk, sr):
     """Accumulate pitch-bent exponentially decaying modes directly into `y`."""
     n = len(y)
@@ -174,7 +176,7 @@ def _measured_modes(y, f, t60, amps, phases, bend, fall, bend_w, use_bend_w, blo
         y[i] *= i * inv_atk
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def _add_noise_band(y, burst, scale, share, fast_ms, slow_ms, sr):
     """Accumulate one half-octave filtered noise burst with two-exponential envelope."""
     n = len(burst)
@@ -349,8 +351,9 @@ def _cascade_ri(zr, zi, coupling, is_hat):
         if ea == 0.0:
             continue
         x = 8.0 * math.sqrt(ea)
-        if x < 1e-4:
-            th = x - (x * x * x) * (1.0 / 3.0)
+        if x < 0.05:
+            x2 = x * x
+            th = x * (1.0 - x2 * ((1.0 / 3.0) - x2 * ((2.0 / 15.0) - x2 * ((17.0 / 315.0) - x2 * (62.0 / 2835.0)))))
         elif x > 20.0:
             th = 1.0
         else:
@@ -371,7 +374,7 @@ def _cascade_ri(zr, zi, coupling, is_hat):
             zi[j + 1] = 0.0
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def _plate(force, poles, weights, coupling, closure, closed_rate, is_hat):
     """Contracting poles and phase-preserving upward power transfer are passive."""
     m = len(poles)
@@ -527,7 +530,27 @@ def _pan(pitch):
     return -.08 if pitch in (37, 38, 39, 40, *BRUSHES) else 0.
 
 
-def render(rows, seconds, config=None, pedal=()):
+_WARMED = False
+
+
+def _warm_kernels():
+    """Compile or load cached Numba kernels before parallel hit synthesis."""
+    global _WARMED
+    if _WARMED:
+        return
+    z = np.zeros(4, dtype=np.float64)
+    f = np.array([200.0, 400.0], dtype=np.float64)
+    t = np.array([0.1, 0.1], dtype=np.float64)
+    w = np.array([1.0, 1.0], dtype=np.float64)
+    _measured_modes(z, f, t, w, np.zeros(2, dtype=np.float64), 0.0, 10.0, np.empty(0, dtype=np.float64), False, 0.0, 18.0, 96, 48000.0)
+    _add_noise_band(z, z, 1.0, 0.5, 5.0, 50.0, 48000.0)
+    _plate(z, np.ones(2, dtype=np.complex128) * 0.9, w, 0.02, z, 0.01, True)
+    _plate(z, np.ones(2, dtype=np.complex128) * 0.9, w, 0.02, z, 0.01, False)
+    modal_signal(z, f, t, w, 48000)
+    _WARMED = True
+
+
+def render(rows, seconds, config=None, pedal=(), workers=1):
     """Fixed-gain stereo close/overhead/bleed mix; room belongs to the studio."""
     c = load_config() if config is None else config
     sr, m = c["engine"]["sample_rate"], c["mics"]
@@ -544,22 +567,28 @@ def render(rows, seconds, config=None, pedal=()):
         if row["pitch"] in HATS and (row["pitch"] == 44 or not any(t <= row["time"] for t, _ in explicit_pedal)):
             pedal.append((row["time"], defaults[row["pitch"]]))
     pedal.sort(key=lambda event: event[0])
-    out = np.zeros((round(seconds*sr), 2))
-    def add(y, start, channel, gain):
-        size = min(len(y), len(out)-start)
-        if size > 0:
-            out[start:start+size, channel] += y[:size]*gain
-    for ordinal, row in enumerate(sorted(rows, key=lambda r: (r["time"], r["pitch"]))):
+    ordered = sorted(rows, key=lambda r: (r["time"], r["pitch"]))
+    items = []
+    for ordinal, row in enumerate(ordered):
         if row["off"]+c["engine"]["tail_seconds"] > seconds+1/sr:
             raise ValueError("render duration must include final release and tail")
         r = dict(row)
         prior = [v for t, v in pedal if t <= r["time"]]
         if prior and r["pitch"] in HATS:
             r["pedal"] = prior[-1]
+        items.append((ordinal, r))
+    out = np.zeros((round(seconds*sr), 2))
+    def add(y, start, channel, gain):
+        size = min(len(y), len(out)-start)
+        if size > 0:
+            out[start:start+size, channel] += y[:size]*gain
+    def render_one(item):
+        ordinal, r = item
         y = hit(r, c, c["engine"]["seed"]+ordinal, pedal)
-        pos = _pan(r["pitch"])*m["width"]
-        start = round(r["time"]*sr)
         oh = lfilter([.25], [1, -.75], y)
+        return y, oh, round(r["time"]*sr), _pan(r["pitch"])*m["width"]
+    def mix_one(res):
+        y, oh, start, pos = res
         for ch, side in enumerate((-1, 1)):
             angle = (pos+1)*math.pi/4
             direct = math.cos(angle) if ch == 0 else math.sin(angle)
@@ -567,4 +596,18 @@ def render(rows, seconds, config=None, pedal=()):
             delay = round((m["overhead_ms"]+side*pos*.8)*sr/1000)
             add(oh, start+delay, ch, m["overhead_gain"]*(1+side*pos*.3))
             add(oh, start+round((6+ch*1.3)*sr/1000), ch, m["bleed_gain"])
+    if workers > 1 and len(items) > 1:
+        _warm_kernels()
+        in_flight = deque()
+        max_flight = workers * 2
+        with ThreadPoolExecutor(workers) as pool:
+            for item in items:
+                in_flight.append(pool.submit(render_one, item))
+                if len(in_flight) >= max_flight:
+                    mix_one(in_flight.popleft().result())
+            while in_flight:
+                mix_one(in_flight.popleft().result())
+    else:
+        for item in items:
+            mix_one(render_one(item))
     return out*c["engine"]["output_gain"]
