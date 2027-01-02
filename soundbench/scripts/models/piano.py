@@ -5,12 +5,13 @@ states reciprocally. Exact eigenmodes carry prompt sound and aftersound.
 Filtered stochastic residual radiation and a fitted low body mode reproduce
 non-partial energy and key-bottom knock; no sampled waveforms are loaded.
 """
-from concurrent.futures import ProcessPoolExecutor
-from functools import lru_cache, partial
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 import json
-import multiprocessing
 import math
 from pathlib import Path
+import threading
 
 import numpy as np
 from numba import njit
@@ -187,7 +188,7 @@ def coefficients(pitch, velocity, config, with_attack=False):
     return (*result, _interp('attack_amp')*gain*shape*adjustment.get('attack_gain', 1)) if with_attack else result
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def _hammer(velocity, sr, mass, stiffness, exponent, hysteresis):
     """Dissipative power-law contact; force is returned with unit impulse."""
     dt = 1/(sr*4)
@@ -228,7 +229,7 @@ def controller_curve(events, seconds, control, default=0):
     return result
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def _add_modes(out, lo, total, start, force, freq, slow_amp, fast_amp, slow_rate, fast_rate,
                stereo, damp, sr, detune, count_strings, commuted):
     """Add a note's modes to `out`, the samples [lo, lo+len(out)) of a `total`-sample render."""
@@ -411,7 +412,7 @@ def coupled_coefficients(pitch,velocity,freq,config):
     return poles,residues
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def _add_coupled(out,lo,total,start,force,poles,residues,stereo,damp,sr):
     """Exact eigensolution of the passive reciprocal bridge string system, windowed as _add_modes."""
     n_out = len(out)
@@ -488,7 +489,7 @@ def body_filters(edges,sr):
     return result
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def _body_add_band(noise, sos, gain, times, rms_band, decay_scale, noise_gain, warm, work_n, sr, result):
     """Filter one diffuse noise band through its 2nd-order bandpass SOS and accumulate its envelope."""
     n_knots = len(times)
@@ -536,7 +537,7 @@ def _body_add_band(noise, sos, gain, times, rms_band, decay_scale, noise_gain, w
         result[i] += y1 * (env * scale)
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def _apply_body_notches(spectrum, frequencies, fft_n, sr):
     """Apply smooth raised-cosine notches around pitched string carriers."""
     n_spec = len(spectrum)
@@ -564,7 +565,7 @@ def _apply_body_notches(spectrum, frequencies, fft_n, sr):
             spectrum[k] *= 0.5 + 0.5 * math.cos(math.pi * w)
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def _finish_body_mono(result, work_n, n, times, power_knots, peak_env, decay_scale, noise_gain,
                       hz, tau, sine, cosine, gain, sr):
     """Suppress projection tails, add fitted low-body knock, ramp onset, and scale."""
@@ -667,7 +668,7 @@ def body_audio(pitch,velocity,seconds,config,start,frequencies):
     return np.repeat(mono[:, None], 2, axis=1)
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def _body_active_samples(size, t, off, pedal, sr):
     """Sample count until damped body radiation falls below -140 dB."""
     n_ped = len(pedal)
@@ -691,7 +692,7 @@ def _body_active_samples(size, t, off, pedal, sr):
     return size
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def _add_body_damped(out, lo, start, body_mono, size, t, off, pedal, sr, soft_gain):
     """Add damped mono body radiation into stereo window [lo, lo+len(out))."""
     n_out = len(out)
@@ -723,7 +724,7 @@ def _add_body_damped(out, lo, start, body_mono, size, t, off, pedal, sr, soft_ga
             out[at, 1] += v
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def _sympathetic(audio, pedal, gain, sr):
     """Small causal chromatic resonator bank driven by bridge-output proxy."""
     n = len(audio)
@@ -779,9 +780,10 @@ def render(notes, seconds, config=None, controls=(), workers=1):
     All channels passed here form one instrument. Controller conflicts should
     be resolved by the caller, rather than hidden in a note scheduler.
 
-    With several workers, forked processes each render a span of time and the
-    spans are joined: every sample sums the same terms in the same order, so the
-    result is bit-identical to a single process's.
+    With several workers, worker threads synthesize notes independently (each
+    note's coupled modes, body radiation, and release run once) and the main
+    thread sums per-note buffers in canonical note order, so multi-worker output
+    is bit-identical to a single worker's.
     """
     if config is None:
         config = load_config()
@@ -796,16 +798,162 @@ def render(notes, seconds, config=None, controls=(), workers=1):
     total = round(seconds*sr)
     pedal = controller_curve(controls, seconds, 64)
     soft = controller_curve(controls, seconds, 67)
-    span = partial(_render_span, rows, seconds, config, pedal, soft, total)
-    if workers == 1:
-        out = span(0, total)
-    else:
-        warm_kernels()
-        # Spans hold equal numbers of note onsets, two per worker for balance.
-        onsets = [round(float(r['time'])*sr) for r in rows]
-        bounds = sorted({0, total, *(onsets[len(onsets)*k//(2*workers)] for k in range(1, 2*workers))})
-        with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context('fork')) as pool:
-            out = np.concatenate(list(pool.map(span, bounds[:-1], bounds[1:])))
+    out = np.zeros((total, 2), dtype=np.float64)
+    if rows:
+        has_coupled = 'coupled' in config
+        has_body = 'body' in config and bool(config['body_settings']['gain'])
+        if has_body:
+            body_filters(tuple(config['body']['band_edges']), sr)
+        commuted = config['engine']['commuted_excitation']
+        max_note_s = config['engine']['max_note_seconds']
+        half_exp = config['damper']['half_pedal_exponent']
+        release_s = config['damper']['release_s']
+        undamped_from = config['damper']['undamped_from']
+        soft_gain_cfg = config['soft_pedal']['gain']
+        soft_bright_cfg = config['soft_pedal']['brightness']
+        seed = config['engine']['seed']
+        adj = config.get('adjustments', {})
+        detune_by_pitch = adj.get('pitch_detune_cents', {})
+        default_detune = config['strings']['detune_cents'] * adj.get('detune_scale', 1)
+        coeff_cache = {}
+        coupled_cache = {}
+        force_cache = {}
+        cache_lock = threading.Lock()
+        tls = threading.local()
+
+        def render_note(row):
+            t, off = float(row['time']), float(row['off'])
+            pitch, velocity = int(row['pitch']), int(row['velocity'])
+            start = round(t * sr)
+            if start >= total:
+                return start, None
+            length = min(seconds - t, max_note_s)
+            n = max(1, round(length * 1000))
+            times = t + np.arange(n) / 1000
+            p = pedal[np.minimum((times * 1000).astype(int), len(pedal) - 1)]
+            rates = np.where(times >= off, (1 - p) ** half_exp * 6.9078 / release_s, 0.0)
+            if pitch >= undamped_from:
+                rates[:] = 0.0
+            damp = np.exp(-np.cumsum(rates) / 1000)
+            quiet = np.flatnonzero(damp < 1e-6)
+            if len(quiet):
+                damp = damp[:min(len(damp), quiet[0] + 100)]
+                n = len(damp)
+            # End-of-render and bounded voice retirement have a click-free fade.
+            fade = min(n, 100)
+            damp[-fade:] *= np.linspace(1, 0, fade)
+            touch = soft[min(round(t * 1000), len(soft) - 1)]
+            modes_end = min(total, start + len(damp) * 48)
+            body_len_s = min(length, 8)
+            active_n = 0
+            body_end = start
+            if has_body:
+                body_size = min(round(body_len_s * sr), total - start)
+                if body_size > 0:
+                    active_n = _body_active_samples(body_size, t, off, pedal, sr)
+                    body_end = start + active_n
+            rel_ns = 0
+            rel_idx = 0
+            rel_end = start
+            if off < seconds:
+                profile = config['release_data'][pitch - 21]
+                duration = min(seconds - off, profile['peak_time'] + profile['tau'] * 10)
+                rel_ns = round(duration * sr)
+                rel_idx = round(off * sr)
+                if rel_ns > 0 and rel_idx < total:
+                    rel_end = min(total, rel_idx + rel_ns)
+            note_end = max(modes_end, body_end, rel_end)
+            buf_len = note_end - start
+            if buf_len <= 0:
+                return start, None
+            buf = np.zeros((buf_len, 2), dtype=np.float64)
+            key = (pitch, velocity)
+            with cache_lock:
+                cached = coeff_cache.get(key)
+            if cached is None:
+                cached = coefficients(pitch, velocity, config, with_attack=True)
+                with cache_lock:
+                    coeff_cache[key] = cached
+            freq, a_s, a_f, r_s, r_f, stereo, _, attack = cached
+            if modes_end > start:
+                with cache_lock:
+                    force = force_cache.get(velocity)
+                if force is None:
+                    force = hammer_force(velocity, config)
+                    with cache_lock:
+                        force_cache[velocity] = force
+                shape = (1 - touch + touch * soft_gain_cfg) * np.exp(-touch * (1 - soft_bright_cfg) * freq / 2500)
+                a_s_s = a_s * shape
+                a_f_s = a_f * shape
+                attack_s = attack * shape
+                count_strings = 1 if pitch < 31 else 2 if pitch < 43 else 3
+                if has_coupled:
+                    with cache_lock:
+                        cc = coupled_cache.get(key)
+                    if cc is None:
+                        cc = coupled_coefficients(pitch, velocity, freq, config)
+                        with cache_lock:
+                            coupled_cache[key] = cc
+                    poles, residues = cc
+                    _add_coupled(buf, start, total, start, force, poles, residues * shape[:, None], stereo, damp, sr)
+                else:
+                    detune = float(detune_by_pitch.get(str(pitch), default_detune))
+                    _add_modes(buf, start, total, start, force, freq, a_s_s, a_f_s, r_s, r_f, stereo, damp, int(sr),
+                               detune, count_strings, commuted)
+                n_modes = len(r_s)
+                z_cache = getattr(tls, 'zeros_cache', None)
+                if z_cache is None:
+                    z_cache = {}
+                    tls.zeros_cache = z_cache
+                    tls.attack_rates_cache = {}
+                z_arr = z_cache.get(n_modes)
+                if z_arr is None:
+                    z_arr = np.zeros(n_modes, dtype=np.float64)
+                    z_cache[n_modes] = z_arr
+                    tls.attack_rates_cache[n_modes] = np.full(n_modes, 40.0, dtype=np.float64)
+                _add_modes(buf, start, total, start, force, freq, z_arr, attack_s, r_s,
+                           tls.attack_rates_cache[n_modes], stereo, damp, int(sr), 0.0, 1, commuted)
+            if active_n > 0:
+                noise_buf = getattr(tls, 'noise_buf', None)
+                if noise_buf is None:
+                    noise_buf = np.empty(round(8 * sr) + sr // 2, dtype=np.float64)
+                    tls.noise_buf = noise_buf
+                body_mono = _body_audio_mono(pitch, velocity, body_len_s, config, start, freq,
+                                             active_n=active_n, noise_buf=noise_buf)
+                _add_body_damped(buf, start, start, body_mono, active_n, t, off, pedal, sr,
+                                 1.0 - touch + touch * soft_gain_cfg)
+            if rel_end > start and rel_ns > 0:
+                rng = np.random.default_rng(seed + start * 131 + pitch * 127 + velocity)
+                noise = rng.standard_normal(rel_ns)
+                noise = sosfilt(_release_sos(profile['cutoff_hz'], sr), noise)
+                noise /= max(np.std(noise), 1e-12)
+                rt = np.arange(rel_ns) / sr
+                peak_time = max(profile['peak_time'], .003)
+                envelope = np.minimum(rt / peak_time, 1) * np.exp(-np.maximum(rt - peak_time, 0) / profile['tau'])
+                gain = profile['rms'] * 10 ** (-37 / 20) * (velocity / 127) ** 1.64 * 10 ** (-2 * (off - t) / 20)
+                _add_at(buf, start, rel_idx, (noise[:rel_end - rel_idx] * envelope[:rel_end - rel_idx] * gain)[:, None])
+            return start, buf
+
+        if workers <= 1 or len(rows) <= 1:
+            for row in rows:
+                s_idx, buf = render_note(row)
+                if buf is not None:
+                    out[s_idx:s_idx + len(buf)] += buf
+        else:
+            warm_kernels()
+            in_flight = deque()
+            max_flight = workers * 2
+            with ThreadPoolExecutor(workers) as pool:
+                for row in rows:
+                    in_flight.append(pool.submit(render_note, row))
+                    if len(in_flight) >= max_flight:
+                        s_idx, buf = in_flight.popleft().result()
+                        if buf is not None:
+                            out[s_idx:s_idx + len(buf)] += buf
+                while in_flight:
+                    s_idx, buf = in_flight.popleft().result()
+                    if buf is not None:
+                        out[s_idx:s_idx + len(buf)] += buf
     if config['resonance']['gain']:
         _sympathetic(out, pedal, float(config['resonance']['gain']), int(sr))
     # Global static gain; no note normalization or hidden limiter.
@@ -829,7 +977,7 @@ _WARMED = False
 
 
 def warm_kernels():
-    """Trigger Numba cache load or JIT compilation on minimal arrays before forking."""
+    """Trigger Numba cache load or JIT compilation on minimal arrays before parallel work."""
     global _WARMED
     if _WARMED:
         return
@@ -855,106 +1003,3 @@ def warm_kernels():
     _add_body_damped(out, 0, 0, res, 2, 0.0, 0.0, damp, 48000, 1.0)
     _sympathetic(out, damp, 0.01, 48000)
     _WARMED = True
-
-
-def _render_span(rows, seconds, config, pedal, soft, total, lo, hi):
-    """Samples [lo, hi) of a `total`-sample render, before resonance and output gain."""
-    sr = config['engine']['sample_rate']
-    out = np.zeros((hi-lo, 2))
-    has_coupled = 'coupled' in config
-    has_body = 'body' in config and bool(config['body_settings']['gain'])
-    commuted = config['engine']['commuted_excitation']
-    soft_gain_cfg = config['soft_pedal']['gain']
-    soft_bright_cfg = config['soft_pedal']['brightness']
-    coeff_cache = {}
-    coupled_cache = {}
-    force_cache = {}
-    noise_buf = np.empty(round(8 * sr) + sr // 2, dtype=np.float64) if has_body else None
-    zeros_cache = {}
-    attack_rates_cache = {}
-    for row in rows:
-        t, off = float(row['time']), float(row['off'])
-        pitch, velocity = int(row['pitch']), int(row['velocity'])
-        start = round(t*sr)
-        if start >= hi:
-            break
-        length = min(seconds-t, config['engine']['max_note_seconds'])
-        n = max(1, round(length*1000))
-        times = t+np.arange(n)/1000
-        p = pedal[np.minimum((times*1000).astype(int), len(pedal)-1)]
-        rates = np.where(times >= off, (1-p)**config['damper']['half_pedal_exponent']*6.9078/config['damper']['release_s'], 0)
-        if pitch >= config['damper']['undamped_from']:
-            rates[:] = 0
-        damp = np.exp(-np.cumsum(rates)/1000)
-        quiet = np.flatnonzero(damp < 1e-6)
-        if len(quiet):
-            damp = damp[:min(len(damp), quiet[0]+100)]
-            n = len(damp)
-        # End-of-render and bounded voice retirement have a click-free fade.
-        fade = min(n, 100)
-        damp[-fade:] *= np.linspace(1, 0, fade)
-        touch = soft[min(round(t*1000), len(soft)-1)]
-        modes_overlap = start + len(damp) * 48 > lo
-        body_len_s = min(length, 8)
-        body_overlap = has_body and start + round(body_len_s * sr) > lo
-        if modes_overlap or body_overlap:
-            key = (pitch, velocity)
-            cached = coeff_cache.get(key)
-            if cached is None:
-                cached = coefficients(pitch, velocity, config, with_attack=True)
-                coeff_cache[key] = cached
-            freq, a_s, a_f, r_s, r_f, stereo, _, attack = cached
-        if modes_overlap:
-            force = force_cache.get(velocity)
-            if force is None:
-                force = hammer_force(velocity, config)
-                force_cache[velocity] = force
-            shape = (1-touch+touch*soft_gain_cfg)*np.exp(-touch*(1-soft_bright_cfg)*freq/2500)
-            a_s_s = a_s * shape
-            a_f_s = a_f * shape
-            attack_s = attack * shape
-            count_strings = 1 if pitch < 31 else 2 if pitch < 43 else 3
-            if has_coupled:
-                cc = coupled_cache.get(key)
-                if cc is None:
-                    cc = coupled_coefficients(pitch, velocity, freq, config)
-                    coupled_cache[key] = cc
-                poles, residues = cc
-                _add_coupled(out, lo, total, start, force, poles, residues * shape[:, None], stereo, damp, sr)
-            else:
-                detune = float(config.get('adjustments', {}).get('pitch_detune_cents', {}).get(
-                    str(pitch), config['strings']['detune_cents'] * config.get('adjustments', {}).get('detune_scale', 1)))
-                _add_modes(out, lo, total, start, force, freq, a_s_s, a_f_s, r_s, r_f, stereo, damp, int(sr),
-                           detune, count_strings, commuted)
-            n_modes = len(r_s)
-            z_arr = zeros_cache.get(n_modes)
-            if z_arr is None:
-                z_arr = np.zeros(n_modes, dtype=np.float64)
-                zeros_cache[n_modes] = z_arr
-                attack_rates_cache[n_modes] = np.full(n_modes, 40.0, dtype=np.float64)
-            _add_modes(out, lo, total, start, force, freq, z_arr, attack_s, r_s, attack_rates_cache[n_modes], stereo, damp, sr, 0.0, 1, commuted)
-        if body_overlap:
-            size = min(round(body_len_s * sr), total - start)
-            active_n = _body_active_samples(size, t, off, pedal, sr)
-            if start + active_n > lo:
-                body_mono = _body_audio_mono(pitch, velocity, body_len_s, config, start, freq,
-                                             active_n=active_n, noise_buf=noise_buf)
-                _add_body_damped(out, lo, start, body_mono, active_n, t, off, pedal, sr,
-                                 1.0 - touch + touch * soft_gain_cfg)
-        if off < seconds:
-            profile = config['release_data'][pitch-21]
-            duration = min(seconds-off, profile['peak_time']+profile['tau']*10)
-            ns = round(duration*sr)
-            idx = round(off*sr)
-            if ns > 0 and idx+ns > lo:
-                rng = np.random.default_rng(config['engine']['seed']+start*131+pitch*127+velocity)
-                noise = rng.standard_normal(ns)
-                noise = sosfilt(_release_sos(profile['cutoff_hz'], sr), noise)
-                noise /= max(np.std(noise), 1e-12)
-                rt = np.arange(ns)/sr
-                peak_time = max(profile['peak_time'], .003)
-                envelope = np.minimum(rt/peak_time, 1)*np.exp(-np.maximum(rt-peak_time, 0)/profile['tau'])
-                gain = profile['rms']*10**(-37/20)*(velocity/127)**1.64*10**(-2*(off-t)/20)
-                end = min(total, idx+ns)
-                _add_at(out, lo, idx, (noise[:end-idx]*envelope[:end-idx]*gain)[:, None])
-    return out
