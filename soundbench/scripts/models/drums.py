@@ -348,7 +348,7 @@ def _cascade_ri(zr, zi, coupling, is_hat):
             continue
         ar, ai = zr[j], zi[j]
         ea = ar * ar + ai * ai
-        if ea == 0.0:
+        if ea < 1e-26:
             continue
         x = 8.0 * math.sqrt(ea)
         if x < 0.05:
@@ -360,13 +360,20 @@ def _cascade_ri(zr, zi, coupling, is_hat):
             th = math.tanh(x)
         fraction = c_scale * th
         transfer = fraction * ea
-        sa = math.sqrt(1.0 - fraction)
+        if fraction < 0.005:
+            sa = 1.0 - fraction * (0.5 + fraction * (0.125 + fraction * (0.0625 + fraction * 0.0390625)))
+        else:
+            sa = math.sqrt(1.0 - fraction)
         zr[j] = ar * sa
         zi[j] = ai * sa
         br, bi = zr[j + 1], zi[j + 1]
         eb = br * br + bi * bi
         if eb > 1e-30:
-            sb = math.sqrt(1.0 + transfer / eb)
+            u = transfer / eb
+            if u < 0.02:
+                sb = 1.0 + u * (0.5 - u * (0.125 - u * (0.0625 - u * (0.0390625 - u * 0.02734375))))
+            else:
+                sb = math.sqrt(1.0 + u)
             zr[j + 1] = br * sb
             zi[j + 1] = bi * sb
         else:
@@ -381,9 +388,13 @@ def _plate(force, poles, weights, coupling, closure, closed_rate, is_hat):
     n = len(force)
     pr = np.empty(m, dtype=np.float64)
     pi = np.empty(m, dtype=np.float64)
+    pr_d = np.empty(m, dtype=np.float64)
+    pi_d = np.empty(m, dtype=np.float64)
     for j in range(m):
         pr[j] = poles[j].real
         pi[j] = poles[j].imag
+        pr_d[j] = pr[j]
+        pi_d[j] = pi[j]
     zr = np.zeros(m, dtype=np.float64)
     zi = np.zeros(m, dtype=np.float64)
     y = np.zeros(n, dtype=np.float64)
@@ -408,16 +419,19 @@ def _plate(force, poles, weights, coupling, closure, closed_rate, is_hat):
                 angle = 0.08 * close
                 co = math.cos(angle)
                 si = math.sin(angle)
+                for j in range(m):
+                    pr_d[j] = pr[j] * damp
+                    pi_d[j] = pi[j] * damp
             if fi != 0.0:
                 for j in range(m):
                     ar, ai = zr[j], zi[j]
-                    zr[j] = (ar * pr[j] - ai * pi[j]) * damp + fi * weights[j]
-                    zi[j] = (ar * pi[j] + ai * pr[j]) * damp
+                    zr[j] = ar * pr_d[j] - ai * pi_d[j] + fi * weights[j]
+                    zi[j] = ar * pi_d[j] + ai * pr_d[j]
             else:
                 for j in range(m):
                     ar, ai = zr[j], zi[j]
-                    zr[j] = (ar * pr[j] - ai * pi[j]) * damp
-                    zi[j] = (ar * pi[j] + ai * pr[j]) * damp
+                    zr[j] = ar * pr_d[j] - ai * pi_d[j]
+                    zi[j] = ar * pi_d[j] + ai * pr_d[j]
         else:
             if fi != 0.0:
                 for j in range(m):
@@ -465,6 +479,58 @@ def _plate(force, poles, weights, coupling, closure, closed_rate, is_hat):
     return y
 
 
+@njit(cache=True, nogil=True)
+def _last_nonzero(y):
+    """Return index past the last nonzero sample in `y`."""
+    for i in range(len(y) - 1, -1, -1):
+        if y[i] != 0.0:
+            return i + 1
+    return 0
+
+
+@njit(cache=True, nogil=True)
+def _mix_drum_hit(out, y, start, pos, overhead_ms, overhead_gain, bleed_gain, sr):
+    """Fuse 1-pole overhead lowpass and stereo close/overhead/bleed accumulation over active samples."""
+    active = _last_nonzero(y)
+    if active == 0:
+        return
+    n_out = len(out)
+    ny = len(y)
+    oh_end = active + 128
+    if oh_end > ny:
+        oh_end = ny
+    angle = (pos + 1.0) * (math.pi * 0.25)
+    dir_l = math.cos(angle)
+    dir_r = math.sin(angle)
+    del_l = int(round((overhead_ms - pos * 0.8) * sr / 1000.0))
+    del_r = int(round((overhead_ms + pos * 0.8) * sr / 1000.0))
+    oh_gl = overhead_gain * (1.0 - pos * 0.3)
+    oh_gr = overhead_gain * (1.0 + pos * 0.3)
+    bl_l = int(round(6.0 * sr / 1000.0))
+    bl_r = int(round(7.3 * sr / 1000.0))
+    oh = 0.0
+    for i in range(oh_end):
+        yi = y[i] if i < active else 0.0
+        oh = 0.25 * yi + 0.75 * oh
+        if i < active:
+            idx = start + i
+            if 0 <= idx < n_out:
+                out[idx, 0] += yi * dir_l
+                out[idx, 1] += yi * dir_r
+        i_ol = start + del_l + i
+        if 0 <= i_ol < n_out:
+            out[i_ol, 0] += oh * oh_gl
+        i_or = start + del_r + i
+        if 0 <= i_or < n_out:
+            out[i_or, 1] += oh * oh_gr
+        i_bl = start + bl_l + i
+        if 0 <= i_bl < n_out:
+            out[i_bl, 0] += oh * bleed_gain
+        i_br = start + bl_r + i
+        if 0 <= i_br < n_out:
+            out[i_br, 1] += oh * bleed_gain
+
+
 def _cymbal(row, c, rng, pedal):
     sr, b = c["engine"]["sample_rate"], c["cymbals"]
     p = row["pitch"]
@@ -474,9 +540,10 @@ def _cymbal(row, c, rng, pedal):
     v = row["velocity"]/127
     force = contact(n, sr, .3 if p == 53 else .8)
     if p != 53:
-        noise = rng.normal(size=n)
-        pulse = contact(n, sr, 1.8)
         k = min(n, math.ceil(max(2.0, 1.8 * sr / 1000.0) + 0.5))
+        # Hats consume rng again for rattle, so keep the full n-draw offset for hats only.
+        noise = rng.normal(size=n if kind == "hat" else k)
+        pulse = contact(n, sr, 1.8)
         force[:k] += lfilter([1, -1], [1, -.25], noise[:k]) * pulse[:k] * .5
     if p == 53:
         w *= np.exp(-((f-2300)/1800)**2)
@@ -498,9 +565,16 @@ def _cymbal(row, c, rng, pedal):
     y = _plate(force*v**1.4, poles, w, b["coupling"], closure, math.log(1000)/(b["closed_t60"]*sr), kind == "hat")
     # Intermittent two-plate rattle is tied to contact and plate vibration.
     if kind == "hat":
-        rattle = abs(y)*closure*(1-closure*.8)*rng.normal(size=n)
-        y += lfilter([1, -1], [1, -.4], rattle)*.25
-    return y*b["gain"]*(b["hat_gain"] if kind == "hat" else 1)*(.7 if p == 44 else 1)
+        active = _last_nonzero(y)
+        if active > 0:
+            rlen = min(n, active + 64)
+            rattle = np.abs(y[:rlen]) * closure[:rlen] * (1.0 - closure[:rlen] * 0.8) * rng.normal(size=rlen)
+            y[:rlen] += lfilter([1, -1], [1, -.4], rattle) * .25
+    gain = b["gain"] * (b["hat_gain"] if kind == "hat" else 1.0) * (.7 if p == 44 else 1.0)
+    active = _last_nonzero(y)
+    if active > 0:
+        y[:active] *= gain
+    return y
 
 
 def hit(row, c=None, seed=None, pedal=()):
@@ -546,6 +620,8 @@ def _warm_kernels():
     _add_noise_band(z, z, 1.0, 0.5, 5.0, 50.0, 48000.0)
     _plate(z, np.ones(2, dtype=np.complex128) * 0.9, w, 0.02, z, 0.01, True)
     _plate(z, np.ones(2, dtype=np.complex128) * 0.9, w, 0.02, z, 0.01, False)
+    _last_nonzero(z)
+    _mix_drum_hit(np.zeros((4, 2), dtype=np.float64), z, 0, 0.0, 4.0, 0.3, 0.1, 48000)
     modal_signal(z, f, t, w, 48000)
     _WARMED = True
 
@@ -578,24 +654,16 @@ def render(rows, seconds, config=None, pedal=(), workers=1):
             r["pedal"] = prior[-1]
         items.append((ordinal, r))
     out = np.zeros((round(seconds*sr), 2))
-    def add(y, start, channel, gain):
-        size = min(len(y), len(out)-start)
-        if size > 0:
-            out[start:start+size, channel] += y[:size]*gain
+    oh_ms = float(m["overhead_ms"])
+    oh_gain = float(m["overhead_gain"])
+    bl_gain = float(m["bleed_gain"])
     def render_one(item):
         ordinal, r = item
         y = hit(r, c, c["engine"]["seed"]+ordinal, pedal)
-        oh = lfilter([.25], [1, -.75], y)
-        return y, oh, round(r["time"]*sr), _pan(r["pitch"])*m["width"]
+        return y, round(r["time"]*sr), _pan(r["pitch"])*m["width"]
     def mix_one(res):
-        y, oh, start, pos = res
-        for ch, side in enumerate((-1, 1)):
-            angle = (pos+1)*math.pi/4
-            direct = math.cos(angle) if ch == 0 else math.sin(angle)
-            add(y, start, ch, direct)
-            delay = round((m["overhead_ms"]+side*pos*.8)*sr/1000)
-            add(oh, start+delay, ch, m["overhead_gain"]*(1+side*pos*.3))
-            add(oh, start+round((6+ch*1.3)*sr/1000), ch, m["bleed_gain"])
+        y, start, pos = res
+        _mix_drum_hit(out, y, start, pos, oh_ms, oh_gain, bl_gain, sr)
     if workers > 1 and len(items) > 1:
         _warm_kernels()
         in_flight = deque()

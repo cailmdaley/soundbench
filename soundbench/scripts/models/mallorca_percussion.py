@@ -6,6 +6,7 @@ All rendering uses fixed gain: no note-wise or whole-render normalization.
 from __future__ import annotations
 
 import copy
+import json
 import math
 from functools import lru_cache
 from pathlib import Path
@@ -18,6 +19,7 @@ from scipy.special import j1, jn_zeros
 
 from .banjo import membrane_modes
 from .note_random import note_rng
+from .string_loss import cached_arrays
 from soundbench.scripts.paths import preset_path, read_preset
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -179,30 +181,33 @@ def tambori_modes(c, radius=.15):
 
 @lru_cache(maxsize=32)
 def _tambori_modes(parameters, radius):
-    b = dict(parameters)
-    head = {"fundamental_hz": b["fundamental_hz"], "bridge_radius": radius,
-            "max_hz": b["max_hz"], "t60_fundamental": b["t60"],
-            "damping_exponent": b["damping_exponent"], "weight_tilt": -1.5}
-    ratios, weights, times = membrane_modes(head)
-    ratios, weights, times = map(np.asarray, (ratios, weights, times))
-    # Keep the acoustically strongest modes, retaining the lowest as a tuning anchor.
-    selected = sorted(set([0, *np.argsort(weights)[-15:].tolist()]))
-    ratios, weights, times = (a[selected] for a in (ratios, weights, times))
-    f = b["fundamental_hz"] * ratios
-    roots = jn_zeros(0, 30) / jn_zeros(0, 1)[0]
-    volume = np.array([1/r if np.min(abs(roots-r)) < 1e-6 else 0 for r in ratios])
-    # A flexible shell's volume coordinate participates in sealed-cavity
-    # compression. This is shell breathing, not an invented Helmholtz vent.
-    air = np.r_[volume, -volume, -b["shell_volume"]]
-    k = np.diag((2*np.pi*np.r_[f, f*b["bottom_ratio"], b["shell_body_hz"]])**2)
-    k += (2*np.pi*b["air_hz"])**2 * np.outer(air, air)
-    values, vectors = eigh(k)
-    drive = np.r_[weights, np.zeros(len(f)), 0.]
-    pickup = np.r_[weights, -.45*weights, .6]
-    bottom = np.r_[np.zeros(len(f)), weights, 0.]
-    damping = np.r_[1/times, 1/(times*.85), 1/b["shell_body_t60"]]
-    t60 = 1/(vectors**2).T.dot(damping)
-    return np.sqrt(values)/(2*np.pi), t60, (vectors.T @ drive)*(vectors.T @ pickup), (vectors.T @ drive)*(vectors.T @ bottom)
+    def _build():
+        b = dict(parameters)
+        head = {"fundamental_hz": b["fundamental_hz"], "bridge_radius": radius,
+                "max_hz": b["max_hz"], "t60_fundamental": b["t60"],
+                "damping_exponent": b["damping_exponent"], "weight_tilt": -1.5}
+        ratios, weights, times = membrane_modes(head)
+        ratios, weights, times = map(np.asarray, (ratios, weights, times))
+        # Keep the acoustically strongest modes, retaining the lowest as a tuning anchor.
+        selected = sorted(set([0, *np.argsort(weights)[-15:].tolist()]))
+        ratios, weights, times = (a[selected] for a in (ratios, weights, times))
+        f = b["fundamental_hz"] * ratios
+        roots = jn_zeros(0, 30) / jn_zeros(0, 1)[0]
+        volume = np.array([1/r if np.min(abs(roots-r)) < 1e-6 else 0 for r in ratios])
+        # A flexible shell's volume coordinate participates in sealed-cavity
+        # compression. This is shell breathing, not an invented Helmholtz vent.
+        air = np.r_[volume, -volume, -b["shell_volume"]]
+        k = np.diag((2*np.pi*np.r_[f, f*b["bottom_ratio"], b["shell_body_hz"]])**2)
+        k += (2*np.pi*b["air_hz"])**2 * np.outer(air, air)
+        values, vectors = eigh(k)
+        drive = np.r_[weights, np.zeros(len(f)), 0.]
+        pickup = np.r_[weights, -.45*weights, .6]
+        bottom = np.r_[np.zeros(len(f)), weights, 0.]
+        damping = np.r_[1/times, 1/(times*.85), 1/b["shell_body_t60"]]
+        t60 = 1/(vectors**2).T.dot(damping)
+        return (np.sqrt(values)/(2*np.pi), t60, (vectors.T @ drive)*(vectors.T @ pickup), (vectors.T @ drive)*(vectors.T @ bottom))
+    key = json.dumps([parameters, float(radius)], sort_keys=True)
+    return cached_arrays("tambori_modes_v1", key, _build)
 
 
 def bordon_contact(lower, threshold, rng):
