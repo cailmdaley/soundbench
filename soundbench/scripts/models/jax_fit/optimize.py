@@ -16,10 +16,7 @@ import math
 import time
 from typing import Any, Callable
 
-import jax
-import jax.numpy as jnp
 import numpy as np
-import optax
 from scipy.stats.qmc import Sobol
 
 
@@ -341,7 +338,7 @@ def run_gpu_global_fit(
 
 
 def run_gradient_fit(
-    loss_fn: Callable[[Any], jnp.ndarray],
+    loss_fn: Callable[[Any], Any],
     init_params: Any,
     *,
     steps: int = 400,
@@ -352,6 +349,9 @@ def run_gradient_fit(
     label: str = "grad_fit",
 ) -> GradientFitResult:
     """JAX autodiff optimizer (Optax Adam + cosine schedule + grad norm clipping)."""
+    import jax
+    import optax
+
     t0 = time.perf_counter()
     schedule = optax.cosine_decay_schedule(lr, decay_steps=steps, alpha=0.05) if cosine_decay else lr
     tx = optax.chain(optax.clip_by_global_norm(grad_clip), optax.adam(schedule))

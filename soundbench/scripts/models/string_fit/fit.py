@@ -17,7 +17,7 @@ import tomli_w
 from scipy.optimize import least_squares, minimize_scalar
 from scipy.signal import freqz, sosfreqz
 from scipy.stats import qmc
-from soundbench.scripts.models.electric_bass import _rlc_lowpass_sos
+from soundbench.scripts.models.dsp import rlc_lowpass_sos as _rlc_lowpass_sos
 from soundbench.scripts.models.jax_fit.optimize import batched_cmaes
 from soundbench.scripts.models.stiff_string import APERTURE_SIGMA, SR, open_harmonic
 from soundbench.scripts.models.string_fit.partials import LEVEL_AT

@@ -17,7 +17,8 @@ from soundbench.scripts.models.banjo import _render, _output_guard
 from soundbench.scripts.models import fretted_string, stiff_string
 from soundbench.scripts.models.dsp import (
     aperture_smooth, assign_plucked_string, exp_pluck_pulse, hollow_body, peaking_sos,
-    pickup_circuit, validate_body_modes, validate_decay_curve, validate_finite_tables,
+    pickup_circuit, rlc_lowpass_sos as _rlc_lowpass_sos, validate_body_modes,
+    validate_decay_curve, validate_finite_tables,
 )
 from soundbench.scripts.models.string_loss import loss_bank
 from soundbench.scripts.paths import preset_path, read_preset
