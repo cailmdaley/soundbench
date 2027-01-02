@@ -77,6 +77,29 @@ def test_folk_strings_open_string_negative_bend_picks_lower_string_and_never_cra
         assert attacks[1][4] == pytest.approx(float(lowest))
 
 
+def test_folk_strings_boundary_pitchwheel_at_note_off_does_not_gliss():
+    for inst, p1, p2 in (("mandolin", 67, 69), ("dobro", 59, 62)):
+        cfg = folk_strings.load_config(inst)
+        # Sequential notes where the next note's pitchwheel arrives at note 1's exact note_off
+        m = _midi_with([
+            mido.Message("pitchwheel", pitch=0, time=0),
+            mido.Message("note_on", note=p1, velocity=85, time=100),
+            mido.Message("note_off", note=p1, velocity=0, time=480),
+            mido.Message("pitchwheel", pitch=-2048, time=0),
+            mido.Message("note_on", note=p2, velocity=85, time=0),
+            mido.Message("note_off", note=p2, velocity=0, time=480),
+        ], name=inst)
+        settings = {f"{inst}_model": {"bend_range": 2.0}}
+        events, _, _ = render_folk_strings.schedule(m, settings, [0], cfg, inst)
+        attacks = [ev for ev in events if ev[1] == 0]
+        ramps = [ev for ev in events if ev[1] == 2]
+        assert len(attacks) == 2
+        assert attacks[0][4] == pytest.approx(float(p1))
+        assert attacks[1][4] == pytest.approx(p2 - 0.5, abs=1e-4)
+        # Note 1 must not receive a spurious glissando toward note 2's pitchwheel
+        assert ramps == []
+
+
 def test_electric_bass_configurable_bend_range_and_open_string_clamp():
     cfg = electric_bass.load_config()
     m = _midi_with([

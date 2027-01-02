@@ -65,7 +65,7 @@ def schedule(midi, settings, indices, config, instrument):
         bends = controls[r['index']][r['channel']]
         held = next((p for at,p in reversed(bends) if at <= t),0.)
         # Split one continuous curve at repeat picks without restarting its pitch.
-        curve = [(t,held)]+[(at,p) for at,p in bends if t < at <= off]
+        curve = [(t,held)]+[(at,p) for at,p in bends if t < at < off]
         min_p = r['pitch'] + min(p for _, p in curve)
         max_p = r['pitch'] + max(p for _, p in curve)
         sounding = [old is not None and old['off'] > t for old in current]
