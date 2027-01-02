@@ -107,7 +107,10 @@ def render(notes, seconds, config=None, controls=()):
         t=np.arange(end-start)/sr
         offset=key_state(note['pitch'],note['velocity'],cfg)[1]
         x=displacement(note['pitch'],note['velocity'],cfg,t)*(1-np.exp(-t/cfg['hammer']['attack_s']))
-        x*=np.exp(-np.maximum(t-(release-note['time']),0)/cfg['damper']['release_s'])
+        rel_s=cfg['damper']['release_s']
+        tau_d=min(.002,.2*rel_s)
+        u_rel=np.maximum(t-(release-note['time']),0.0)
+        x*=np.exp(-(u_rel-tau_d*(1.0-np.exp(-u_rel/tau_d)))/rel_s)
         voltage=pickup_voltage(x,offset,cfg['pickup']['gap'],sr)
         # Induced voltage grows with pitch as the swing shrinks, which balances the keyboard.
         voltage/=2*np.pi*440
@@ -117,7 +120,7 @@ def render(notes, seconds, config=None, controls=()):
         if count>0:
             tt=np.arange(count)/sr
             thump=sosfilt(butter(2,220,fs=sr,output='sos'),rng.normal(size=count))
-            out[when:when+count]+=cfg['damper']['thump_gain']*(note['velocity']/127)**.5*thump*np.exp(-tt/.018)
+            out[when:when+count]+=cfg['damper']['thump_gain']*(note['velocity']/127)**.5*thump*(1-np.exp(-tt/.0005))*np.exp(-tt/.018)
     drive=cfg['amp']['drive']
     out=np.tanh(out*drive)/drive
     out=resample_poly(out,1,2)[:round(seconds*SR)]
