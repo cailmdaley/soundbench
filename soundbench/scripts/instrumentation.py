@@ -43,6 +43,7 @@ INSTRUMENT_SPECS: dict[str, InstrumentSpec] = {
     "electric-guitar": InstrumentSpec("render_electric_guitar.py", cc64=True),
     "mandolin": InstrumentSpec("render_folk_strings.py"),
     "dobro": InstrumentSpec("render_folk_strings.py"),
+    "kisir": InstrumentSpec("render_kisir.py", mix=(0.0, 0.2), cc64=True),
     "electric-bass": InstrumentSpec("render_electric_bass.py"),
     "tambori": InstrumentSpec("render_mallorca_percussion.py"),
     "castanyoles": InstrumentSpec("render_mallorca_percussion.py"),

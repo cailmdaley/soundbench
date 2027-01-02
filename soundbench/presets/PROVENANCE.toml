@@ -981,3 +981,64 @@ title = "Versilian Community Sample Library (VCSL): Cabasa"
 url = "https://github.com/sgossner/VCSL/tree/master/Idiophones/Struck%20Idiophones/Cabasa"
 recording_terms = "CC0 1.0"
 relation = "Measurement/calibration; no waveform is bundled"
+
+[[sets]]
+name = "Kisir and simsimiyya"
+files = [
+    "kisir/default.toml",
+    "kisir/simsimiyya.toml",
+]
+basis = "Differentiable JAX GPU fits (soundbench/scripts/models/kisir_fit.py) of traveling-wave strings (65-tap homomorphic minimum-phase FIR loss, 3-stage dispersion, dual-polarization beating), plectrum excitation, and a 40-mode circular Bessel stretched-skin head + shallow bowl cavity. `default` (5-string Nubian kisir / tanbura in D3-E3-G3-A3-B3) is fitted across 24 skin-headed isolated notes (18 train, 6 held-out pitches across all 5 strings) from Ganjo: pooled held-out 1/3-octave RMSE is 6.21 dB (per-note median 9.61 dB, median |pitch err| 0.59 cents, quarter-tone pitchwheel err -0.71 cents, exact JAX/Numba waveform parity corr 1.0000 / rel_l2 0.0000). `simsimiyya` (7-string Suez / Red Sea lyre in D3-E3-G3-A3-B3-D4-E4) is fitted across 10 nail-plucked metal-string lyre notes (7 train, 3 held-out pitches) from Cithara Barbarica: pooled held-out 1/3-octave RMSE is 8.90 dB (~3-5 dB across active bands above f0, median |pitch err| 0.07 cents, T20 1.87 s real vs 1.80 s model, A/S 3.8 vs 5.0 dB, JAX/Numba parity corr 1.0000 / max rel_l2 0.00036). Envelope-relative grazing bridge buzz, skin-thump transient, and Nubian strum-and-block damping are physical/design priors."
+limits = "Ganjo records a 6-string skin-headed guitar-banjo and Cithara Barbarica records a 10-string metal-string medieval lyre rather than field-isolated Nubian kisir or Suez simsimiyya single notes; on `simsimiyya`, per-note 1/3-octave RMSE (20.8 dB median) is dominated by sub-fundamental 125-300 Hz bands below f0 (415-824 Hz) sitting at -60 to -80 dB. Bridge buzz shimmer, skin-thump transient, and left-hand blocked-strum damping are physical priors tuned to Nubian and Red Sea playing technique."
+
+[[sets.sources]]
+creator = "itsclipping (recorded, edited and mapped); published via sfzinstruments / Karoryfer Lecolds"
+title = "Ganjo (SX 6-string skin-headed banjo; commit ccff5cd5cd3b513873a48994c07724d9d3c39e1c; 24 Common WAV notes)"
+url = "https://github.com/sfzinstruments/ganjo"
+recording_terms = "CC0 1.0"
+relation = "Differentiable string loss, dispersion, polarization, pick and skin-head body calibration for kisir/default; no waveform is bundled"
+sha256 = [
+    "Banjo_Common - D#3.wav:c2448880433c4ef4cf3d0f4de6bfac5dda17e5b7eaeacb28e8c91322efccb186",
+    "Banjo_Common - E3.wav:f2f72ceca428b717b60af936d0616eec98d3cf1d838ab32f94a03dbf3ef35cb5",
+    "Banjo_Common - F3.wav:df45b5a48f908271526d811b6618edf9a887b8a32a8893625337b11345fbb6f7",
+    "Banjo_Common - F#3_2.wav:aea7a0991a1a5646dfd42528ec8f70393e35543875a81b4795ec2cbf930bd1f7",
+    "Banjo_Common - G#3_2.wav:cfee54a48b1c6fc5ad9e7d6ad57c5aca19da3a327217c458e8c506cd06d6cd01",
+    "Banjo_Common - A3_2.wav:5b11421f8d2ec69760277ac7e0e3743658c39fb41a78f712408b0b2d53baad14",
+    "Banjo_Common - A#3.wav:7060b2e293692c1128b7e788410f145610aeaba3bf079924b549fc59ebfe8c18",
+    "Banjo_Common - B3.wav:fddf1c9e1794a3582181976d83ec8ada29dae9ba08676e4e3553a83861df9c3e",
+    "Banjo_Common - C#4.wav:070cd8c909036d6dd48bdabeabb832ed8c640dfc10eab67f19a6d845e1613ec0",
+    "Banjo_Common - D4.wav:6a1dc3895786eb7a2ddd41664e28577bf6334f43de2ebd11f917b125dc89355e",
+    "Banjo_Common - D#4.wav:e7bb5ce87d2a74b7e7d5cd5e213beb22e31c5a3db73e1d7f153a9ecff9f0e293",
+    "Banjo_Common - E4.wav:c5d755bd77593b58f1b0eb7c4eb6a73ffa3a1015ff6b1a35cd99ae4b99f60c94",
+    "Banjo_Common - F4.wav:6a6923e3fa830210b9ebe109c85b9671a387e49576c72725d2a985d0059a55f6",
+    "Banjo_Common - F#4_6.wav:feee2b707e8645c28fe603dbfb3b21eb1cb94efc430c2c521286b41712445689",
+    "Banjo_Common - G4.wav:548f5ad1d45cd4243cee1acc511ffe258db990eebe52f2bfc41fa1e8438a18cd",
+    "Banjo_Common - G#4.wav:f9854ef58ca223f7b7e978af70c2ac2475d72e1ddf074f8f2cdddbbe6a1c7b3b",
+    "Banjo_Common - A4_3.wav:39cb758e96509c1ddeb1b71bd57f65c970b6579bbb638da5b59bae2509958c1c",
+    "Banjo_Common - A#4_10.wav:d319b1a25708dce64e7ea24d93b12049c005c1a5f5057e796f4670cfd43421d2",
+    "Banjo_Common - B4_4.wav:ff66e32355136a1444b3b364853c3ba1d4279d0f3f1ef0dc9bdee7b9e7402618",
+    "Banjo_Common - C#5.wav:22a2168943ac0224b9a27f2574cb7825c1d2d6795a57e666f3eeaa6bafe8e321",
+    "Banjo_Common - D#5.wav:946371632900964f9d3734ecb9b667bd91ff6aad820a19de4c24d4f9f4586683",
+    "Banjo_Common - G#5_2.wav:02a0d87a20028682c59443b006b74827f5a837a68ecbcbb4bac8bd77fe1e8de8",
+    "Banjo_Common - A#5.wav:2af149184e943a66b0913950946170db0ce7af0d8f9efafdbbfd820b2bd3ba93",
+    "Banjo_Common - B5.wav:45f1f6755c1d892786bde903c789b0051ffafc167dbf282cf1b87eb2a12e76ae",
+]
+
+[[sets.sources]]
+creator = "D. Smolken / Karoryfer Lecolds"
+title = "Cithara Barbarica (10-string metal-string lyre; commit a47c10dc4a26538a8a56d31d3436488138292ca2; 10 nail rr1 WAV notes)"
+url = "https://github.com/sfzinstruments/cithara-barbarica"
+recording_terms = "CC0 1.0"
+relation = "Differentiable string loss, dispersion, polarization, nail-pluck and bright resonator calibration for kisir/simsimiyya; no waveform is bundled"
+sha256 = [
+    "cithara_e4_nail_rr1.wav:5426ce2c0b97c6b98f5f933e85ccf1ae69b43bc9cf073796907397d441c66ea3",
+    "cithara_gb4_nail_rr1.wav:6ccf6fadb41367a2a677b5826f99df5690d39c0c742bd3c82f0fb01df36f13cf",
+    "cithara_ab4_nail_rr1.wav:b05544e08402bce90260eebb3aae387480064bbb8a451efe8861e1be581e9ff9",
+    "cithara_b4_nail_rr1.wav:da59a61a745da69593fbe407ef80e391e815c14bd8a02557830da14e176bd001",
+    "cithara_db5_nail_rr1.wav:5e36c9cb7d5d3f9ad5986b59c1d0e1ce116dd46b1df2f2c19b3e511b902aedc3",
+    "cithara_eb5_nail_rr1.wav:4b3cc5ca26a91afec6af035e4d534046135aeee8ca3e66f17d7e7feeba979929",
+    "cithara_e5_nail_rr1.wav:d239cd6a8a4c9c7ece15ecfad5ae1d94a2619d42b9c86abfe64d5624dcbaf029",
+    "cithara_gb5_nail_rr1.wav:a92bc0905b1afea2b717666ee7d209f758c01d070d2f4ac9a028741a1c8e6bab",
+    "cithara_ab5_nail_rr1.wav:afec11e935a177f75579a0198da35da6f7ac730d05c9019d08e037576f34a437",
+    "cithara_b5_nail_rr1.wav:9871ab0cb1787859af94bf293e11e29ac1b48e229868bc51ff0c5fe4afd97f0e",
+]
