@@ -800,6 +800,166 @@ recording_terms = "CC0 1.0"
 relation = "Measurement/calibration; no waveform is bundled"
 
 [[sets]]
+name = "Hand percussion, Cairo and Nubia"
+files = [
+    "hand-percussion/cairo.toml",
+    "hand-percussion/darbuka.toml",
+    "hand-percussion/tar.toml",
+]
+basis = "Fifteen Egyptian and Nubian percussion strokes (Nubian tar dum/tak/slap, Egyptian duff dum/tak, bass dohola dum/tak/slap, darbuka dum/tak/ka/slap/pop, brass sagat ring/choke) fitted jointly via differentiable JAX GPU multi-resolution STFT, progressive band-energy, and active-decay envelope optimization (`hand_percussion_jax_fit.py`) with per-mode tension pitch-bend, attack onset ramp, upper-mode bloom, and half-octave transient noise bands, holding out 25–33% of dynamics/takes per stroke (strictly disjoint across all 15 strokes). Held-out loudness-matched (-23.0 LUFS, 0.00 LU delta) 1/3-octave RMSE averages 4.54 dB across the six showcase strokes (`tar_dum`, `dohola_dum`, `darbuka_dum`, `darbuka_tak`, `darbuka_slap`, `sagat_ring`; 5.58 dB across all 15 strokes) with 3.2e-6 to 3.9e-4 relative JAX-vs-NumPy runtime parity. Held finger rolls on keys 39 (`tar_roll`) and 52 (`darbuka_roll`) and asymmetric per-key choke fade times are articulated by `hand_percussion.py`. `tar.toml` and `darbuka.toml` inherit `cairo.toml` with solo track balance adjustments."
+limits = "Frame-drum and finger-cymbal sources combine close-miked recordings across several collections; relative inter-drum kit levels, roll timing/arch profiles, and choke fade durations are musical priors. `duff_tak` and `dohola_slap` draw secondary takes from segmented studio loops (whose held-out metrics reflect loop-bed bleed while the fitted strokes stay single-hit), and `tar`, `dohola_tak`, and `darbuka_ka`/`darbuka_pop` rest on three to four recorded takes with one held out."
+
+[[sets.sources]]
+creator = "Xavimart (Javier), Gonzalo, and Roberto / FreePats"
+title = "World Percussion: Darbuka (doom_01_01..12.flac, tak_02_01..07.flac, pa_03_01..07.flac)"
+url = "https://github.com/freepats/world-percussion/tree/master/samples/Darbuka"
+recording_terms = "CC0 1.0"
+relation = "Measurement/calibration of darbuka_dum, darbuka_tak, darbuka_slap; no waveform is bundled"
+sha256 = [
+    "doom_01_01.flac:aa74848f02bd48a8c425b5294c6c195e23334859437f8ceecb3ae33e32875239",
+    "doom_01_02.flac:9f9552d8bf2236cf38f371c2eb3bb30f9059ebb03a266992152139d6d9337af5",
+    "doom_01_03.flac:5c0ea996981b8f9b635b178dddda2753c7a2ecfc5cfe881b84ce06742fd07d14",
+    "doom_01_04.flac:d95d079083c32b4cacfe33aa578bb1d68dc11418bb2de9075df514df1a08d85e",
+    "doom_01_05.flac:cb226afac167f1de06c44805815ccab1ca70cfa758bd47336a3d2b450d881fb9",
+    "doom_01_06.flac:51dccc559974d134bec48928b843b2685ebe073d4da31afaa42ee36e23e7ca21",
+    "doom_01_07.flac:71a979ee954fe81ae072e726b92d447a28e94c54f66218a9a4210d9eac6b37ce",
+    "doom_01_08.flac:81d16ad3896ec6d58c81add62f7c32e973e045497702c70b41bf3bca2e5f43bf",
+    "doom_01_09.flac:8ed2d8e24fa30507bb79fc6fc966f3f3cf48d6b8c9e2ef4bc507d815d172bcc0",
+    "doom_01_10.flac:322c614b8fdac752e1ae1cd20448a21fae3b9c8dac631d620eea1e4cfdd58ef4",
+    "doom_01_11.flac:a8927d2dc6e2a3b647fbb8dfde962a29b0f6f7ea0cd143c3d57d1e860ee72445",
+    "doom_01_12.flac:144f6e1b0b88e6090fe2ab6a3ea226e38854d109d68945bac91b1d776189a99a",
+    "tak_02_01.flac:f0cd311bc94c5508330712f6e8153496a5a4c5e1d0cd0143b52bcfcfd9d9d37d",
+    "tak_02_02.flac:f7f4e9b69b04c508e8bcb56973184bede6c50fb62daab45776ae2e181358adaf",
+    "tak_02_03.flac:d22fd8d7c627ddfd25f253205511439dc7eb1451258fe444a8f7d6b1deb4f57a",
+    "tak_02_04.flac:91c11d0eda94e4c04f92e45a828f01553692e5c0cbb78f3fd4667da257836021",
+    "tak_02_05.flac:4f1f22c83f3de6d0c80fc11aae79ea50b0ba05ae84d3f893baa0efb764b1c3ef",
+    "tak_02_06.flac:77ad034a3bd52478b4b8fec9c79ec82b2174b29401e840093264d50c50cb10c3",
+    "tak_02_07.flac:8362832744e3b2e96d644695444de02cd054a2ffd3b43a6b967171a71052bcab",
+    "pa_03_01.flac:37a67a8a56003d65dacdbdacea3063134ef945d68a81aa64abeb0f704ac5f998",
+    "pa_03_02.flac:6242f0e9d5332c529565bfe186bff027502585e5beeea2d3ad2e15f309e2784a",
+    "pa_03_03.flac:2acce38d931cd000b9f10e2aef85eec5ee4d9a574446fce08d98001de47df6b5",
+    "pa_03_04.flac:bb3d1008e8c61dbb619fb1e2d26c30d6bb1f275253a0c7a72ae9fb2e1ff55eee",
+    "pa_03_05.flac:37df736f04cf66f293fc52b7c30efe461f2ada488a2d90252754118d33c07879",
+    "pa_03_07.flac:d35a4cf1ba942b295d80384bb97c11fe3ebebd547b8b73b46989757bd59eb6b3",
+]
+
+[[sets.sources]]
+creator = "Versilian Studios LLC and contributors"
+title = "Versilian Community Sample Library (VCSL): Frame Drum, Darbuka (2 and 3), Finger Cymbals"
+url = "https://github.com/sgossner/VCSL/tree/master/Membranophones/Struck%20Membranophones"
+recording_terms = "CC0 1.0"
+relation = "Measurement/calibration of tar_dum, tar_tak, tar_slap, darbuka_ka, darbuka_pop; no waveform is bundled"
+sha256 = [
+    "HDrumL_Hit_v2_rr1_Sum.wav:ebef530c488aa67df18dc2449eaa0311fa4ebec170a1182e35737fc84a70e7b6",
+    "HDrumL_Hit_v2_rr2_Sum.wav:24155a8b4cbfb69f6d7b1bfef9b331b09c0695a033e8e8e1b518eb18fbdead55",
+    "HDrumL_Hit_v3_rr1_Sum.wav:e0fa5a60d459df12fa2e79080fc2db514e58a70a47d3300c5363d6ad113dfd0c",
+    "HDrumL_Hit_v3_rr2_Sum.wav:908e4e5bb6bc83dc1ae8dac86a869974eb6398578d131e278eb3d025cf736ca2",
+    "HDrumL_HitMuted_v2_rr1_Sum.wav:fb08d2a29537fb6da0852ad8318709b8cbc312633237ca969e6e8f95ab5ca075",
+    "HDrumL_HitMuted_v2_rr2_Sum.wav:f9ed09653a870811a2f2843e0fa7fa860293a206629d47414bb7ae7039d3bcef",
+    "HDrumL_HitMuted_v3_rr1_Sum.wav:3ebcbac4dbb1ecf73af211f07f3adcbf0100f40150f4043caf574d760a7bb1d7",
+    "HDrumL_HitMuted_v3_rr2_Sum.wav:61782ea5fe0d9cb9fe607a70b466a67db1a6a6a6e457eaa787cc376c131a01b3",
+    "HDrumS_HitMuted_v2_rr1_Sum.wav:e13d6fb8f9bd089f134957c8532aafaa789fba8fbfe8bf829d224e0fa3c9d29e",
+    "HDrumS_HitMuted_v2_rr2_Sum.wav:5955c77d2f7124be528030a71437c352e551ba232c6ddde6e4e78ad48129198e",
+    "HDrumS_HitMuted_v3_rr1_Sum.wav:9ac5fae877b90f0f354766efe8dc813be87eeb31e6b52fe8750fa0528c2c16c4",
+    "HDrumS_HitMuted_v3_rr2_Sum.wav:91f7adbfc782956ff39092724b97188c4c5561be9e703f015d76e9c57bec6161",
+    "Darbuka_2_hit_vl1_rr1.wav:34071020cd809365b706e121f5fd6b29e1c3208dd5a995b39c5f540c19693538",
+    "Darbuka_2_hit_vl1_rr2.wav:f7aba2fb1ee750152b91b440348e52b0920210b603a60eca52183538462b2d93",
+    "Darbuka_2_hit_vl2_rr1.wav:86aab33549dc1225ab3d2158675b0abfa76279274e453602bb80c3b88640558b",
+    "Darbuka_2_hit_vl2_rr2.wav:e5311a8560dea027a3fdb1719fa6f257aaf3969fd5b7980c22700bccdfa7461e",
+    "Darbuka_3_hit_vl1_rr1.wav:bf17760d121507998b70b7ad49f77740ca981faf0821d7003771224690e0efcb",
+    "Darbuka_3_hit_vl1_rr2.wav:e84226f80f3618b16135fe027c3ca646f233eae85c3be3b5c71218c6131cd33b",
+    "Darbuka_3_hit_vl2_rr1.wav:ba755558fc30e112808a57543c8ae5d25bc09b1db3244d789fa898ff1eda0cb5",
+    "Darbuka_3_hit_vl2_rr2.wav:e896e57f35f497b6d00438f78343bdab2d7a655c7c179d24563edeebede6b6e3",
+    "Fing_Cymb.wav:6d39abaeff2a09fc8dcd366664ebad47f570c95b0e0440fde1bb6b7dbd33be32",
+]
+
+[[sets.sources]]
+creator = "cabled_mess"
+title = "Frame drum oneshot RAW_01–15, Freesound 345622–345636"
+url = "https://freesound.org/people/cabled_mess/sounds/345622/"
+recording_terms = "CC0 1.0"
+relation = "Measurement/calibration of duff_dum; no waveform is bundled"
+sha256 = [
+    "345622_RAW_01:ea4ebca9af670682a2f6435896c3610f8bb87be86f7de92d130bb2ac880ff1cf",
+    "345626_RAW_04:7b5fc28af73fedfd422cd5eeeae698ba46042fdb56b9b2cce00216e1a70cbefa",
+    "345625_RAW_05:ba36d25e35c2c85dbd46eb2e9c247658da181a51896497c3d6965d51a954254f",
+    "345624_RAW_06:3d08b0506e7e2f67e2993e62fd81c88cf52a50f896ba02837fe731c143461ad1",
+    "345623_RAW_07:7bc5be8d275c826029cde30e72f9b152f2043cc850eacb3b1ac3afa6fd858548",
+    "345627_RAW_09:fc64cab34ed175b7c015fa5302079aed43c450ea11291921ec04469f74889ef7",
+    "345630_RAW_10:780c50a82558f8bd7f0f25ccabbf5c97566f8156918e9fce667e4fb2372bcc1d",
+    "345629_RAW_11:d1b0c2fb58a4fc3bfa7d2d2b5eb0f1d905f94d2ccd1bf288c893943d1edbad7e",
+    "345632_RAW_12:f550927ef179c654669776beb4ab8d4705af081879ff0825959b67388a523178",
+    "345636_RAW_13:6d5b12440f9b1ad28eb23de65734d7d4856c5ac69ed742089fd3dea1ff68f92b",
+    "345634_RAW_14:d365b8b83725ed0bf2d3ca35e4a29c0b8ae514c163ebd7b3772154b48f959220",
+    "345635_RAW_15:479d2ab73c42baf2295ee5472902b7cc69887000f9399f42657386e9b3164c25",
+]
+
+[[sets.sources]]
+creator = "barisbozkurt"
+title = "bendir_basicStrokes.wav, Freesound 140291"
+url = "https://freesound.org/people/barisbozkurt/sounds/140291/"
+recording_terms = "CC0 1.0"
+relation = "Fallback measurement/calibration of duff_tak if bassdream yields fewer than 3 unique hits; no waveform is bundled"
+sha256 = ["140291_bendir_basicStrokes.wav.mp3:708b9fb73cf0fc5c673e77b084fd7b8e711ae6623d50ecf34a4798b3722429d1"]
+
+[[sets.sources]]
+creator = "bassdream"
+title = "BAS BENDIR.wav and TIZ BENDIR.wav, Freesound 381443 and 381444"
+url = "https://freesound.org/people/bassdream/sounds/381443/"
+recording_terms = "CC0 1.0"
+relation = "Measurement/calibration of duff_tak; no waveform is bundled"
+sha256 = [
+    "381443_BAS_BENDIR.wav.mp3:d15e91dbb4783620bf3eeede9f714946c1ddfd7bc8896d44376c6239b564685e",
+    "381444_TIZ_BENDIR.wav.mp3:d33aba1fe06afbb1f4cdc43cebad67070f760316e25dd93e03f9bfa821f373a6",
+]
+
+[[sets.sources]]
+creator = "pjcohen"
+title = "Doumbek studio one-shots and loops (Doum1–3, Tek1–3, Slap1–2, Loop_Stereo1–6), Freesound 413777–413807"
+url = "https://freesound.org/people/pjcohen/sounds/413807/"
+recording_terms = "CC BY 4.0"
+relation = "Measurement/calibration of dohola_dum, dohola_tak, dohola_slap; no waveform is bundled"
+sha256 = [
+    "413807_Doumbek_Doum1:76fa3dc0746529961435cf43622382a010bd2542ec212b306e6b3111adf0de1c",
+    "413806_Doumbek_Doum2:3fac6bd43785dfbc10cb43d49386a00713448d4c5f973a587586db556dec765c",
+    "413805_Doumbek_Doum3:2cea4b10c906a4d2ca23ca84a8da52af1287dc2a2036468efd6f1cf318b5f57b",
+    "413786_Doumbek_Loop_Stereo1:3cf41d86dd0247a53eebc54c6120f169c7c6e8c6402b31b14f9302d5fee70c1c",
+    "413801_Doumbek_Loop_Stereo2:af06c2614ae7a5397a0ae2d9d5eb946a89898b6a24176c45a30d9890e2120f8e",
+    "413802_Doumbek_Loop_Stereo3:6335e9c3f423141e88b3ef4699c88eb32787b3d7764b0b645cf41a8157addbef",
+    "413799_Doumbek_Loop_Stereo4:eae86737b387d866f37e4ec521e21a56f4ebeca68bec707527d096c732758adc",
+    "413800_Doumbek_Loop_Stereo5:785e4715e95dea5df9ae0c819dc5e241455ef8d7b8bee9c71c90800eac36d148",
+    "413803_Doumbek_Loop_Stereo6:c519794f3f9bc1745749ffb9a273eaefe4e03d893ee7f60f37f0d4d5f3ae5161",
+    "413777_Doumbek_Tek1:a409363c9bfa1ea1122507dc9f049fa0b7f76ce6b9e697dc512a19031ec5a3dc",
+    "413780_Doumbek_Tek2:e357c324bd0c6a2e8b115934d0932791a4d8ece87d4ebb802302fc188382158d",
+    "413779_Doumbek_Tek3:4552771a7239372729c090059f39b6feea8e163011ff975b838f6b29bd2e8de0",
+    "413781_Doumbek_Slap1:4fe69a45acf54e0649504384a5978474c9eec3279e6074e170ddd1313f548e84",
+    "413784_Doumbek_Slap2:083561faace0c0b19db0728de106bcaa233e39973f7ab1a82c44677bf8fb850b",
+]
+
+[[sets.sources]]
+creator = "Wikimedia Commons contributors"
+title = "Audio_Zill_small_1.mp3, Audio_Zill_small_2.mp3, Audio_Zill_big_1.mp3"
+url = "https://commons.wikimedia.org/wiki/File:Audio_Zill_small_1.mp3"
+recording_terms = "CC0 1.0"
+relation = "Measurement/calibration of sagat_ring and sagat_choke; no waveform is bundled"
+sha256 = [
+    "Audio_Zill_small_1.mp3:6f602e4b28788c5cb43f49b596c6a897ceb2fb4567a7094967d4a6e107267146",
+    "Audio_Zill_small_2.mp3:5ba8f0158a9bf62b9d6f95c98f9ca567e0a1ba0ab005067de25436cbdc3967e7",
+    "Audio_Zill_big_1.mp3:e4bdfe006ad81afd516690ac5fcf588f68b7a202524b3c5759829d2b0262feb3",
+]
+
+[[sets.sources]]
+creator = "pjcohen"
+title = "Zyl_Finger_Cymbals_Mute.wav and Zyl_Finger_Cymbals_Open.wav, Freesound 414478 and 414476"
+url = "https://freesound.org/people/pjcohen/sounds/414478/"
+recording_terms = "CC BY 4.0"
+relation = "Measurement/calibration of sagat_choke (and sagat_ring fallback); no waveform is bundled"
+sha256 = [
+    "414478_Zyl_Finger_Cymbals_Mute.wav.mp3:f9833766a99860f4bdce822f1fd5c5155d0d179fdbfab93231452885584dfd3f",
+    "414476_Zyl_Finger_Cymbals_Open.wav.mp3:5f9461e80df289b685b103d61aa3423608dd274048b1e5d92f23de353d419eea",
+]
+
+[[sets]]
 name = "Maraca and cabasa"
 files = [
     "shaker/maraca.toml",

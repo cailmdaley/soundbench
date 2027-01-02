@@ -1,0 +1,11 @@
+inherits = "cairo"
+
+# Nubian tar (frame drum) solo track setting: slightly warmer output headroom and tighter roll focus.
+[engine]
+output_gain = 0.11467
+
+[keys.36]
+gain_db = 0.5
+
+[keys.37]
+gain_db = -2.0

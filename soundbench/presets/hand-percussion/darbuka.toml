@@ -1,0 +1,11 @@
+inherits = "cairo"
+
+# Egyptian darbuka solo track setting: forward rim/slap articulation and crisp finger roll.
+[engine]
+output_gain = 0.11467
+
+[keys.49]
+gain_db = -1.8
+
+[keys.51]
+gain_db = -1.0

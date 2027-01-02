@@ -8,6 +8,7 @@ are passive reduced coupling, not a geometrically nonlinear thin-plate PDE.
 from __future__ import annotations
 
 import copy
+from functools import lru_cache
 import math
 from pathlib import Path
 
@@ -89,6 +90,7 @@ def drum_modes(b, radius=.15):
     return tambori_modes({"body": body}, radius)
 
 
+@lru_cache(maxsize=8)
 def band_masks(n, sr=48000):
     """Centers and amplitude masks of half-octave bands over an n-point transform."""
     hz = 88.4*2.0**(np.arange(16)/BANDS_PER_OCTAVE)
@@ -98,25 +100,41 @@ def band_masks(n, sr=48000):
 
 
 def measured_stroke(m, strength, n, sr, rng, tune=1.0):
-    """A stroke on a drum measured by `drum_fit.py`; `strength` 1 is its hardest recorded stroke.
+    """A stroke on a drum or cymbal measured by `drum_fit.py` / `hand_percussion_jax_fit.py`.
 
-    The head's modes start sharp by up to `bend_cents` and settle as the
-    lowest mode loses energy; noise in half-octave bands is the stick, the
-    batter head's dense high modes and, on a snare, the wires. `tune` scales
-    every mode, as tightening the head does.
+    `strength` 1 is its hardest recorded stroke. The head's modes start sharp by
+    up to `bend_cents` and settle as tension relaxes; optional `modes_bend_w`
+    tapers tension pitch-drop across stiff upper or rigid-shell modes (inspired
+    by Anomaly `blood-sound`, MIT), `bend_ms` sets an explicit relaxation time,
+    `attack_ms` shapes contact onset speed, and `bloom_depth`/`bloom_ms` model
+    upper-mode nonlinear swell on curved metal plates or resonant bodies. Noise
+    in half-octave bands up to 16 kHz captures contact snap, skin slaps and
+    dense high modes. `tune` scales every mode.
     """
     s = 20*math.log10(max(strength, 1e-4))
     t = np.arange(n)/sr
-    f, t60 = np.asarray(m["modes_hz"])*tune, np.asarray(m["modes_t60"])
-    fall = 2*math.log(1000)/t60[np.argmin(f)]
+    f, t60 = np.asarray(m["modes_hz"], float)*tune, np.asarray(m["modes_t60"], float)
+    bend_ms = m.get("bend_ms")
+    fall = 1e3/float(bend_ms) if bend_ms is not None else 2*math.log(1000)/t60[np.argmin(f)]
     bend = (2**(m["bend_cents"]/1200)-1)*min(strength, 1.5)**2
-    warp = t + bend*(1-np.exp(-fall*t))/fall
-    db = np.asarray(m["modes_db"])+np.asarray(m["modes_growth"])*s+rng.normal(0, m["scatter_db"], len(f))
+    warp_delta = bend*(1-np.exp(-fall*t))/fall
+    bend_w = np.asarray(m["modes_bend_w"], float) if "modes_bend_w" in m else None
+    bloom_depth = float(m.get("bloom_depth", 0.0))
+    bloom_ms = max(float(m.get("bloom_ms", 18.0)), 0.5)
+    bloom_env = (1.0 - bloom_depth*np.exp(-1e3*t/bloom_ms)) if bloom_depth > 0.0 else None
+    db = np.asarray(m["modes_db"], float)+np.asarray(m["modes_growth"], float)*s+rng.normal(0, m["scatter_db"], len(f))
     y = np.zeros(n)
-    for hz, ring, a, phase in zip(f, t60, 10**(db/20), m["modes_phase"]):
+    for idx, (hz, ring, a, phase) in enumerate(zip(f, t60, 10**(db/20), m["modes_phase"])):
+        if hz >= 0.48*sr:
+            continue
         k = min(n, math.ceil(1.6*ring*sr))
-        y[:k] += a*np.exp(-math.log(1000)/ring*t[:k])*np.cos(2*np.pi*hz*warp[:k]+phase)
-    y[:min(n, 96)] *= np.arange(min(n, 96))/96
+        phase_t = t[:k] + (bend_w[idx]*warp_delta[:k] if bend_w is not None else warp_delta[:k])
+        env = a*np.exp(-math.log(1000)/ring*t[:k])
+        if bloom_env is not None and idx > 0:
+            env = env*bloom_env[:k]
+        y[:k] += env*np.cos(2*np.pi*hz*phase_t+phase)
+    atk = max(1, round(float(m.get("attack_ms", 2.0))*sr/1000.0))
+    y[:min(n, atk)] *= np.arange(min(n, atk))/atk
     size = min(n, sr)
     _, masks = band_masks(size, sr)
     noise = np.fft.rfft(rng.normal(size=size))

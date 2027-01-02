@@ -51,8 +51,17 @@ def gestures(midi, index):
     return rows, pedal
 
 
+def _model_options(model, settings):
+    """Look up `[<model>_model]` using underscore convention, falling back to hyphenated key."""
+    key = f"{model.replace('-', '_')}_model"
+    alt = f"{model}_model"
+    if alt != key and key in settings and alt in settings:
+        raise ValueError(f"specify {key} only, not both {key} and {alt}")
+    return settings[key] if key in settings else settings.get(alt, {})
+
+
 def selected_config(model, settings):
-    options = settings.get(f"{model}_model", {})
+    options = _model_options(model, settings)
     allowed = {"preset", "output_gain", "seed"} | ({"clappers", "timing_ms"} if model == "handclaps" else set())
     if set(options)-allowed:
         raise ValueError(f"unknown {model}_model option")
@@ -96,7 +105,7 @@ def main():
         write_wav(Path(job["output"]), audio, c["engine"]["sample_rate"])
         index = str(job["index"])
         stems[index] = dict(engine="model", model=model, parameters=preset_label(path),
-                            parameters_sha256=digest, overrides=settings.get(f"{model}_model", {}))
+                            parameters_sha256=digest, overrides=_model_options(model, settings))
         played[index], peaks[index] = rows, peak
     metrics = dict(stems=stems, gestures=played, peaks=peaks, render_seconds=time.perf_counter()-start)
     args.manifest.with_suffix(".metrics.json").write_text(json.dumps(metrics, indent=2)+"\n")
