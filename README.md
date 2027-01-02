@@ -47,6 +47,11 @@ The library includes banjo, guitar, piano, upright/electric bass, fiddle, mandol
 Each row of [the instrument table](docs/instruments.md) gives a probe command; the playing sheets under `references/` document each instrument's range, controls and gestures.
 
 ```sh
+uv run soundbench instruments
+uv run soundbench audition banjo --preset steel --out build/banjo.wav --sheet build/banjo.png
+uv run soundbench play banjo --pitch 60 --out build/banjo.wav --report --sheet build/banjo.png
+uv run soundbench report build/banjo.wav --sheet build/banjo.png --json build/banjo.json
+uv run soundbench ab build/ref.wav build/cand.wav --sheet build/ab.png --match-out build/matched
 uv run soundbench spectrum build/banjo.wav --out build/banjo.png
 uv run soundbench listen --help
 uv run soundbench compare --help

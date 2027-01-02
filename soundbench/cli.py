@@ -19,9 +19,16 @@ def main(argv=None):
     play.add_argument("--settings", type=Path, help="Instrument/articulation TOML settings")
     play.add_argument("--out", type=Path, required=True)
     play.add_argument("--pitch", type=int, default=60, help="Probe pitch when no input is supplied")
+    play.add_argument("--report", action="store_true", help="Print a QA report for the rendered audio")
+    play.add_argument("--sheet", type=Path, help="Write a 1440x900 visual diagnostic PNG sheet")
+    play.add_argument("--json", dest="json_out", type=Path, help="Write structured QA JSON to a file")
     listing = commands.add_parser("presets", help="List an instrument's bundled presets")
     listing.add_argument("instrument", choices=sorted(RENDERERS))
-    for name, description in [("spectrum", "A-weighted spectrogram"), ("listen", "Audio diagnostics"),
+    for name, description in [("report", "Render QA report and visual diagnostic sheet"),
+                              ("ab", "Loudness-matched A/B comparison and null check"),
+                              ("instruments", "List registered instruments, presets, and compasses"),
+                              ("audition", "Render a diagnostic phrase with QA report and sheet"),
+                              ("spectrum", "A-weighted spectrogram"), ("listen", "Audio diagnostics"),
                               ("tempo", "MIDI tempo curve"), ("compare", "Compare audio and a reference"),
                               ("fit-banjo", "Fit a physical banjo to recording notes"),
                               ("fit-bars", "Fit a glockenspiel or celesta to recording notes")]:
@@ -30,6 +37,18 @@ def main(argv=None):
     if args.command == "presets":
         print("\n".join(presets(args.instrument)))
         return 0
+    if args.command == "report":
+        from .qa import main_report
+        return main_report(remaining)
+    if args.command == "ab":
+        from .qa import main_ab
+        return main_ab(remaining)
+    if args.command == "instruments":
+        from .catalog import main_instruments
+        return main_instruments(remaining)
+    if args.command == "audition":
+        from .catalog import main_audition
+        return main_audition(remaining)
     if args.command != "play":
         module_name = {"spectrum": "spectrogram", "listen": "listen", "tempo": "tempo_curve", "compare": "compare_instrument",
                        "fit-banjo": "models.banjo_fit.fit", "fit-bars": "models.bars_fit"}[args.command]
@@ -50,4 +69,14 @@ def main(argv=None):
     args.out.parent.mkdir(parents=True, exist_ok=True)
     sf.write(args.out, audio, sr, subtype="FLOAT")
     print(f"{args.out}: {len(audio)/sr:.2f} s, {sr} Hz, {audio.shape[1]} channel(s)")
+    if args.report or args.sheet or args.json_out:
+        from .qa import report as run_report
+        title = f"{args.instrument}" + (f" ({args.preset})" if args.preset else "") + f" — {args.out.name}"
+        rep = run_report(audio, sample_rate=sr, title=title, sheet=args.sheet, json_out=args.json_out)
+        if args.report or args.sheet:
+            print(rep.to_table())
     return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
