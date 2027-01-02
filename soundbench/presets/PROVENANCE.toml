@@ -980,27 +980,20 @@ sha256 = [
 ]
 
 [[sets.sources]]
-creator = "Wikimedia Commons contributors"
-title = "Audio_Zill_small_1.mp3, Audio_Zill_small_2.mp3, Audio_Zill_big_1.mp3"
-url = "https://commons.wikimedia.org/wiki/File:Audio_Zill_small_1.mp3"
-recording_terms = "CC0 1.0"
-relation = "Measurement/calibration of sagat_ring and sagat_choke; no waveform is bundled"
-sha256 = [
-    "Audio_Zill_small_1.mp3:6f602e4b28788c5cb43f49b596c6a897ceb2fb4567a7094967d4a6e107267146",
-    "Audio_Zill_small_2.mp3:5ba8f0158a9bf62b9d6f95c98f9ca567e0a1ba0ab005067de25436cbdc3967e7",
-    "Audio_Zill_big_1.mp3:e4bdfe006ad81afd516690ac5fcf588f68b7a202524b3c5759829d2b0262feb3",
-]
+creator = "peter_fedak"
+title = "finger cymbals, Freesound 626655"
+url = "https://freesound.org/people/peter_fedak/sounds/626655/"
+recording_terms = "CC BY 4.0"
+relation = "Measurement/calibration of sagat_ring (five strikes of one pair; two more held out); no waveform is bundled"
+sha256 = ["fs_626655_peter_fedak_finger_cymbals.mp3:a5462ed095dead9556136cf2fa64161329378e026288e0c7653c842d04f8e09a"]
 
 [[sets.sources]]
 creator = "pjcohen"
-title = "Zyl_Finger_Cymbals_Mute.wav and Zyl_Finger_Cymbals_Open.wav, Freesound 414478 and 414476"
+title = "Zyl_Finger_Cymbals_Mute.wav, Freesound 414478"
 url = "https://freesound.org/people/pjcohen/sounds/414478/"
 recording_terms = "CC BY 4.0"
-relation = "Measurement/calibration of sagat_choke (and sagat_ring fallback); no waveform is bundled"
-sha256 = [
-    "414478_Zyl_Finger_Cymbals_Mute.wav.mp3:f9833766a99860f4bdce822f1fd5c5155d0d179fdbfab93231452885584dfd3f",
-    "414476_Zyl_Finger_Cymbals_Open.wav.mp3:5f9461e80df289b685b103d61aa3423608dd274048b1e5d92f23de353d419eea",
-]
+relation = "Measurement/calibration of sagat_choke (one strike, none held out); no waveform is bundled"
+sha256 = ["414478_Zyl_Finger_Cymbals_Mute.wav.mp3:f9833766a99860f4bdce822f1fd5c5155d0d179fdbfab93231452885584dfd3f"]
 
 [[sets]]
 name = "Maraca and cabasa"

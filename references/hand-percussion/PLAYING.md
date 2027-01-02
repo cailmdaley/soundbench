@@ -59,5 +59,5 @@ Keys 39 (`tar_roll`) and 52 (`darbuka_roll`) sustain alternating finger rolls fo
 | 51 | `darbuka_slap` | `darbuka` | Darbuka sharp muted sak slap (11 ms choke) |
 | 52 | `darbuka_roll` | `darbuka` | Held rapid alternating finger roll (`darbuka_tak` / `darbuka_ka`) |
 | 53 | `darbuka_pop` | `darbuka` | Darbuka short closed pop |
-| 54 | `sagat_ring` | `sagat` | Egyptian cast-brass finger cymbals, open shimmering ring |
+| 54 | `sagat_ring` | `sagat` | Egyptian cast-brass finger cymbals, an unequal pair that beats; rings while the note is held, fingers close at note-off |
 | 55 | `sagat_choke` | `sagat` | Cast-brass finger cymbals struck and damped together (9 ms choke) |
