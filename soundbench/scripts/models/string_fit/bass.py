@@ -15,7 +15,6 @@ import argparse
 import math
 from pathlib import Path
 import re
-import numpy as np
 from soundbench.scripts.models import electric_bass as eb
 from soundbench.scripts.paths import preset_path
 from soundbench.scripts.models.string_fit import fit

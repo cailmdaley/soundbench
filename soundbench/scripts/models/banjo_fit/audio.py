@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 import numpy as np
 import soundfile as sf
-from scipy.signal import resample_poly, find_peaks, welch
+from scipy.signal import resample_poly, welch
 import subprocess
 from math import gcd
 

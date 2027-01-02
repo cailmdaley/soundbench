@@ -4,10 +4,9 @@
 # dependencies = ["numpy", "scipy", "numba", "soundfile"]
 # ///
 """Numerical inspection of the fiddle junction's tuning and periodic motion."""
-import sys
 from pathlib import Path
 import numpy as np
-from scipy.signal import periodogram, find_peaks
+from scipy.signal import periodogram
 from soundbench.scripts.models.fiddle import load_config, render
 
 

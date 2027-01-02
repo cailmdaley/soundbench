@@ -30,7 +30,7 @@ from scipy.linalg import eigvals, svd
 from scipy.optimize import least_squares, nnls
 from scipy.signal import resample_poly
 
-from soundbench.scripts.models.drums import BANDS_PER_OCTAVE, band_masks, measured_stroke
+from soundbench.scripts.models.drums import band_masks, measured_stroke
 
 SR = 48000
 LOW_SR = 3000

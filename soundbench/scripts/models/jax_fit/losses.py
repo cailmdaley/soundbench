@@ -10,7 +10,6 @@ waveguide/modal instruments (`banjo`, `electric_guitar`, `bars`, `shaken`):
 """
 from __future__ import annotations
 
-import jax
 import jax.numpy as jnp
 import numpy as np
 

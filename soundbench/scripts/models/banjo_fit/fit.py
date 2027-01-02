@@ -6,7 +6,6 @@
 """Fit isolated notes jointly or independently and generate an evidence report."""
 from __future__ import annotations
 import argparse
-import copy
 import json
 import hashlib
 from importlib.metadata import version

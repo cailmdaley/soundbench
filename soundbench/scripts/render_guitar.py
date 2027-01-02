@@ -145,61 +145,43 @@ def schedule_guitar(
                 fret = int(round(min(q["pitch"] for q in chord) - low_open))
             if not 0 <= fret <= config["strings"]["max_fret"]:
                 raise ValueError(f"barre fret {fret} outside 0..{config['strings']['max_fret']}")
-            pitches_barre = [config["strings"]["open_midi"][s - 1] + fret for s in target_strings]
+            end_s = max(q["end"] for q in chord)
             for q in chord:
                 q["handled"] = True
-            end_s = max(q["end"] for q in chord)
-            generated = strum_fn(
-                t, max(0.02, end_s - t), pitches_barre, config, r["velocity"],
-                art.get("direction", "down"), float(art["speed_ms"]) if "speed_ms" in art else None,
-                target_strings, float(art.get("accent", 1.0)),
-                True if kind == "chuck" else float(art["mute"]) if "mute" in art else False,
-                int(art.get("fingers", 3 if kind == "rasgueado" else 1)),
-                100000000 + r["token"] * 32, r["owner"], hardness,
-                let_ring=options[r["index"]].get("let_ring", True),
-                tempo_bpm=tempo_bpm, reach=art.get("reach"),
-            )
-            if kind != "chuck":
-                starts = {int(ev[10]): int(ev[0]) for ev in generated if ev[1] == 0}
-                for ev in generated:
-                    if ev[1] == 1:
-                        ev[0] = max(round(end_s * SR), starts[int(ev[10])] + 1)
-            events += generated
-            for s_num, p_val in zip(target_strings, pitches_barre):
-                struck = [ev for ev in generated if ev[1] == 0 and ev[2] == s_num - 1]
-                if struck:
-                    tok = int(max(struck, key=lambda ev: ev[0])[10])
-                    rec = dict(index=r["index"], owner=r["owner"], time=t, end=end_s, pitch=p_val, string=s_num, token=tok)
-                    current[s_num - 1] = rec
-                    damp_history.append(rec)
-                    assignment.append(dict(track=names[r["index"]], time_s=t, off_time_s=end_s, pitch=p_val, string=s_num, kind=kind, token=tok))
-            continue
-
-        used = set()
-        for q in sorted(chord, key=lambda q: -q["pitch"]):
-            sounding = [s in used or (old is not None and old["end"] > t) for s, old in enumerate(current)]
-            started = [old["time"] if old else -math.inf for old in current]
-            s = assign_fn(q["pitch"], config, q["explicit"], sounding, started)
-            if s in used:
-                raise ValueError("chord cannot fit distinct strings; split/pin voices")
-            if kind in ("hammer", "pull"):
-                if q["explicit"] is None:
-                    raise ValueError("hammer/pull needs an explicit string or pinned track")
-                old = current[s]
-                if old is None or old["index"] != q["index"] or old["end"] < t - 0.001 or ((q["pitch"] > old["pitch"]) != (kind == "hammer")) or q["pitch"] == old["pitch"]:
-                    raise ValueError("hammer/pull needs a held source on the same track/string and correct pitch direction")
-            q["string"] = s + 1
-            used.add(s)
-            q["previous"] = current[s]
-            current[s] = q
-            q["handled"] = True
+            entries = [
+                dict(index=r["index"], owner=r["owner"], time=t, end=end_s,
+                     pitch=config["strings"]["open_midi"][s - 1] + fret, string=s, previous=current[s - 1])
+                for s in target_strings
+            ]
+            for e in entries:
+                current[e["string"] - 1] = e
+        else:
+            used = set()
+            for q in sorted(chord, key=lambda q: -q["pitch"]):
+                sounding = [s in used or (old is not None and old["end"] > t) for s, old in enumerate(current)]
+                started = [old["time"] if old else -math.inf for old in current]
+                s = assign_fn(q["pitch"], config, q["explicit"], sounding, started)
+                if s in used:
+                    raise ValueError("chord cannot fit distinct strings; split/pin voices")
+                if kind in ("hammer", "pull"):
+                    if q["explicit"] is None:
+                        raise ValueError("hammer/pull needs an explicit string or pinned track")
+                    old = current[s]
+                    if old is None or old["index"] != q["index"] or old["end"] < t - 0.001 or ((q["pitch"] > old["pitch"]) != (kind == "hammer")) or q["pitch"] == old["pitch"]:
+                        raise ValueError("hammer/pull needs a held source on the same track/string and correct pitch direction")
+                q["string"] = s + 1
+                used.add(s)
+                q["previous"] = current[s]
+                current[s] = q
+                q["handled"] = True
+            entries = chord
         if strumming:
             # Reserve a separate token range for sweep repeats; stale MIDI offs cannot damp them.
             generated = strum_fn(
-                t, max(0.02, max(q["end"] for q in chord) - t),
-                [q["pitch"] for q in chord], config, r["velocity"],
+                t, max(0.02, max(q["end"] for q in entries) - t),
+                [q["pitch"] for q in entries], config, r["velocity"],
                 art.get("direction", "down"), float(art["speed_ms"]) if "speed_ms" in art else None,
-                [q["string"] for q in chord], float(art.get("accent", 1.0)),
+                [q["string"] for q in entries], float(art.get("accent", 1.0)),
                 True if kind == "chuck" else float(art["mute"]) if "mute" in art else False,
                 int(art.get("fingers", 3 if kind == "rasgueado" else 1)),
                 100000000 + r["token"] * 32, r["owner"], hardness,
@@ -208,13 +190,13 @@ def schedule_guitar(
             )
             if kind != "chuck":
                 # Stroke offsets change attacks, not the authored sustain boundary.
-                ends = {q["string"] - 1: round(q["end"] * SR) for q in chord}
+                ends = {q["string"] - 1: round(q["end"] * SR) for q in entries}
                 starts = {int(ev[10]): int(ev[0]) for ev in generated if ev[1] == 0}
                 for ev in generated:
                     if ev[1] == 1:
                         ev[0] = max(ends[int(ev[2])], starts[int(ev[10])] + 1)
             events += generated
-            for q in chord:
+            for q in entries:
                 struck = [ev for ev in generated if ev[1] == 0 and ev[2] == q["string"] - 1]
                 if not struck:
                     q["silent"] = True

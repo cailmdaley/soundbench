@@ -8,7 +8,6 @@ import copy
 import json
 import time
 import numpy as np
-from scipy.signal import find_peaks
 from soundbench.scripts.models.skinpipe import render, load_config, frequency
 from soundbench.scripts.winds_diagnose import pitch
 

@@ -6,7 +6,6 @@
 """Fit and validate the banjo with explicit held-out source performances."""
 from __future__ import annotations
 import argparse
-import copy
 import hashlib
 import json
 import os

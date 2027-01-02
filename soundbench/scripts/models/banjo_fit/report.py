@@ -1,9 +1,7 @@
 """Diagnostic figures, auditable metrics and a contractive waveguide export."""
 import json
 import hashlib
-from pathlib import Path
 import copy
-import math
 import numpy as np
 import jax.numpy as jnp
 import matplotlib

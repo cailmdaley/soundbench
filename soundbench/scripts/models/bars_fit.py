@@ -30,7 +30,6 @@ from scipy.signal import find_peaks, resample_poly, stft
 from scipy.signal.windows import blackmanharris
 
 from soundbench.scripts.models import bars
-from soundbench.scripts.paths import preset_path
 
 SR = 48000
 
