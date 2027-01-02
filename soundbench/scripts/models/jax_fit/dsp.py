@@ -14,11 +14,17 @@ bowed strings):
 from __future__ import annotations
 
 import math
-import jax
 import jax.numpy as jnp
 import numpy as np
 
 SR = 48000
+
+
+def inv_sigmoid(val, lo, hi):
+    """Inverse sigmoid mapping a bounded physical value into unconstrained latent space."""
+    frac = np.clip((np.asarray(val, dtype=float) - np.asarray(lo, dtype=float)) / (np.asarray(hi, dtype=float) - np.asarray(lo, dtype=float)), 1e-4, 1.0 - 1e-4)
+    out = np.log(frac / (1.0 - frac))
+    return float(out) if np.ndim(val) == 0 and np.ndim(lo) == 0 and np.ndim(hi) == 0 else out
 
 
 # ---------------------------------------------------------------------------
@@ -97,6 +103,34 @@ def butter1_lp_response(z, fc, sr=48000.0):
     c = k / (jnp.asarray(1.0, dtype) + k)
     a1 = (k - jnp.asarray(1.0, dtype)) / (jnp.asarray(1.0, dtype) + k)
     return c * (1.0 + z) / (1.0 + a1 * z)
+
+
+def butter2_lp_response(z, fc, sr=48000.0):
+    """Exact bilinear 2nd-order Butterworth low-pass transfer function H(z)."""
+    k = jnp.tan(jnp.pi * fc / sr)
+    k2 = k * k
+    sq2 = math.sqrt(2.0)
+    a0 = 1.0 + sq2 * k + k2
+    a1 = 2.0 * (k2 - 1.0)
+    a2 = 1.0 - sq2 * k + k2
+    return (k2 * (1.0 + 2.0 * z + z * z)) / (a0 + a1 * z + a2 * z * z)
+
+
+def butter2_hp_response(z, fc, sr=48000.0):
+    """Exact bilinear 2nd-order Butterworth high-pass transfer function H(z)."""
+    k = jnp.tan(jnp.pi * fc / sr)
+    k2 = k * k
+    sq2 = math.sqrt(2.0)
+    a0 = 1.0 + sq2 * k + k2
+    a1 = 2.0 * (k2 - 1.0)
+    a2 = 1.0 - sq2 * k + k2
+    return (1.0 - 2.0 * z + z * z) / (a0 + a1 * z + a2 * z * z)
+
+
+def rlc_lowpass_response_jax(z, fc, q, sr=48000.0):
+    """Exact bilinear 2nd-order RLC low-pass frequency response."""
+    b, a = biquad_lowpass_jax(fc, q, sr)
+    return (b[0] + b[1] * z + b[2] * z * z) / (a[0] + a[1] * z + a[2] * z * z)
 
 
 def butter3_lp_response(z, fc, sr=48000.0):
@@ -205,6 +239,54 @@ def residual_bloom_noise_jax(white_noise, envelope, freqs, *, center_hz=5500.0, 
     colored = apply_freq_response(white_noise, H_bp, nfft)
     colored = colored / (jnp.sqrt(jnp.mean(colored * colored, axis=-1, keepdims=True)) + 1e-8)
     return gain * colored * envelope
+
+
+def decay_rate_jax(frequency, rates, knots, min_rate, multiplier=1.0):
+    """Log-frequency interpolated waveguide decay rate with a lower tail floor."""
+    interp = jnp.interp(jnp.log(jnp.maximum(frequency, 1.0)), jnp.log(jnp.asarray(knots)), rates)
+    return jnp.maximum(interp * multiplier, min_rate)
+
+
+def fir_loss_jax(rates, f0, knots, min_rate, sr=48000.0):
+    """Differentiable 65-tap minimum-phase FIR matching string_loss.design_loss."""
+    grid = jnp.linspace(0.0, sr / 2.0, 257)
+    target = jnp.exp(-2.0 * decay_rate_jax(grid, rates, knots, min_rate) / f0)
+    spectrum = target * jnp.exp(-2j * jnp.pi * grid * 64.0 / sr)
+    linear = jnp.fft.irfft(spectrum, 512)[:129] * jnp.hamming(129)
+    spec = jnp.fft.fft(linear, 32768)
+    mag = jnp.sqrt(spec.real ** 2 + spec.imag ** 2 + 1e-18)
+    log_m = 0.5 * jnp.log(mag + 1e-7 * jnp.min(mag))
+    cep = jnp.fft.ifft(log_m).real
+    causal = jnp.concatenate((jnp.ones(1), jnp.full(16383, 2.0), jnp.ones(1), jnp.zeros(16383)))
+    h = jnp.fft.ifft(jnp.exp(jnp.fft.fft(cep * causal))).real[:65]
+    spec_h = jnp.fft.fft(h, 32768)
+    resp = jnp.sqrt(spec_h.real ** 2 + spec_h.imag ** 2 + 1e-18)
+    bound = jnp.max(resp) + jnp.pi / 32768.0 * jnp.sum(jnp.arange(65) * jnp.abs(h))
+    return h * jnp.minimum(1.0, (1.0 - 1e-7) / bound)
+
+
+def discrete_loop_jax(f, pitch, rates, dispersion, knots, min_rate, stages=None, sr=48000.0):
+    """Exact FIR, optional allpass dispersion cascade, and fundamental-compensated Thiran loop."""
+    low = jnp.floor(pitch)
+    frac = pitch - low
+    h = (
+        (1.0 - frac) * fir_loss_jax(rates, 440.0 * 2.0 ** ((low - 69.0) / 12.0), knots, min_rate, sr)
+        + frac * fir_loss_jax(rates, 440.0 * 2.0 ** ((low + 1.0 - 69.0) / 12.0), knots, min_rate, sr)
+    )
+    f0 = 440.0 * 2.0 ** ((pitch - 69.0) / 12.0)
+    w0 = 2.0 * jnp.pi * f0 / sr
+    phase = -jnp.angle(jnp.sum(h * jnp.exp(-1j * w0 * jnp.arange(65))))
+    ds = jnp.array([dispersion]) if stages is None else jnp.concatenate((jnp.array([dispersion]), stages))
+    phase = phase + jnp.sum(2.0 * jnp.arctan((1.0 - ds) / (1.0 + ds) * jnp.tan(w0 / 2.0)))
+    delay = sr / f0 - phase / w0
+    integer = jnp.floor(delay - 0.5)
+    t, u = jnp.tan(w0 / 2.0), jnp.tan(w0 * (delay - integer) / 2.0)
+    a = (t - u) / (t + u)
+    z = jnp.exp(-2j * jnp.pi * f / sr)
+    loop = (z ** integer) * (a + z) / (1.0 + a * z) * jnp.fft.rfft(h, (len(f) - 1) * 2)
+    for d in ds:
+        loop = loop * (d + z) / (1.0 + d * z)
+    return loop
 
 
 def extract_causal_ir(response_fn, params, n_taps=4096, sr=48000.0):

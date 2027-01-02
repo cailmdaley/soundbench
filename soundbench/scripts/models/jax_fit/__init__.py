@@ -14,14 +14,21 @@ from soundbench.scripts.models.jax_fit.dsp import (
     biquad_lowpass_jax,
     butter1_hp_response,
     butter1_lp_response,
+    butter2_hp_response,
+    butter2_lp_response,
     butter3_lp_response,
+    decay_rate_jax,
+    discrete_loop_jax,
     extract_causal_ir,
+    fir_loss_jax,
+    inv_sigmoid,
     minimum_phase_spectrum_jax,
     modal_bank_response_jax,
     peaking_eq_response,
     phase_delay_jax,
     read_pow2,
     residual_bloom_noise_jax,
+    rlc_lowpass_response_jax,
     wooden_corpus_response_jax,
 )
 from soundbench.scripts.models.jax_fit.losses import (
@@ -59,7 +66,9 @@ from soundbench.scripts.models.jax_fit.report import (
 __all__ = [
     # dsp
     "read_pow2", "biquad_lowpass_jax", "bell_coeffs_jax", "phase_delay_jax",
-    "butter1_hp_response", "butter1_lp_response", "butter3_lp_response",
+    "butter1_hp_response", "butter1_lp_response", "butter2_hp_response", "butter2_lp_response",
+    "butter3_lp_response", "rlc_lowpass_response_jax", "decay_rate_jax", "fir_loss_jax",
+    "discrete_loop_jax", "inv_sigmoid",
     "peaking_eq_response", "apply_freq_response", "minimum_phase_spectrum_jax",
     "modal_bank_response_jax", "wooden_corpus_response_jax", "residual_bloom_noise_jax",
     "extract_causal_ir", "WIND_GESTURE_KEYS", "WIND_GESTURE_BOUNDS",

@@ -10,8 +10,8 @@ import math
 import numpy as np
 import jax
 import jax.numpy as jnp
-from scipy.signal import freqz
 from soundbench.scripts.models.banjo import _coefficients, modal_coefficients
+from soundbench.scripts.models.jax_fit.dsp import decay_rate_jax, discrete_loop_jax, fir_loss_jax
 
 # Narrow waveguide/body poles need double precision for engine parity.
 jax.config.update('jax_enable_x64', True)
@@ -165,8 +165,7 @@ def reseed_bounded_latents(p, base, margin=.25):
 
 def decay_rate(frequency, rates, multiplier=1.):
     """Monotone loop decay, with the FFT tail floor for either polarization."""
-    interpolated = jnp.interp(jnp.log(jnp.maximum(frequency, 1)), jnp.log(jnp.array(KNOTS)), rates)
-    return jnp.maximum(interpolated*multiplier, MIN_RATE)
+    return decay_rate_jax(frequency, rates, KNOTS, MIN_RATE, multiplier)
 
 
 def body_response(f, q, config):
@@ -185,41 +184,12 @@ def body_response(f, q, config):
 
 def fir_loss(rates, f0):
     """Differentiable homomorphic minimum-phase FIR, matching string_loss.design_loss."""
-    grid = jnp.linspace(0., 24000., 257)
-    target = jnp.exp(-2*decay_rate(grid, rates)/f0)
-    spectrum = target*jnp.exp(-2j*jnp.pi*grid*64/SR)
-    linear = jnp.fft.irfft(spectrum, 512)[:129]*jnp.hamming(129)
-    spectrum = jnp.fft.fft(linear, 32768)
-    magnitude = jnp.sqrt(spectrum.real**2+spectrum.imag**2+1e-18)
-    log = .5*jnp.log(magnitude+1e-7*jnp.min(magnitude))
-    cepstrum = jnp.fft.ifft(log).real
-    causal = jnp.concatenate((jnp.ones(1), jnp.full(16383, 2.), jnp.ones(1), jnp.zeros(16383)))
-    h = jnp.fft.ifft(jnp.exp(jnp.fft.fft(cepstrum*causal))).real[:65]
-    spectrum = jnp.fft.fft(h, 32768)
-    response = jnp.sqrt(spectrum.real**2+spectrum.imag**2+1e-18)
-    bound = jnp.max(response)+jnp.pi/32768*jnp.sum(jnp.arange(65)*jnp.abs(h))
-    return h*jnp.minimum(1., (1-1e-7)/bound)
+    return fir_loss_jax(rates, f0, KNOTS, MIN_RATE, SR)
 
 
 def discrete_loop(f, pitch, rates, dispersion, stages):
     """Exact FIR, dispersion cascade and fundamental-compensated Thiran loop."""
-    low = jnp.floor(pitch)
-    fraction = pitch-low
-    h = (1-fraction)*fir_loss(rates, 440*2**((low-69)/12)) + fraction*fir_loss(rates, 440*2**((low+1-69)/12))
-    f0 = 440*2**((pitch-69)/12)
-    w0 = 2*jnp.pi*f0/SR
-    phase = -jnp.angle(jnp.sum(h*jnp.exp(-1j*w0*jnp.arange(65))))
-    ds = jnp.concatenate((jnp.array([dispersion]), stages))
-    phase += jnp.sum(2*jnp.arctan((1-ds)/(1+ds)*jnp.tan(w0/2)))
-    delay = SR/f0-phase/w0
-    integer = jnp.floor(delay-.5)
-    t, u = jnp.tan(w0/2), jnp.tan(w0*(delay-integer)/2)
-    a = (t-u)/(t+u)
-    z = jnp.exp(-2j*jnp.pi*f/SR)
-    loop = z**integer*(a+z)/(1+a*z)*jnp.fft.rfft(h, (len(f)-1)*2)
-    for d in ds:
-        loop *= (d+z)/(1+d*z)
-    return loop
+    return discrete_loop_jax(f, pitch, rates, dispersion, KNOTS, MIN_RATE, stages=stages, sr=SR)
 
 
 def deployable_render(q, config, notes, samples):

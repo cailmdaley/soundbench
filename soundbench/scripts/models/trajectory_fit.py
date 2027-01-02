@@ -27,69 +27,15 @@ import jax
 import jax.numpy as jnp
 
 from soundbench.scripts.models import jax_fit as jf
-from soundbench.scripts.models.jax_fit import run_gpu_global_fit
+from soundbench.scripts.models.jax_fit import (
+    BOWED_GESTURE_BOUNDS,
+    BOWED_GESTURE_KEYS,
+    WIND_GESTURE_BOUNDS,
+    WIND_GESTURE_KEYS,
+    run_gpu_global_fit,
+)
 
 SR = 48000
-
-WIND_GESTURE_KEYS = [
-    "tongue_overshoot",
-    "tongue_tau_s",
-    "attack_curve",
-    "swell_depth",
-    "swell_peak",
-    "slur_dip",
-    "vibrato_delay_s",
-    "vibrato_ramp_s",
-    "vibrato_cents",
-    "vibrato_hz",
-    "vibrato_breath",
-    "release_sag_cents",
-]
-
-WIND_GESTURE_BOUNDS = {
-    "tongue_overshoot": (0.0, 0.45),
-    "tongue_tau_s": (0.008, 0.06),
-    "attack_curve": (0.55, 2.5),
-    "swell_depth": (-0.25, 0.45),
-    "swell_peak": (0.20, 0.80),
-    "slur_dip": (0.0, 0.35),
-    "vibrato_delay_s": (0.05, 0.65),
-    "vibrato_ramp_s": (0.08, 0.65),
-    "vibrato_cents": (0.0, 28.0),
-    "vibrato_hz": (4.2, 6.8),
-    "vibrato_breath": (0.0, 0.14),
-    "release_sag_cents": (0.0, 18.0),
-}
-
-BOWED_GESTURE_KEYS = [
-    "bite_overshoot",
-    "onset_beta_shift",
-    "swell_depth",
-    "swell_peak",
-    "turn_force_lift",
-    "slur_ease",
-    "dynamics_force",
-    "vibrato_delay_s",
-    "vibrato_ramp_s",
-    "vibrato_cents",
-    "vibrato_rate",
-    "release_lift_power",
-]
-
-BOWED_GESTURE_BOUNDS = {
-    "bite_overshoot": (0.0, 0.65),
-    "onset_beta_shift": (0.0, 0.35),
-    "swell_depth": (-0.25, 0.45),
-    "swell_peak": (0.20, 0.80),
-    "turn_force_lift": (0.0, 0.60),
-    "slur_ease": (0.0, 0.40),
-    "dynamics_force": (-0.25, 0.75),
-    "vibrato_delay_s": (0.08, 0.70),
-    "vibrato_ramp_s": (0.10, 0.70),
-    "vibrato_cents": (0.0, 28.0),
-    "vibrato_rate": (4.5, 7.0),
-    "release_lift_power": (1.2, 4.5),
-}
 
 
 def build_wind_phrase_templates(rows, seconds, base_cfg=None, sr=SR):

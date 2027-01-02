@@ -13,10 +13,16 @@ import jax
 import jax.numpy as jnp
 
 from soundbench.scripts.models.jax_fit.dsp import (
-    biquad_lowpass_jax,
     butter1_lp_response,
+    butter2_hp_response,
+    butter2_lp_response,
+    decay_rate_jax,
+    discrete_loop_jax,
+    fir_loss_jax,
+    inv_sigmoid as _inv_sig,
     modal_bank_response_jax,
     peaking_eq_response,
+    rlc_lowpass_response_jax,
 )
 
 jax.config.update("jax_enable_x64", True)
@@ -32,78 +38,21 @@ def fft_size(seconds: float) -> int:
 
 
 def decay_rate(frequency, rates):
-    interp = jnp.interp(jnp.log(jnp.maximum(frequency, 1.0)), jnp.log(jnp.array(KNOTS)), rates)
-    return jnp.maximum(interp, MIN_RATE)
+    return decay_rate_jax(frequency, rates, KNOTS, MIN_RATE)
 
 
 def fir_loss(rates, f0):
     """Differentiable 65-tap minimum-phase FIR matching string_loss.design_loss."""
-    grid = jnp.linspace(0.0, 24000.0, 257)
-    target = jnp.exp(-2.0 * decay_rate(grid, rates) / f0)
-    spectrum = target * jnp.exp(-2j * jnp.pi * grid * 64.0 / SR)
-    linear = jnp.fft.irfft(spectrum, 512)[:129] * jnp.hamming(129)
-    spec = jnp.fft.fft(linear, 32768)
-    mag = jnp.sqrt(spec.real ** 2 + spec.imag ** 2 + 1e-18)
-    log_m = 0.5 * jnp.log(mag + 1e-7 * jnp.min(mag))
-    cep = jnp.fft.ifft(log_m).real
-    causal = jnp.concatenate((jnp.ones(1), jnp.full(16383, 2.0), jnp.ones(1), jnp.zeros(16383)))
-    h = jnp.fft.ifft(jnp.exp(jnp.fft.fft(cep * causal))).real[:65]
-    spec_h = jnp.fft.fft(h, 32768)
-    resp = jnp.sqrt(spec_h.real ** 2 + spec_h.imag ** 2 + 1e-18)
-    bound = jnp.max(resp) + jnp.pi / 32768.0 * jnp.sum(jnp.arange(65) * jnp.abs(h))
-    return h * jnp.minimum(1.0, (1.0 - 1e-7) / bound)
+    return fir_loss_jax(rates, f0, KNOTS, MIN_RATE, SR)
 
 
 def discrete_loop(f, pitch, rates, dispersion):
     """Exact FIR + dispersion allpass + fundamental-compensated Thiran waveguide loop."""
-    low = jnp.floor(pitch)
-    frac = pitch - low
-    h = (
-        (1.0 - frac) * fir_loss(rates, 440.0 * 2.0 ** ((low - 69.0) / 12.0))
-        + frac * fir_loss(rates, 440.0 * 2.0 ** ((low + 1.0 - 69.0) / 12.0))
-    )
-    f0 = 440.0 * 2.0 ** ((pitch - 69.0) / 12.0)
-    w0 = 2.0 * jnp.pi * f0 / SR
-    phase = -jnp.angle(jnp.sum(h * jnp.exp(-1j * w0 * jnp.arange(65))))
-    phase = phase + 2.0 * jnp.arctan((1.0 - dispersion) / (1.0 + dispersion) * jnp.tan(w0 / 2.0))
-    delay = SR / f0 - phase / w0
-    integer = jnp.floor(delay - 0.5)
-    t, u = jnp.tan(w0 / 2.0), jnp.tan(w0 * (delay - integer) / 2.0)
-    a = (t - u) / (t + u)
-    z = jnp.exp(-2j * jnp.pi * f / SR)
-    return (z ** integer) * (a + z) / (1.0 + a * z) * ((dispersion + z) / (1.0 + dispersion * z)) * jnp.fft.rfft(h, (len(f) - 1) * 2)
-
-
-def butter2_lp_response(z, fc, sr=float(SR)):
-    """Exact bilinear 2nd-order Butterworth lowpass transfer function."""
-    k = jnp.tan(jnp.pi * fc / sr)
-    k2 = k * k
-    sq2 = math.sqrt(2.0)
-    a0 = 1.0 + sq2 * k + k2
-    a1 = 2.0 * (k2 - 1.0)
-    a2 = 1.0 - sq2 * k + k2
-    return (k2 * (1.0 + 2.0 * z + z * z)) / (a0 + a1 * z + a2 * z * z)
-
-
-def butter2_hp_response(z, fc, sr=float(SR)):
-    """Exact bilinear 2nd-order Butterworth highpass transfer function."""
-    k = jnp.tan(jnp.pi * fc / sr)
-    k2 = k * k
-    sq2 = math.sqrt(2.0)
-    a0 = 1.0 + sq2 * k + k2
-    a1 = 2.0 * (k2 - 1.0)
-    a2 = 1.0 - sq2 * k + k2
-    return (1.0 - 2.0 * z + z * z) / (a0 + a1 * z + a2 * z * z)
+    return discrete_loop_jax(f, pitch, rates, dispersion, KNOTS, MIN_RATE, sr=SR)
 
 
 def rlc_response_jax(z, fc, q):
-    b, a = biquad_lowpass_jax(fc, q, float(SR))
-    return (b[0] + b[1] * z + b[2] * z * z) / (a[0] + a[1] * z + a[2] * z * z)
-
-
-def _inv_sig(val, lo, hi):
-    frac = np.clip((val - lo) / (hi - lo), 1e-4, 1.0 - 1e-4)
-    return float(np.log(frac / (1.0 - frac)))
+    return rlc_lowpass_response_jax(z, fc, q, float(SR))
 
 
 def initial_parameters():

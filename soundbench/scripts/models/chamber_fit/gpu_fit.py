@@ -13,7 +13,6 @@ absorbs the real spectral balance rather than leaning on a mic-tilt clamp.
 from __future__ import annotations
 
 import argparse
-import copy
 import json
 import math
 from pathlib import Path
@@ -23,19 +22,10 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 from scipy.signal import butter, lfilter, sosfilt
-import tomli_w
 
 from soundbench.scripts.models import chamber_winds as cw
 from soundbench.scripts.models import jax_fit as jf
-from soundbench.scripts.models.chamber_fit.features import note_features
-from soundbench.scripts.models.chamber_fit.fit import (
-    FLOOR,
-    VELOCITY,
-    calibrate_tuning,
-    losses as cpu_losses,
-    set_level,
-)
-from soundbench.scripts.models.jax_fit import run_gpu_global_fit
+from soundbench.scripts.models.chamber_fit.fit import FLOOR, VELOCITY
 from soundbench.scripts.models.note_random import wind_noise
 
 SR = 48000

@@ -11,16 +11,14 @@ import argparse
 import glob
 import json
 import math
-import os
 import re
 from pathlib import Path
 
-import jax
 import jax.numpy as jnp
 import numpy as np
 import soundfile as sf
 import tomli_w
-from scipy.signal import find_peaks, resample_poly, welch
+from scipy.signal import resample_poly, welch
 
 from soundbench.scripts.models import electric_bass
 from soundbench.scripts.models.electric_bass_fit.twin import (

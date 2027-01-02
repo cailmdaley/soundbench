@@ -25,6 +25,7 @@ from soundbench.scripts.models import organ
 from soundbench.scripts.models.jax_fit.dsp import (
     butter1_hp_response,
     butter3_lp_response,
+    inv_sigmoid as _inv_sig,
     peaking_eq_response,
 )
 from soundbench.scripts.models.jax_fit.optimize import run_gradient_fit
@@ -76,11 +77,6 @@ def sharpness_proxy(y: np.ndarray, sr: int = SR) -> float:
     z = 13.0 * np.arctan(0.00076 * f) + 3.5 * np.arctan((f / 7500.0) ** 2)
     g = np.where(z <= 15.8, 1.0, 0.15 * np.exp(0.42 * (z - 15.8)) + 0.85)
     return round(float(0.11 * np.sum(p * g * z) / (np.sum(p) + 1e-30)), 3)
-
-
-def _inv_sig(val, lo, hi):
-    frac = np.clip((np.asarray(val, dtype=float) - np.asarray(lo, dtype=float)) / (np.asarray(hi, dtype=float) - np.asarray(lo, dtype=float)), 1e-4, 1.0 - 1e-4)
-    return np.log(frac / (1.0 - frac))
 
 
 def _fit_spectral_model(

@@ -12,6 +12,14 @@ import numpy as np
 import jax
 import jax.numpy as jnp
 
+from soundbench.scripts.models.jax_fit.dsp import (
+    decay_rate_jax,
+    discrete_loop_jax,
+    fir_loss_jax,
+    inv_sigmoid,
+    rlc_lowpass_response_jax,
+)
+
 jax.config.update("jax_enable_x64", True)
 
 SR = 48000
@@ -25,61 +33,22 @@ def fft_size(seconds):
 
 
 def decay_rate(frequency, rates, multiplier=1.0):
-    interp = jnp.interp(jnp.log(jnp.maximum(frequency, 1.0)), jnp.log(jnp.array(KNOTS)), rates)
-    return jnp.maximum(interp * multiplier, MIN_RATE)
+    return decay_rate_jax(frequency, rates, KNOTS, MIN_RATE, multiplier)
 
 
 def fir_loss(rates, f0):
     """Differentiable homomorphic minimum-phase 65-tap FIR matching string_loss.design_loss."""
-    grid = jnp.linspace(0.0, 24000.0, 257)
-    target = jnp.exp(-2.0 * decay_rate(grid, rates) / f0)
-    spectrum = target * jnp.exp(-2j * jnp.pi * grid * 64.0 / SR)
-    linear = jnp.fft.irfft(spectrum, 512)[:129] * jnp.hamming(129)
-    spec = jnp.fft.fft(linear, 32768)
-    mag = jnp.sqrt(spec.real ** 2 + spec.imag ** 2 + 1e-18)
-    log_m = 0.5 * jnp.log(mag + 1e-7 * jnp.min(mag))
-    cep = jnp.fft.ifft(log_m).real
-    causal = jnp.concatenate((jnp.ones(1), jnp.full(16383, 2.0), jnp.ones(1), jnp.zeros(16383)))
-    h = jnp.fft.ifft(jnp.exp(jnp.fft.fft(cep * causal))).real[:65]
-    spec_h = jnp.fft.fft(h, 32768)
-    resp = jnp.sqrt(spec_h.real ** 2 + spec_h.imag ** 2 + 1e-18)
-    bound = jnp.max(resp) + jnp.pi / 32768.0 * jnp.sum(jnp.arange(65) * jnp.abs(h))
-    return h * jnp.minimum(1.0, (1.0 - 1e-7) / bound)
+    return fir_loss_jax(rates, f0, KNOTS, MIN_RATE, SR)
 
 
 def discrete_loop(f, pitch, rates, dispersion, stages):
     """Exact FIR, 3-stage dispersion cascade and fundamental-compensated Thiran loop."""
-    low = jnp.floor(pitch)
-    frac = pitch - low
-    h = (1.0 - frac) * fir_loss(rates, 440.0 * 2.0 ** ((low - 69.0) / 12.0)) + frac * fir_loss(rates, 440.0 * 2.0 ** ((low + 1.0 - 69.0) / 12.0))
-    f0 = 440.0 * 2.0 ** ((pitch - 69.0) / 12.0)
-    w0 = 2.0 * jnp.pi * f0 / SR
-    phase = -jnp.angle(jnp.sum(h * jnp.exp(-1j * w0 * jnp.arange(65))))
-    ds = jnp.concatenate((jnp.array([dispersion]), stages))
-    phase += jnp.sum(2.0 * jnp.arctan((1.0 - ds) / (1.0 + ds) * jnp.tan(w0 / 2.0)))
-    delay = SR / f0 - phase / w0
-    integer = jnp.floor(delay - 0.5)
-    t, u = jnp.tan(w0 / 2.0), jnp.tan(w0 * (delay - integer) / 2.0)
-    a = (t - u) / (t + u)
-    z = jnp.exp(-2j * jnp.pi * f / SR)
-    loop = (z ** integer) * (a + z) / (1.0 + a * z) * jnp.fft.rfft(h, (len(f) - 1) * 2)
-    for d in ds:
-        loop = loop * (d + z) / (1.0 + d * z)
-    return loop
+    return discrete_loop_jax(f, pitch, rates, dispersion, KNOTS, MIN_RATE, stages=stages, sr=SR)
 
 
 def rlc_response(z, fc, q):
     """Exact bilinear 2nd-order RLC pickup lowpass frequency response."""
-    w0 = 2.0 * jnp.pi * fc / SR
-    cw = jnp.cos(w0)
-    alpha = jnp.sin(w0) / (2.0 * q)
-    b0 = (1.0 - cw) / 2.0
-    b1 = 1.0 - cw
-    b2 = b0
-    a0 = 1.0 + alpha
-    a1 = -2.0 * cw
-    a2 = 1.0 - alpha
-    return (b0 + b1 * z + b2 * z * z) / (a0 + a1 * z + a2 * z * z)
+    return rlc_lowpass_response_jax(z, fc, q, float(SR))
 
 
 def initial_parameters(pickup_pos_init=0.078, pickup_fr_init=3200.0, pickup_q_init=1.4):
@@ -99,22 +68,18 @@ def initial_parameters(pickup_pos_init=0.078, pickup_fr_init=3200.0, pickup_q_in
         inc = np.diff(np.r_[MIN_RATE, rates[s]])
         loss_lat.append(np.log(np.maximum(inc, 0.02)))
 
-    def inv_sig(val, lo, hi):
-        frac = np.clip((val - lo) / (hi - lo), 1e-4, 1.0 - 1e-4)
-        return float(np.log(frac / (1.0 - frac)))
-
     return dict(
         loss=jnp.array(loss_lat),
         stages=jnp.full((6, 3), -2.5),
         second_mix=jnp.full(6, -1.2),
         second_rate=jnp.full(6, 0.0),
-        pick_ms=jnp.full(6, inv_sig(0.9, 0.15, 4.0)),
-        corner=jnp.full(6, inv_sig(4200.0, 600.0, 16000.0)),
-        pluck_pos=jnp.full(6, inv_sig(0.16, 0.04, 0.40)),
-        pickup_pos=jnp.array(inv_sig(pickup_pos_init, 0.03, 0.36)),
-        pickup_ap=jnp.array(inv_sig(0.014, 0.003, 0.065)),
-        pickup_fr=jnp.array(inv_sig(pickup_fr_init, 1000.0, 6500.0)),
-        pickup_q=jnp.array(inv_sig(pickup_q_init, 0.5, 3.5)),
+        pick_ms=jnp.full(6, inv_sigmoid(0.9, 0.15, 4.0)),
+        corner=jnp.full(6, inv_sigmoid(4200.0, 600.0, 16000.0)),
+        pluck_pos=jnp.full(6, inv_sigmoid(0.16, 0.04, 0.40)),
+        pickup_pos=jnp.array(inv_sigmoid(pickup_pos_init, 0.03, 0.36)),
+        pickup_ap=jnp.array(inv_sigmoid(0.014, 0.003, 0.065)),
+        pickup_fr=jnp.array(inv_sigmoid(pickup_fr_init, 1000.0, 6500.0)),
+        pickup_q=jnp.array(inv_sigmoid(pickup_q_init, 0.5, 3.5)),
     )
 
 

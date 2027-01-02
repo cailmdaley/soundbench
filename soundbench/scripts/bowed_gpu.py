@@ -10,16 +10,13 @@
 """
 from __future__ import annotations
 
-import copy
 import json
 import math
 import time
-from pathlib import Path
 
 import jax
 import jax.numpy as jnp
 import numpy as np
-import optax
 from scipy.signal import butter, firwin, sosfilt
 
 from soundbench.scripts.models import fiddle, fiddle_player as player
