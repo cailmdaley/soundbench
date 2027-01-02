@@ -206,13 +206,13 @@ def _normalize_bends(bends: Any) -> tuple[dict[int, list[tuple[float, float]]], 
     if not bends:
         return {}, False
     if isinstance(bends, Mapping):
-        return {int(ch): sorted((float(t), float(v)) for t, v in evs) for ch, evs in bends.items()}, True
+        return {int(ch): sorted(((float(t), float(v)) for t, v in evs), key=lambda x: x[0]) for ch, evs in bends.items()}, True
     has_channel = any("channel" in ev for ev in bends)
     by_ch: dict[int, list[tuple[float, float]]] = {}
     for ev in bends:
         ch = int(ev.get("channel", 0))
         by_ch.setdefault(ch, []).append((float(ev["time"]), float(ev["cents"])))
-    return {ch: sorted(evs) for ch, evs in by_ch.items()}, has_channel
+    return {ch: sorted(evs, key=lambda x: x[0]) for ch, evs in by_ch.items()}, has_channel
 
 
 def plan(

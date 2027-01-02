@@ -217,6 +217,21 @@ def test_pitchwheel_200c_persistence_midnote_glide_and_channel_isolation():
     assert abs(_pitch_err_cents(mono, 2.35, 2.72, 65.5)) < 15.0
     assert abs(_pitch_err_cents(mono, 3.12, 3.60, 69.0)) < 20.0
 
+    # Repeated LilyPond quarter-tone notes (eqf' -> eqf') emit a reset (0) followed by
+    # a new negative bend (-2048 = -50c) at the exact same timestamp; event order must be preserved.
+    midi_rep = _make_midi([
+        (48, mido.Message("pitchwheel", channel=0, pitch=-2048)),
+        (48, mido.Message("note_on", channel=0, note=64, velocity=80)),       # 0.05s
+        (768, mido.Message("note_off", channel=0, note=64)),                  # 0.80s
+        (768, mido.Message("pitchwheel", channel=0, pitch=0)),                # reset
+        (768, mido.Message("pitchwheel", channel=0, pitch=-2048)),            # same-tick -50c
+        (768, mido.Message("note_on", channel=0, note=64, velocity=80)),      # 0.80s
+        (1488, mido.Message("note_off", channel=0, note=64)),                 # 1.55s
+    ])
+    audio_rep, _ = api_render("nay", midi=midi_rep)
+    assert abs(_pitch_err_cents(audio_rep[:, 0], 0.25, 0.72, 63.5)) < 15.0
+    assert abs(_pitch_err_cents(audio_rep[:, 0], 1.00, 1.48, 63.5)) < 15.0
+
     # Channel 0 pitchwheel must not leak onto channel 1 notes.
     c = config("default")
     rows = [
