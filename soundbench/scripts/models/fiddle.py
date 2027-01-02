@@ -15,8 +15,9 @@ from pathlib import Path
 
 import numpy as np
 from numba import njit
+from scipy.fft import rfft as _rfft
 from scipy.signal import butter, firwin, firwin2, freqz, lfilter, minimum_phase, oaconvolve, sosfilt
-from soundbench.scripts.models.string_loss import design_loss
+from soundbench.scripts.models.string_loss import cached_arrays, design_loss
 import soundbench.scripts.models.fiddle_player as fiddle_player
 from soundbench.scripts.models.fiddle_player import normal_force, bow_shape, grit_controls, helmholtz, helmholtz_score
 from soundbench.scripts.paths import preset_path, read_preset
@@ -181,29 +182,32 @@ def _loss(serialized):
     short filter would otherwise smear across a low string's partials;
     without it, one 65-tap filter carries the whole curve.
     """
-    s = json.loads(serialized)
-    low = min(s['open_midi'])-2
-    rates = np.log(1000)/np.array(s['decay_t60'])
-    bank, delay = [], []
-    for p in range(low, max(s['open_midi'])+s['max_semitones']+1):
-        f = 440*2**((p-69)/12)
-        if 'loss_taps' in s:
-            at = np.interp(math.log(f), np.log(s['decay_hz']), rates)
-            h = design_loss(s['decay_hz'], np.maximum(rates-at, 0), f, taps=s['loss_taps'], fs=RATE)
+    def _build():
+        s = json.loads(serialized)
+        low = min(s['open_midi'])-2
+        rates = np.log(1000)/np.array(s['decay_t60'])
+        bank, delay = [], []
+        for p in range(low, max(s['open_midi'])+s['max_semitones']+1):
+            f = 440*2**((p-69)/12)
+            if 'loss_taps' in s:
+                at = np.interp(math.log(f), np.log(s['decay_hz']), rates)
+                h = design_loss(s['decay_hz'], np.maximum(rates-at, 0), f, taps=s['loss_taps'], fs=RATE)
+                _, response = freqz(h, worN=[2*np.pi*f/RATE])
+                h *= math.exp(-at/f)/abs(response[0])
+                # Still contractive: a filter that rose above unity anywhere comes back under it.
+                resp_full = _rfft(h, 32768)
+                h *= min(1., (1-1e-6)/np.max(np.abs(resp_full)))
+            else:
+                h = design_loss(s['decay_hz'], rates, f, fs=RATE)
             _, response = freqz(h, worN=[2*np.pi*f/RATE])
-            h *= math.exp(-at/f)/abs(response[0])
-            # Still contractive: a filter that rose above unity anywhere comes back under it.
-            _, response = freqz(h, worN=32768, whole=True)
-            h *= min(1., (1-1e-6)/np.max(abs(response)))
-        else:
-            h = design_loss(s['decay_hz'], rates, f, fs=RATE)
-        _, response = freqz(h, worN=[2*np.pi*f/RATE])
-        a = s['dispersion']
-        z = np.exp(-2j*np.pi*f/RATE)
-        ap = (a+z)/(1+a*z)
-        bank.append(h)
-        delay.append(-np.angle(response[0]*ap)/(2*np.pi*f/RATE))
-    return np.array(bank), np.array(delay), low
+            a = s['dispersion']
+            z = np.exp(-2j*np.pi*f/RATE)
+            ap = (a+z)/(1+a*z)
+            bank.append(h)
+            delay.append(-np.angle(response[0]*ap)/(2*np.pi*f/RATE))
+        return (np.array(bank), np.array(delay), np.array([low], dtype=np.int64))
+    bank_arr, delay_arr, low_arr = cached_arrays("fiddle_loss_v2", serialized, _build)
+    return bank_arr, delay_arr, int(low_arr[0])
 
 
 @njit(cache=True, nogil=True)
@@ -217,9 +221,10 @@ def _read(buf, index, delay):
 @njit(cache=True, nogil=True)
 def _kernel(pitches, force, speed, beta, damping, rough, excite, bank, phase, low, impedance, dispersion, coupling, mu_s, mu_d, vs, hyperbolic, rate, state=None):
     n = pitches.shape[1]
+    taps = bank.shape[1]
     if state is None:
         left, right = np.zeros((4, 2048)), np.zeros((4, 2048))
-        hist = np.zeros((4, bank.shape[1]))
+        hist = np.zeros((4, taps))
         apx, apy, previous = np.zeros(4), np.zeros(4), np.zeros(4)
         adhered = np.ones(4, dtype=np.uint8)
         start = 0
@@ -227,91 +232,157 @@ def _kernel(pitches, force, speed, beta, damping, rough, excite, bank, phase, lo
         left, right, hist = state[0].copy(), state[1].copy(), state[2].copy()
         apx, apy, previous = state[3].copy(), state[4].copy(), state[5].copy()
         adhered, start = state[6].copy(), state[7]
+    # Doubled reversed history ring lets the FIR accumulate forward with unit stride.
+    hrev = np.zeros((4, 2 * taps))
+    if state is not None:
+        prev_i = start - 1
+        for s in range(4):
+            for m in range(taps):
+                idx = (prev_i - m) % taps
+                if idx < 0:
+                    idx += taps
+                val = hist[s, idx]
+                hrev[s, m] = val
+                hrev[s, m + taps] = val
+    hpos = 0
     out = np.zeros((4, n))
     stick = np.zeros((4, n), dtype=np.uint8)
+    next_bridge = np.empty(4)
+    prev_pitch = np.full(4, -1e9)
+    c_k = np.zeros(4, dtype=np.int64)
+    c_frac = np.zeros(4)
+    c_comp = np.zeros(4)
+    c_period = np.zeros(4)
+    max_k = len(bank) - 2
+    one_minus_coup = 1.0 - coupling
+    p0, p1, p2, p3 = previous[0], previous[1], previous[2], previous[3]
     for local in range(n):
         i = start+local
+        hpos = hpos - 1 if hpos > 0 else taps - 1
         # Convex bridge scattering is passive, including the unbowed strings.
-        common = np.sum(previous)/4
-        next_bridge = np.zeros(4)
+        common = 0.25 * (p0 + p1 + p2 + p3)
         for s in range(4):
             pitch = pitches[s, local]
-            f = 440*2**((pitch-69)/12)
-            k = min(len(bank)-2, max(0, int(math.floor(pitch))-low))
-            frac = min(1., max(0., pitch-(k+low)))
-            comp = phase[k]*(1-frac)+phase[k+1]*frac
-            period = rate/f
-            dl = max(2., beta[s, local]*period)
-            dr = max(2., (1-beta[s, local])*period-comp-.15)
+            if pitch != prev_pitch[s]:
+                prev_pitch[s] = pitch
+                f = 440.0 * 2.0 ** ((pitch - 69.0) / 12.0)
+                k = int(math.floor(pitch)) - low
+                if k < 0:
+                    k = 0
+                elif k > max_k:
+                    k = max_k
+                frac = pitch - (k + low)
+                if frac < 0.0:
+                    frac = 0.0
+                elif frac > 1.0:
+                    frac = 1.0
+                c_k[s] = k
+                c_frac[s] = frac
+                c_comp[s] = phase[k]*(1.0-frac)+phase[k+1]*frac
+                c_period[s] = rate/f
+            k = c_k[s]
+            frac = c_frac[s]
+            comp = c_comp[s]
+            period = c_period[s]
+            bs = beta[s, local]
+            dl = bs*period
+            if dl < 2.0:
+                dl = 2.0
+            dr = (1.0-bs)*period-comp-0.15
+            if dr < 2.0:
+                dr = 2.0
             a = -_read(left[s], i, dl)
             bridge = _read(right[s], i, dr)
-            taps = hist.shape[1]
-            newest = i % taps
-            hist[s, newest] = (1-coupling)*bridge+coupling*common
-            filtered = 0.
-            for j in range(newest+1):
-                filtered += ((1-frac)*bank[k, j]+frac*bank[k+1, j])*hist[s, newest-j]
-            for j in range(newest+1, taps):
-                filtered += ((1-frac)*bank[k, j]+frac*bank[k+1, j])*hist[s, newest+taps-j]
+            h_in = one_minus_coup*bridge + coupling*common
+            hrev[s, hpos] = h_in
+            hrev[s, hpos + taps] = h_in
+            if frac == 0.0:
+                s0 = 0.0
+                for j in range(taps):
+                    s0 += bank[k, j] * hrev[s, hpos + j]
+                filtered = s0
+            else:
+                s0 = 0.0
+                s1 = 0.0
+                for j in range(taps):
+                    hv = hrev[s, hpos + j]
+                    s0 += bank[k, j] * hv
+                    s1 += bank[k + 1, j] * hv
+                filtered = (1.0 - frac) * s0 + frac * s1
             dispersed = dispersion*filtered+apx[s]-dispersion*apy[s]
             apx[s], apy[s] = filtered, dispersed
             b = -dispersed
             free = a+b
             relative = speed[s, local]-free
             normal = force[s, local]
-            required = 2*impedance[s]*relative
-            friction = 0.
+            two_z = 2.0*impedance[s]
+            required = two_z*relative
+            friction = 0.0
             # Rosin and hair irregularity scale both friction coefficients, so
             # bow noise is born at the contact and jitters each slip.
-            grain = 1.+rough[s, local]
-            ms, md = mu_s*grain, mu_d*grain
-            if normal > 1e-10 and hyperbolic:
-                # mu(v) = md + (ms-md)/(1+v/vs). With F = 2Z(r-v) the sliding
-                # speed v solves 2Z v^2 - B v - C = 0; a slipping string follows
-                # the larger root and is captured where that root vanishes.
-                y, r = 2*impedance[s], abs(relative)
-                stuck = abs(required) <= ms*normal
-                if not adhered[s] or not stuck:
-                    B = y*(r-vs)-normal*md
-                    C = vs*(y*r-normal*ms)
-                    disc = B*B+4*y*C
-                    v = (B+math.sqrt(disc))/(2*y) if disc >= 0 else 0.
-                    stuck = v <= 0.
-                if stuck:
-                    friction = required
-                    stick[s, local] = 1
-                    adhered[s] = 1
+            if normal > 1e-10:
+                grain = 1.0+rough[s, local]
+                ms, md = mu_s*grain, mu_d*grain
+                if hyperbolic:
+                    # mu(v) = md + (ms-md)/(1+v/vs). With F = 2Z(r-v) the sliding
+                    # speed v solves 2Z v^2 - B v - C = 0; a slipping string follows
+                    # the larger root and is captured where that root vanishes.
+                    r = abs(relative)
+                    stuck = abs(required) <= ms*normal
+                    if not adhered[s] or not stuck:
+                        B = two_z*(r-vs)-normal*md
+                        C = vs*(two_z*r-normal*ms)
+                        disc = B*B+4.0*two_z*C
+                        v = (B+math.sqrt(disc))/(2.0*two_z) if disc >= 0.0 else 0.0
+                        stuck = v <= 0.0
+                    if stuck:
+                        friction = required
+                        stick[s, local] = 1
+                        adhered[s] = 1
+                    else:
+                        adhered[s] = 0
+                        friction = (1.0 if relative >= 0.0 else -1.0)*two_z*(r-v)
                 else:
-                    adhered[s] = 0
-                    friction = (1. if relative >= 0 else -1.)*y*(r-v)
-            elif normal > 1e-10:
-                if abs(required) <= (ms if adhered[s] else md)*normal:
-                    friction = required
-                    stick[s, local] = 1
-                    adhered[s] = 1
-                else:
-                    # On this branch relative speed stays away from zero.
-                    # Bisection solves F=N*mu(v_b-v_free-F/(2Z)).
-                    adhered[s] = 0
-                    sign = 1. if relative >= 0 else -1.
-                    lo, hi = md*normal, min(ms*normal, abs(required))
-                    for iteration in range(12):
-                        mid = (lo+hi)/2
-                        slip = max(0., abs(relative)-mid/(2*impedance[s]))
-                        mu = md+(ms-md)*math.exp(-(slip/vs)**2)
-                        if mid > normal*mu:
-                            hi = mid
-                        else:
-                            lo = mid
-                    friction = sign*(lo+hi)/2
+                    if abs(required) <= (ms if adhered[s] else md)*normal:
+                        friction = required
+                        stick[s, local] = 1
+                        adhered[s] = 1
+                    else:
+                        # On this branch relative speed stays away from zero.
+                        # Bisection solves F=N*mu(v_b-v_free-F/(2Z)).
+                        adhered[s] = 0
+                        sign = 1.0 if relative >= 0.0 else -1.0
+                        lo, hi = md*normal, min(ms*normal, abs(required))
+                        inv_two_z = 1.0 / two_z
+                        inv_vs = 1.0 / vs
+                        abs_rel = abs(relative)
+                        for _ in range(12):
+                            mid = 0.5*(lo+hi)
+                            slip = abs_rel-mid*inv_two_z
+                            if slip < 0.0:
+                                slip = 0.0
+                            sv = slip * inv_vs
+                            mu = md+(ms-md)*math.exp(-sv*sv)
+                            if mid > normal*mu:
+                                hi = mid
+                            else:
+                                lo = mid
+                        friction = sign*0.5*(lo+hi)
             # A plucking finger's force enters where the bow's would.
-            added = (friction+excite[s, local])/(2*impedance[s])
+            added = (friction+excite[s, local])/two_z
             gain = damping[s, local]
-            left[s, i & 2047] = (b+added)*gain
-            right[s, i & 2047] = (a+added)*gain
+            idx_w = i & 2047
+            left[s, idx_w] = (b+added)*gain
+            right[s, idx_w] = (a+added)*gain
             next_bridge[s] = bridge
             out[s, local] = bridge
-        previous = next_bridge
+        p0, p1, p2, p3 = next_bridge[0], next_bridge[1], next_bridge[2], next_bridge[3]
+    previous[0], previous[1], previous[2], previous[3] = p0, p1, p2, p3
+    if n > 0:
+        last_i = start + n - 1
+        for s in range(4):
+            for j in range(taps):
+                hist[s, (last_i - j) % taps] = hrev[s, hpos + j]
     return out, stick, (left, right, hist, apx, apy, previous, adhered, start+n)
 
 
@@ -330,18 +401,45 @@ def _ribbon_smooth(raw, pole_arr, state):
     return out, st
 
 
+@njit(cache=True)
+def _body_modes_numba(sig2d, m_num, m_a1, m_a2, state):
+    """Add parallel 2nd-order body resonator responses to `sig2d`, updating `state` in place."""
+    rows, n = sig2d.shape
+    n_modes = len(m_num)
+    out = sig2d.copy()
+    for r in range(rows):
+        for m in range(n_modes):
+            b0 = m_num[m]
+            a1 = m_a1[m]
+            a2 = m_a2[m]
+            z0 = state[r, m, 0]
+            z1 = state[r, m, 1]
+            for i in range(n):
+                x = sig2d[r, i]
+                y = b0 * x + z0
+                z0 = -a1 * y + z1
+                z1 = -a2 * y
+                out[r, i] += y
+            state[r, m, 0] = z0
+            state[r, m, 1] = z1
+    return out
+
+
 @lru_cache(maxsize=8)
 def _body(serialized):
     """Minimum-phase radiation envelope and seeded fine-structure modes."""
     b = json.loads(serialized)
-    knots, db = np.log(b['envelope_hz']), np.asarray(b['envelope_db'], float)
-    grid = np.linspace(0, 24000, 8193)
-    x = np.log(np.maximum(grid, 20))
-    # Outside the fitted band the envelope falls at 12 dB per octave.
-    level = np.interp(x, knots, db)-12*(np.maximum(0, knots[0]-x)+np.maximum(0, x-knots[-1]))/math.log(2)
-    level += b['tilt_db_per_octave']*np.maximum(0, x-math.log(1000))/math.log(2)
-    level -= np.interp(math.log(1000), knots, db)
-    fir = minimum_phase(firwin2(2047, grid, 10**(level/10), fs=48000), n_fft=65536)
+    def _build_fir():
+        knots, db = np.log(b['envelope_hz']), np.asarray(b['envelope_db'], float)
+        grid = np.linspace(0, 24000, 8193)
+        x = np.log(np.maximum(grid, 20))
+        # Outside the fitted band the envelope falls at 12 dB per octave.
+        level = np.interp(x, knots, db)-12*(np.maximum(0, knots[0]-x)+np.maximum(0, x-knots[-1]))/math.log(2)
+        level += b['tilt_db_per_octave']*np.maximum(0, x-math.log(1000))/math.log(2)
+        level -= np.interp(math.log(1000), knots, db)
+        return (minimum_phase(firwin2(2047, grid, 10**(level/10), fs=48000), n_fft=65536),)
+    fir_key = json.dumps({k: b[k] for k in ('envelope_hz', 'envelope_db', 'tilt_db_per_octave')}, sort_keys=True)
+    fir = cached_arrays("fiddle_body_fir_v1", fir_key, _build_fir)[0]
     rng = np.random.default_rng(b['ripple_seed'])
     count = b['ripple_modes']
     low, high = b.get('ripple_hz', [250, 7000])
@@ -371,16 +469,22 @@ class _Body:
     def __init__(self, config, shape):
         self.fir, self.modes = _body(json.dumps(config['body'], sort_keys=True))
         lead = tuple(shape[:-1])
-        self.mode_state = [np.zeros(lead+(2,)) for _ in self.modes]
+        self.rows = int(np.prod(lead)) if lead else 1
+        self.m_num = np.array([num for num, _ in self.modes], dtype=np.float64)
+        self.m_a1 = np.array([den[1] for _, den in self.modes], dtype=np.float64)
+        self.m_a2 = np.array([den[2] for _, den in self.modes], dtype=np.float64)
+        self.mode_state = np.zeros((self.rows, len(self.modes), 2), dtype=np.float64)
         self.tail = np.zeros(lead+(len(self.fir)-1,))
         self.pole = math.exp(-2*np.pi*10/48000)
         self.highpass_state = np.zeros(lead+(1,))
 
     def __call__(self, signal):
-        y = np.array(signal, dtype=float, copy=True)
-        for k, (numerator, denominator) in enumerate(self.modes):
-            mode, self.mode_state[k] = lfilter([numerator], denominator, signal, axis=-1, zi=self.mode_state[k])
-            y += mode
+        arr = np.asarray(signal, dtype=np.float64)
+        if len(self.modes):
+            sig2d = np.ascontiguousarray(arr.reshape(self.rows, arr.shape[-1]))
+            y = _body_modes_numba(sig2d, self.m_num, self.m_a1, self.m_a2, self.mode_state).reshape(arr.shape)
+        else:
+            y = arr.copy()
         full = oaconvolve(y, self.fir.reshape((1,)*(y.ndim-1)+(-1,)), axes=-1)
         full[..., :self.tail.shape[-1]] += self.tail
         n = y.shape[-1]
@@ -1008,7 +1112,7 @@ def _spans(assignment, total, adaptive, piece):
             yield begin, min(off, begin+piece), active, False, off
 
 
-def _choose_force(x, force, active, parameters, state, decisions, on, off):
+def _choose_force(x, force, active, parameters, state, decisions, on, off, pool=None):
     """Choose force with the actual string history, using deterministic lookahead.
 
     The preview forks mechanical state, not audio: only the chosen bow force
@@ -1024,23 +1128,29 @@ def _choose_force(x, force, active, parameters, state, decisions, on, off):
         trial[s] = np.clip(trial[s]*factor, 0, 1)
         return trial, _kernel(x[0], trial, x[2], x[3], x[4], x[5], x[6], *parameters, state)[1]
 
-    for row in active:
-        s = row['string']-1
-        best, candidates = None, []
-        with ThreadPoolExecutor(os.cpu_count()) as pool:
+    own_pool = pool is None
+    if own_pool:
+        pool = ThreadPoolExecutor(os.cpu_count())
+    try:
+        for row in active:
+            s = row['string']-1
+            best, candidates = None, []
             attempts = list(pool.map(lambda factor: attempt(s, factor), HELMHOLTZ_FACTORS))
-        for factor, (trial, adhered) in zip(HELMHOLTZ_FACTORS, attempts):
-            # Check the bow contact mid-note and at its end, after the entry.
-            checks = [helmholtz(adhered[s, round(a*n):round(b*n)], x[0][s, round(a*n):round(b*n)], RATE)
-                      for a, b in ((.3, .6), (.65, .94))]
-            # Prefer the calibrated centre of the Helmholtz corridor.
-            score = helmholtz_score(checks)-.5*abs(math.log(factor))
-            candidates.append(dict(factor=factor, score=score, checks=checks))
-            if best is None or score > best[0]:
-                best = score, trial, factor
-        force = best[1]
-        factors.append((s, best[2]))
-        decisions.append(dict(time=on/RATE, off=off/RATE, string=s+1, pitch=row['pitch'], factor=best[2], candidates=candidates))
+            for factor, (trial, adhered) in zip(HELMHOLTZ_FACTORS, attempts):
+                # Check the bow contact mid-note and at its end, after the entry.
+                checks = [helmholtz(adhered[s, round(a*n):round(b*n)], x[0][s, round(a*n):round(b*n)], RATE)
+                          for a, b in ((.3, .6), (.65, .94))]
+                # Prefer the calibrated centre of the Helmholtz corridor.
+                score = helmholtz_score(checks)-.5*abs(math.log(factor))
+                candidates.append(dict(factor=factor, score=score, checks=checks))
+                if best is None or score > best[0]:
+                    best = score, trial, factor
+            force = best[1]
+            factors.append((s, best[2]))
+            decisions.append(dict(time=on/RATE, off=off/RATE, string=s+1, pitch=row['pitch'], factor=best[2], candidates=candidates))
+    finally:
+        if own_pool:
+            pool.shutdown(wait=True)
     return factors
 
 
@@ -1103,37 +1213,43 @@ def render(rows, seconds, owners=1, config=None, diagnostics=False, player=True,
         done += k
 
     factors = []
-    for on, off, active, first, end in _spans(assignment, n*OVERSAMPLE, player and feedback and c['player']['preview'], block*OVERSAMPLE):
-        while on+len(inputs) < off:
-            k = source(produced, min(n, produced+block))
-            # Controls are smooth at 48 kHz; hold them for the oversampled junction.
-            # Per-sample finger damping is re-rooted to keep its decay per second.
-            held = np.repeat(np.stack([k[name] for name in ('pitch', 'force', 'speed', 'beta', 'damping', 'roughness', 'excite')]), OVERSAMPLE, axis=2)
-            held[4] **= 1/OVERSAMPLE
-            inputs.put(held)
-            weights.put(k['intensity'])
-            places.put(k['attribution'])
-            dyn_q.put(k['dynamics'])
+    use_preview = bool(player and feedback and c['player']['preview'])
+    preview_pool = ThreadPoolExecutor(os.cpu_count()) if use_preview else None
+    try:
+        for on, off, active, first, end in _spans(assignment, n*OVERSAMPLE, use_preview, block*OVERSAMPLE):
+            while on+len(inputs) < off:
+                k = source(produced, min(n, produced+block))
+                # Controls are smooth at 48 kHz; hold them for the oversampled junction.
+                # Per-sample finger damping is re-rooted to keep its decay per second.
+                held = np.repeat(np.stack([k[name] for name in ('pitch', 'force', 'speed', 'beta', 'damping', 'roughness', 'excite')]), OVERSAMPLE, axis=2)
+                held[4] **= 1/OVERSAMPLE
+                inputs.put(held)
+                weights.put(k['intensity'])
+                places.put(k['attribution'])
+                dyn_q.put(k['dynamics'])
+                if trace:
+                    for name in ('speed', 'pitch', 'roughness'):
+                        traced[name].append(k[name])
+                produced = min(n, produced+block)
+            x = inputs.take(off-on)
+            if active and first:
+                factors = _choose_force(x, x[1].copy(), active, parameters, state, decisions, on, end, pool=preview_pool)
+            force = x[1]
+            if active:
+                force = force.copy()
+                for s, factor in factors:
+                    force[s] = np.clip(force[s]*factor, 0, 1)
+            # This is the only committed mechanical state, including all passive
+            # strings and the adhesion history at slurred finger changes.
+            result, adhered, state = _kernel(x[0], force, x[2], x[3], x[4], x[5], x[6], *parameters, state)
             if trace:
-                for name in ('speed', 'pitch', 'roughness'):
-                    traced[name].append(k[name])
-            produced = min(n, produced+block)
-        x = inputs.take(off-on)
-        if active and first:
-            factors = _choose_force(x, x[1].copy(), active, parameters, state, decisions, on, end)
-        force = x[1]
-        if active:
-            force = force.copy()
-            for s, factor in factors:
-                force[s] = np.clip(force[s]*factor, 0, 1)
-        # This is the only committed mechanical state, including all passive
-        # strings and the adhesion history at slurred finger changes.
-        result, adhered, state = _kernel(x[0], force, x[2], x[3], x[4], x[5], x[6], *parameters, state)
-        if trace:
-            traced['stick'].append(adhered)
-            traced['force'].append(force)
-        bridge.put(decimate(result))
-        emit()
+                traced['stick'].append(adhered)
+                traced['force'].append(force)
+            bridge.put(decimate(result))
+            emit()
+    finally:
+        if preview_pool is not None:
+            preview_pool.shutdown(wait=True)
     if n:
         bridge.put(decimate.flush()[:, :n-done-len(bridge)])
         emit(final=True)
