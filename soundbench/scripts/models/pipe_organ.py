@@ -78,8 +78,12 @@ def spectrum(f0, fam, rng):
         ripple = rng.normal(0, fam['ripple_db']/2, len(db)); ripple[0] = 0
         h = np.arange(1, len(db)+1); a = 10**((db+ripple)/20)
         h, a = h[h*f0 < SR*.45], a[h*f0 < SR*.45]
+        if len(h) == 0:
+            return h, a
         return h, a/math.sqrt(np.sum(a**2)/2)
     top = min(SR*.45, 12*fam['cutoff_hz'])
+    if f0 >= SR*.45:
+        return np.empty(0, float), np.empty(0, float)
     h = np.arange(1, max(1, min(80, int(top/f0)))+1)
     a = h**-fam['power']/np.sqrt(1+(h*f0/fam['cutoff_hz'])**4)
     a = a*np.where(h % 2 == 0, fam['even'], 1.0)
@@ -122,7 +126,9 @@ def measured_pipe(f0, on, total, fam, rs, rn):
     t = np.arange(total)/SR
     harmonics, amps = spectrum(f0, fam, rs)
     phases = rs.uniform(0, 2*np.pi, len(harmonics))
-    y = sum(a*np.sin(2*np.pi*f0*h*t+ph) for h, a, ph in zip(harmonics, amps, phases))
+    y = np.zeros(total)
+    for h, a, ph in zip(harmonics, amps, phases):
+        y += a*np.sin(2*np.pi*f0*h*t+ph)
     y = y+breath(f0, fam, total, rn)
     tau = fam['attack_s']*(130/max(f0, 30))**fam['attack_power']
     y *= (1-np.exp(-t/tau))*10**(at_knots(f0, fam, 'level_db')[0]/20)
@@ -137,12 +143,13 @@ def pipe(f0, on, total, fam, cfg, rs, rn):
     harmonics, amps = spectrum(f0, fam, rs)
     phases = rs.uniform(0, 2*np.pi, len(harmonics))
     tau0 = fam['attack_s']*(130/max(f0, 30))**.3
-    m = min(total, ramp_samples(tau0, harmonics[-1]))
     y = np.zeros(total)
-    for h, a, ph in zip(harmonics, amps, phases):
-        s = a*np.sin(2*np.pi*f0*h*t+ph)
-        s[:m] *= 1-np.exp(-t[:m]/attack_tau(tau0, h))
-        y += s
+    if len(harmonics):
+        m = min(total, ramp_samples(tau0, harmonics[-1]))
+        for h, a, ph in zip(harmonics, amps, phases):
+            s = a*np.sin(2*np.pi*f0*h*t+ph)
+            s[:m] *= 1-np.exp(-t[:m]/attack_tau(tau0, h))
+            y += s
     # Speech: a short burst of band-limited noise around the 2nd-3rd harmonic.
     d = fam['chiff_ms']/1000; c = min(int(4*d*SR), total)
     centre = min(max(f0*fam['chiff_harmonic'], 250), 4500)

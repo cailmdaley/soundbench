@@ -90,7 +90,8 @@ def scrape(m, k, strength, held, rng):
     at = held*(1.35*place-.35*place**2)+rng.normal(0, .04*held/ticks, ticks)
     level = k["rise_db"]*(place-1)*min(1, held/.3)+rng.normal(0, k["scatter_db"], ticks)
     size = int(.35*SR)
-    y = np.zeros(int((held+.1)*SR)+size)
+    max_t = max(held+.1, float(np.max(at))+.01) if len(at) else held+.1
+    y = np.zeros(int(math.ceil(max_t*SR))+size)
     for t, db in zip(at, level):
         i = max(0, int(t*SR))
         y[i:i+size] += measured_stroke(m, strength*10**(db/20), size, SR, rng, k["tune"]*m["tune"])

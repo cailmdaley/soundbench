@@ -400,7 +400,8 @@ def render(rows, seconds, config=None, instrument="flabiol", controls=(), track_
         audio = sosfilt(butter(1, c["tilt_hz"], fs=sr, output="sos"), audio)
     if instrument == "flabiol" and c["speak_s"]:
         step = -math.expm1(-1/(c["speak_s"]*sr))
-        audio = audio*lfilter([step], [1, step-1], (p > .5).astype(float))
+        cc2 = np.maximum(_cc_lane(controls, 2, len(f), sr, 96)/96, 1e-6)
+        audio = audio*lfilter([step], [1, step-1], (p > .5*cc2).astype(float))
     # Turbulent flow at the exposed fipple/reed radiates outside the bore loop.
     # Keep its seed independent of the acoustic excitation's draws.
     air_band = [c["air_low_hz"], c["air_high_hz"]] if instrument == "flabiol" else [1800, 14000]
