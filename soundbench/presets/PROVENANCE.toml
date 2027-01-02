@@ -1042,3 +1042,59 @@ sha256 = [
     "cithara_ab5_nail_rr1.wav:afec11e935a177f75579a0198da35da6f7ac730d05c9019d08e037576f34a437",
     "cithara_b5_nail_rr1.wav:9871ab0cb1787859af94bf293e11e29ac1b48e229868bc51ff0c5fe4afd97f0e",
 ]
+
+[[sets]]
+name = "Oud, Egyptian/Arabic"
+files = [
+    "oud/default.toml",
+]
+basis = "Six-course fretless waveguide, risha excitation, double-course crossing stagger and signed-residue 18-mode pear-bowl/spruce-rosette corpus fitted via differentiable JAX optimization (oud_fit.py) to 17 train / 9 held-out (34.6%) isolated acoustic oud notes: 19.76% ERB hearing balance (vs 69.89% prior), 7.89 dB corpus 1/3-oct RMSE (9.97 dB per-note active), T20 0.938 vs 0.884 s, T30 0.848 vs 0.809 s, max held-out pitch err 0.85c, quarter-tone err <=0.65c, JAX/Numba parity 0.104 dB / 0.9997"
+limits = "Combines solo Arabic oud recordings across two rooms/microphones (secondary-source tilt absorbed during training, discarded at export); no listening approval recorded."
+
+[[sets.sources]]
+creator = "Andy R. Jordan"
+title = "Oud music by Andy R. Jordan 2v2"
+url = "https://upload.wikimedia.org/wikipedia/commons/7/7a/Oud_music_by_Andy_R._Jordan_2v2.wav"
+recording_terms = "CC BY-SA 3.0"
+sha256 = "e279a05fad636f53af64cceb4570329ed0ab77203a31d7871f7e0f2a8a20e016"
+relation = "Measurement/calibration; no waveform is bundled"
+
+[[sets.sources]]
+creator = "Andy R. Jordan"
+title = "Oud music by Andy R. Jordan 1V2 long"
+url = "https://upload.wikimedia.org/wikipedia/commons/2/2f/Oud_music_by_Andy_R._Jordan_1V2_long.wav"
+recording_terms = "CC BY-SA 3.0"
+sha256 = "b1bc8625efda6a0925ea496f1ca3c5728f9859cf762c221e65f6a22a3ca42709"
+relation = "Measurement/calibration; no waveform is bundled"
+
+[[sets.sources]]
+creator = "Andy R. Jordan"
+title = "Oud music by Andy R. Jordan 1V2 short"
+url = "https://upload.wikimedia.org/wikipedia/commons/f/f7/Oud_music_by_Andy_R._Jordan_1V2_short.wav"
+recording_terms = "CC BY-SA 3.0"
+sha256 = "08e1da8a9c2884c49fde6ebba025bddd874c28e8859a654a1b690983257fe608"
+relation = "Measurement/calibration; no waveform is bundled"
+
+[[sets.sources]]
+creator = "hieronyme"
+title = "Fez Ud Tuning (Freesound 162410)"
+url = "https://cdn.freesound.org/previews/162/162410_614053-hq.mp3"
+recording_terms = "CC BY 4.0"
+sha256 = "0ff56bb7f8cecf026b9cf349bfb02310b28a1d24f21aeaa4f19daa9b8056ac2d"
+relation = "Measurement/calibration; no waveform is bundled"
+
+[[sets]]
+name = "Oud, Istanbul"
+files = [
+    "oud/istanbul.toml",
+]
+basis = "Six-course fretless waveguide, risha excitation and signed-residue 18-mode corpus fitted via differentiable JAX optimization (oud_fit.py) to 12 train / 6 held-out (33.3%) isolated notes from a solo Istanbul/Turkish oud recording: 19.78% ERB hearing balance, 6.31 dB corpus 1/3-oct RMSE (8.47 dB per-note active), JAX/Numba parity 0.098 dB / 0.9999"
+limits = "Single recorded instrument and microphone; no listening approval recorded."
+
+[[sets.sources]]
+creator = "xserra"
+title = "Turkish/Istanbul Oud solo (Freesound 115226)"
+url = "https://cdn.freesound.org/previews/115/115226_43-hq.mp3"
+recording_terms = "CC BY 4.0"
+sha256 = "0f6be0510d90a577d018d9c37416c31906152735f90ddc6f69fea9461b7d4598"
+relation = "Measurement/calibration; no waveform is bundled"
