@@ -42,6 +42,7 @@ The playing sheet under `references/` documents each instrument's controls and p
 | `trombone` | 53 | `default`: tenor trombone | Unreviewed. Fitted to VSCO 2 CE sustains; extrapolated above F4. |
 | `clarinet` | 60 | `default`: B-flat clarinet in a room; `anechoic`: the same model fitted to anechoic notes | Unreviewed. Beating reed, cylinder and register hole; no altissimo above C6. |
 | `flute` | 72 | `default`: concert flute fitted to Iowa anechoic notes | Unreviewed. Jet-driven open pipe that overblows its first-octave fingerings. |
+| `nay` | 62 | `default`: Egyptian oblique-rim cane nay (MIDI 50–91, three overblown registers), fitted to Freesound ney recordings (held-out 1/3-oct RMSE 6.69 dB, HNR 19.3 vs 19.9 dB, pitch MAE 0.99c); `kawala`: deeper Nubian/Sa'idi 6-hole folk kawala (MIDI 48–88), fitted to Freesound kaval recordings (held-out 1/3-oct RMSE 7.66 dB, HNR 23.6 vs 23.4 dB, pitch MAE 2.0c) | Unreviewed. Oblique-rim air jet with bore-coupled turbulence, pitch-tracked edge-tone SVFs, automatic half-hole shading on quarter tones (and CC20), maqam tuning tables, and persistent ±200c MIDI pitchwheel. |
 | `skinpipe` | 60 | `default` | Invented: a reed pipe whose bell is a drum skin, with sympathetic string courses. Approved, on Era. |
 | `tambori` | 36 | `default` | Approved, on Era. An unfitted physical tabor. |
 | `castanyoles` | 60 | `default`: fitted to orchestral castanets | Approved, on Era. Mallorcan construction is not established. |

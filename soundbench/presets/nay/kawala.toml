@@ -1,0 +1,126 @@
+sample_rate = 48000
+seed = 2302
+output_gain = 0.0768
+compass = [
+    48,
+    88,
+]
+register_breaks = [
+    67,
+    79,
+]
+pressure = [
+    0.18587510408551944,
+    1.039699180306237,
+]
+pressure_slope = 0.6188218061569121
+register_pressure = [
+    1.0,
+    1.0236729401048286,
+    1.5211825911068302,
+]
+jet_ratio = 0.4028380551221057
+register_jet_ratio = [
+    1.0,
+    0.9526929950458243,
+    0.980976814321428,
+]
+jet_gain = 0.6755349386132474
+jet_offset = 0.3052964086411766
+jet_asym = -0.0908629716091527
+jet_lowpass = 2.066698964075957
+loss_hz = 1886.5240665153879
+loss_gain = 0.8
+bore_bleed = 0.2407650216804928
+jet_noise = 0.26
+breath_noise = 0.10951
+chiff_noise = 0.052
+chiff_ms = 38.0
+edge1_gain = 0.13527
+edge2_gain = 0.05018
+edge1_q = 10.5
+edge2_q = 8.0
+air_hz = 1308.65
+air_q = 1.6843
+air_pitch_slope = 1.1459
+half_hole_auto = 0.9
+half_hole_damp = 0.075
+half_hole_lp_drop = 0.28
+half_hole_air = 1.05
+formant1 = [
+    348.67,
+    2.452,
+    0.619,
+]
+formant2 = [
+    1184.91,
+    5.789,
+    2.874,
+]
+lowpass_hz = 12320.45
+highpass_hz = 68.88
+attack_s = 0.065
+release_s = 0.1
+slur_s = 0.036
+tail_seconds = 1.0
+vibrato_cents = 22.0
+vibrato_hz = 5.0
+tremor_cents = 3.2
+pressure_pitch_cents = 20.0
+tuning_cents = [
+    -11.0,
+    -10.5,
+    -6.0,
+    -7.5,
+    -7.5,
+    -7.0,
+    -9.0,
+    -9.5,
+    -8.0,
+    -7.5,
+    -8.5,
+    -8.5,
+    -9.0,
+    -9.0,
+    -9.0,
+    -9.5,
+    -9.5,
+    -10.0,
+    -9.5,
+    -8.5,
+    -9.0,
+    -9.5,
+    -9.0,
+    -9.5,
+    -10.0,
+    -10.0,
+    -10.5,
+    -10.5,
+    -10.5,
+    -10.5,
+    -11.0,
+    -6.0,
+    -6.0,
+    -7.0,
+    -7.0,
+    -7.0,
+    -7.5,
+    -7.5,
+    -8.0,
+    -8.5,
+    -8.5,
+]
+
+[gesture]
+attack_curve = 1.2
+swell_depth = 0.18
+swell_peak = 0.45
+slur_dip = 0.1
+vibrato_delay_s = 0.35
+vibrato_ramp_s = 0.3
+vibrato_cents = 8.0
+vibrato_hz = 5.0
+vibrato_breath = 0.08
+onset_scoop_cents = -12.0
+onset_scoop_ms = 42.0
+release_sag_cents = 7.0

@@ -38,6 +38,7 @@ INSTRUMENT_SPECS: dict[str, InstrumentSpec] = {
     "trombone": InstrumentSpec("render_chamber_winds.py", mix=(0.0, 0.25)),
     "clarinet": InstrumentSpec("render_chamber_winds.py", mix=(0.0, -0.15)),
     "flute": InstrumentSpec("render_chamber_winds.py", mix=(0.0, -0.3)),
+    "nay": InstrumentSpec("render_nay.py", mix=(0.0, 0.15)),
     "skinpipe": InstrumentSpec("render_skinpipe.py", mix=(0.0, -0.1)),
     "guitar": InstrumentSpec("render_guitar.py", mix=(-6.0, -0.35), sfz="instruments/guitar.sfz", cc64=True),
     "electric-guitar": InstrumentSpec("render_electric_guitar.py", cc64=True),

@@ -1098,3 +1098,68 @@ url = "https://cdn.freesound.org/previews/115/115226_43-hq.mp3"
 recording_terms = "CC BY 4.0"
 sha256 = "0f6be0510d90a577d018d9c37416c31906152735f90ddc6f69fea9461b7d4598"
 relation = "Measurement/calibration; no waveform is bundled"
+
+[[sets]]
+name = "Nay"
+files = [
+    "nay/default.toml",
+    "nay/kawala.toml",
+]
+basis = "Oblique-rim air-jet cane flute waveguide with bore-coupled rim turbulence, pitch-tracked ZDF SVF edge-tone resonators (adapting oblique-rim concepts from Anomaly's blood-sound, MIT), warm escaping lip-air band, open cane-node formants, and automatic half-hole shading on quarter-tone offsets; fitted on GPU (Stage 1 Sobol/DE/CMA-ES on the nonlinear jet-bore oscillator + Stage 2 Optax Adam A-weighted multi-scale STFT and 1/3-octave polish, every third unique pitch held out) to Freesound ney recordings (default: 7 held-out pitches, -23 LUFS 1/3-octave RMSE 6.69 dB, HNR 19.30 vs 19.86 dB, pitch MAE 0.99c, 0/126 compass non-speaking, Numba-vs-JAX f64 parity 5.65e-16) and rim-blown kaval recordings (kawala: 4 held-out pitches, 1/3-octave RMSE 7.66 dB, HNR 23.63 vs 23.38 dB, pitch MAE 2.00c, 0/123 compass non-speaking, f64 parity 9.74e-16). Bayati E-half-flat and pitchwheel -2048 sit within 3.0c; CC20 half-hole shading lowers HNR by 8.3 dB (default) / 10.5 dB (kawala) within 3.5c."
+limits = "Reference recordings span MIDI 57–86 (ney) and 64–86 (kaval) from solo improvisations and maqam scales; outer low/high compass extremes, velocity response, half-hole shading depth, and expression gestures are physically constrained priors; automatic half-hole shading also engages on held-out microtonal inflections near -25..-40c (MIDI 71/76). No waveform is bundled."
+
+[[sets.sources]]
+creator = "ajaysm"
+title = "Scale of Huzzam Makam, Freesound 194637"
+url = "https://freesound.org/people/ajaysm/sounds/194637/"
+recording_terms = "CC BY 4.0"
+sha256 = "f02f3881ad47786dee4f5d9c368e0ae9de6ae3f60d341fd5a7ba02756153af51"
+relation = "Primary harmonic, 1/3-octave, and breath-halo calibration for nay/default; no waveform is bundled"
+
+[[sets.sources]]
+creator = "xserra"
+title = "ney.wav (recorded in Istanbul), Freesound 115398"
+url = "https://freesound.org/people/xserra/sounds/115398/"
+recording_terms = "CC BY 4.0"
+sha256 = "3b71c5f91d06bef14b36c7031d3b538604822b0a6a69efd5a77684cf19d6c127"
+relation = "Primary low/mid-register calibration for nay/default; no waveform is bundled"
+
+[[sets.sources]]
+creator = "avnonsen"
+title = "ney-1.wav, Freesound 440815"
+url = "https://freesound.org/people/avnonsen/sounds/440815/"
+recording_terms = "CC0 1.0"
+sha256 = "9219922752119de211155a94d49e65972af8b0d9509c12c567c0a715b5422d71"
+relation = "Gap-pitch calibration for nay/default; no waveform is bundled"
+
+[[sets.sources]]
+creator = "Tomlija (played by Boris Todorovic)"
+title = "Traditional Eastern instrument Kaval - improvisation, Freesound 110332"
+url = "https://freesound.org/people/Tomlija/sounds/110332/"
+recording_terms = "CC BY 3.0"
+sha256 = "10a1bc92ff2d523db42456bbe1d1030d0ea025d1e3bfefee67c334aa5e732cd6"
+relation = "Primary rim-blown kaval calibration for nay/kawala; no waveform is bundled"
+
+[[sets.sources]]
+creator = "cms4f"
+title = "Kaval Play 15.wav, Freesound 159153"
+url = "https://freesound.org/people/cms4f/sounds/159153/"
+recording_terms = "CC0 1.0"
+sha256 = "7c5f5e5e7d0e66538464912d2efce7a7a9db2b101980a0b68c7e01eb5c451eb5"
+relation = "Supplementary kaval calibration for nay/kawala; no waveform is bundled"
+
+[[sets.sources]]
+creator = "cms4f"
+title = "Kaval Play 12.wav, Freesound 159148"
+url = "https://freesound.org/people/cms4f/sounds/159148/"
+recording_terms = "CC0 1.0"
+sha256 = "8f160bdaa3838f2cecd531b2a30a8bc79daf1a49e0ac28ee1a91e5a602f052b3"
+relation = "Supplementary kaval calibration for nay/kawala; no waveform is bundled"
+
+[[sets.sources]]
+creator = "cms4f"
+title = "Kaval Play 06.wav, Freesound 159144"
+url = "https://freesound.org/people/cms4f/sounds/159144/"
+recording_terms = "CC0 1.0"
+sha256 = "0eb14c0940cf9f1e2e2827e19b58a7ba80d5a909b5b76362b543cbbe038d597e"
+relation = "Supplementary kaval calibration for nay/kawala; no waveform is bundled"

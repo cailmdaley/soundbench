@@ -1,0 +1,127 @@
+sample_rate = 48000
+seed = 2301
+output_gain = 0.4209
+compass = [
+    50,
+    91,
+]
+register_breaks = [
+    69,
+    81,
+]
+pressure = [
+    0.05905595775340502,
+    0.5583303364781826,
+]
+pressure_slope = 0.504850649078569
+register_pressure = [
+    1.0,
+    0.7909915336704348,
+    0.8998662940522577,
+]
+jet_ratio = 0.4009718848563354
+register_jet_ratio = [
+    1.0,
+    0.8988295835405367,
+    1.051834600034264,
+]
+jet_gain = 0.7642372488157831
+jet_offset = 0.23409694543317727
+jet_asym = -0.15007010440069996
+jet_lowpass = 2.663983673947443
+loss_hz = 3285.028909296774
+loss_gain = 0.8003895763251533
+bore_bleed = 0.20785465576241544
+jet_noise = 0.26
+breath_noise = 0.11965
+chiff_noise = 0.04
+chiff_ms = 32.0
+edge1_gain = 0.13429
+edge2_gain = 0.09729
+edge1_q = 12.0
+edge2_q = 9.0
+air_hz = 1209.79
+air_q = 0.5607
+air_pitch_slope = 0.5195
+half_hole_auto = 0.85
+half_hole_damp = 0.065
+half_hole_lp_drop = 0.24
+half_hole_air = 0.85
+formant1 = [
+    401.81,
+    -6.696,
+    1.513,
+]
+formant2 = [
+    2204.95,
+    -6.511,
+    0.629,
+]
+lowpass_hz = 8846.28
+highpass_hz = 59.57
+attack_s = 0.055
+release_s = 0.09
+slur_s = 0.032
+tail_seconds = 1.0
+vibrato_cents = 18.0
+vibrato_hz = 5.3
+tremor_cents = 2.5
+pressure_pitch_cents = 16.0
+tuning_cents = [
+    -18.0,
+    -18.0,
+    -15.0,
+    -13.5,
+    -12.5,
+    -13.0,
+    -13.0,
+    -13.0,
+    -13.5,
+    -13.5,
+    -13.5,
+    -13.5,
+    -14.0,
+    -14.5,
+    -14.5,
+    -14.5,
+    -14.0,
+    -14.5,
+    -15.0,
+    -16.5,
+    -16.0,
+    -16.0,
+    -16.0,
+    -16.5,
+    -17.0,
+    -17.0,
+    -17.0,
+    -17.5,
+    -17.5,
+    -17.5,
+    -18.0,
+    -4.0,
+    -4.0,
+    -4.5,
+    -4.5,
+    -4.5,
+    -4.5,
+    -5.0,
+    -5.0,
+    -5.0,
+    -5.5,
+    -5.5,
+]
+
+[gesture]
+attack_curve = 1.15
+swell_depth = 0.14
+swell_peak = 0.45
+slur_dip = 0.08
+vibrato_delay_s = 0.35
+vibrato_ramp_s = 0.3
+vibrato_cents = 6.0
+vibrato_hz = 5.3
+vibrato_breath = 0.06
+onset_scoop_cents = -8.0
+onset_scoop_ms = 35.0
+release_sag_cents = 5.0
