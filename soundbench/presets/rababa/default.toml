@@ -1,0 +1,288 @@
+# Egyptian/Nubian rababa: GPU-fitted stretched goatskin drumhead, shell resonator, and horsehair bow.
+[engine]
+sample_rate = 48000
+seed = 1973
+tail_seconds = 2.0
+output_gain = 0.96451
+
+[strings]
+open_midi = [
+    62,
+    55,
+]
+max_semitones = 24
+loss_taps = 257
+impedance = [
+    0.095,
+    0.13,
+]
+decay_hz = [
+    150,
+    500,
+    1500,
+    4000,
+    10000,
+    20000,
+]
+decay_t60 = [
+    1.45,
+    0.95,
+    0.42,
+    0.16,
+    0.065,
+    0.03,
+]
+dispersion = -0.025
+coupling = 0.018
+release_seconds = 0.15
+
+[strings.tunings]
+G3D4 = [
+    62,
+    55,
+]
+D3A3 = [
+    57,
+    50,
+]
+A3D4 = [
+    62,
+    57,
+]
+D4G4 = [
+    67,
+    62,
+]
+D4A4 = [
+    69,
+    62,
+]
+C4G3 = [
+    60,
+    55,
+]
+
+[bow]
+mu_static = 0.82
+mu_dynamic = 0.28
+stribeck_velocity = 0.1
+friction = "hyperbolic"
+bite_seconds = 0.018
+force = 0.11
+speed = 0.12
+position = 0.13
+attack_seconds = 0.055
+change_seconds = 0.012
+roughness = 0.035
+roughness_hz = 2400
+pressure_wobble = 0.012
+speed_wobble = 0.024
+wobble_hz = [
+    3,
+    28,
+]
+ribbon_hz = 3569.8
+ribbon_dynamics = 1.1
+rosin_noise_gain = 0.008
+rosin_noise_hz = 3100.0
+rosin_noise_q = 0.9
+
+[player]
+calibration = "rababa"
+vibrato_cents = 16.0
+vibrato_after = 0.55
+vibrato_delay = 0.2
+vibrato_ramp = 0.18
+vibrato_rate = 5.6
+stroke_seconds = 3.2
+change_dip = 0.03
+drift = 0.14
+drift_hz = [
+    0.3,
+    2.0,
+]
+dynamics_speed = 1.6
+dynamics_position = 0.55
+dynamics_force = 0.0
+pluck_seconds = 0.003
+pluck_release_ratio = 0.25
+pluck_lowpass_hz = 1800.0
+pluck_position = 0.22
+pluck_force = 0.28
+portamento_ms = 85.0
+preview = true
+
+[body]
+envelope_hz = [
+    120.0,
+    142.1,
+    168.3,
+    199.2,
+    235.9,
+    279.3,
+    330.8,
+    391.7,
+    463.8,
+    549.1,
+    650.2,
+    770.0,
+    911.7,
+    1079.6,
+    1278.3,
+    1513.6,
+    1792.3,
+    2122.3,
+    2513.0,
+    2975.6,
+    3523.5,
+    4172.2,
+    4940.3,
+    5849.8,
+    6926.7,
+    8202.0,
+    9712.0,
+    11500.0,
+]
+envelope_db = [
+    -28.753,
+    -24.782,
+    -20.888,
+    -17.043,
+    -13.333,
+    -8.848,
+    -5.476,
+    -3.116,
+    -0.82,
+    -0.03,
+    0.381,
+    0.118,
+    0.046,
+    -0.038,
+    -0.537,
+    -1.493,
+    -3.346,
+    -6.703,
+    -10.719,
+    -14.4,
+    -17.606,
+    -20.536,
+    -22.617,
+    -23.04,
+    -22.946,
+    -24.216,
+    -27.001,
+    -29.781,
+]
+tilt_db_per_octave = 0.0
+shell_modes = [
+    [
+        197.83,
+        0.0454,
+        0.8327,
+    ],
+    [
+        311.59,
+        0.0485,
+        1.6208,
+    ],
+    [
+        323.8,
+        0.0613,
+        -0.8172,
+    ],
+    [
+        532.79,
+        0.0518,
+        -0.0094,
+    ],
+    [
+        532.63,
+        0.0552,
+        -0.1813,
+    ],
+    [
+        694.36,
+        0.0617,
+        0.5659,
+    ],
+    [
+        964.57,
+        0.0518,
+        -0.9956,
+    ],
+    [
+        1084.35,
+        0.0576,
+        -0.8577,
+    ],
+    [
+        1255.68,
+        0.0309,
+        -0.4875,
+    ],
+    [
+        1373.41,
+        0.0364,
+        -0.873,
+    ],
+    [
+        1640.12,
+        0.0558,
+        -0.9644,
+    ],
+    [
+        1774.52,
+        0.0562,
+        -1.3251,
+    ],
+    [
+        1916.24,
+        0.0248,
+        -0.7147,
+    ],
+    [
+        2310.05,
+        0.0138,
+        -1.1209,
+    ],
+    [
+        2671.31,
+        0.0161,
+        -0.8675,
+    ],
+    [
+        2799.12,
+        0.0183,
+        -1.4551,
+    ],
+    [
+        3182.77,
+        0.0109,
+        -2.5257,
+    ],
+    [
+        3983.32,
+        0.0108,
+        -2.1954,
+    ],
+    [
+        5275.07,
+        0.0107,
+        -1.6974,
+    ],
+    [
+        6398.23,
+        0.0326,
+        -1.6519,
+    ],
+]
+
+[body.membrane]
+fundamental_hz = 488.98
+bridge_radius = 0.34
+radius_m = 0.082
+max_hz = 3600.0
+t60_fundamental = 0.0523
+damping_exponent = 0.554
+weight_tilt = -0.862
+gain = 0.369

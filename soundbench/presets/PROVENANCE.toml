@@ -1263,3 +1263,75 @@ url = "https://github.com/freepats/button-accordion-HN"
 recording_terms = "CC0 1.0"
 sha256 = "1f273b331061ca72e32321b3673fdff1c66d056a0877456f1ed1499781fec36c"
 relation = "Differentiable 2-reed musette detuning, register taper, beating depth, grille formants and release calibration; no waveform is bundled"
+
+[[sets]]
+name = "Rababa"
+files = [
+    "rababa/data/player.json",
+    "rababa/default.toml",
+]
+basis = "Two-string coupled bowed waveguide (96 kHz hyperbolic Stribeck bow junction, rosin grain/friction bed, dynamic post-bridge bow-ribbon rounding) driving a stretched circular goatskin Bessel membrane (f01 = 489 Hz), 20-mode shell resonator, and 28-knot minimum-phase radiation envelope; fitted via differentiable JAX GPU optimization (rababa_fit.py) with strict time-disjoint held-out splits (7/22 = 31.8% held-out across all 5 sources, -23 LUFS, 0.00 LU delta): held-out 1/3-octave RMSE 5.59 dB, skin formant 400-1800 Hz -0.55 vs -0.06 dB, slow beating 2.78 vs 2.57 dB, 0 null corridors across 37 calibrated pitches (MIDI 50-86, median width 5.37x), max compass pitch error 0.55c, Bayati E-half-flat -0.47c, Numba-vs-JAX parity 0.000 dB waveguide / 0.037 dB (r = 0.9992) skin body."
+limits = "Reference corpus blends solo skin-resonator spike fiddles (rebab, Moroccan rebab, Javanese rebab, Persian kamancheh, Turkish kemence) in different rooms; player gestures, portamento ease, and outer compass extremes are physically constrained priors; unreviewed. No waveform is bundled."
+
+[[sets.sources]]
+creator = "redafs"
+title = "Rebab (Freesound 348175)"
+url = "https://freesound.org/people/redafs/sounds/348175/"
+recording_terms = "CC BY 4.0"
+sha256 = "4e5eb105bbdcb2481a32425db64c00c33ba0268be63bde285b5f48bcbf2f7296"
+relation = "Primary mid/upper-register skin-fiddle timbre, HNR, and held-out calibration for rababa/default; no waveform is bundled"
+
+[[sets.sources]]
+creator = "brightonmatt2"
+title = "Moroccan Rebab (Freesound 338238)"
+url = "https://freesound.org/people/brightonmatt2/sounds/338238/"
+recording_terms = "CC0 1.0"
+sha256 = "1d6aaeb14acb92ab740949917a9423a4b631cfcfb43e54121be01185bd7f6f0f"
+relation = "Mid-register nasal skin-resonator calibration and held-out check for rababa/default; no waveform is bundled"
+
+[[sets.sources]]
+creator = "RTB45"
+title = "Javanese Rebab (Freesound 253960)"
+url = "https://freesound.org/people/RTB45/sounds/253960/"
+recording_terms = "CC BY 4.0"
+sha256 = "65770a50cc3e83a4f2453e547feeb50395559a32a67d4e2ebbacb943d8a7a05b"
+relation = "Lower-register two-string skin-bowl calibration and held-out check for rababa/default; no waveform is bundled"
+
+[[sets.sources]]
+creator = "AryaTabibzadeh2000"
+title = "Dokhtaran-e Quchan (Kamancheh solo intro, Wikimedia Commons)"
+url = "https://upload.wikimedia.org/wikipedia/commons/e/ea/Dokhtaran-e_Quchan-_%D8%AF%D8%AE%D8%AA%D8%B1%D8%A7%D9%86_%D9%82%D9%88%DA%86%D8%A7%D9%86.ogg"
+recording_terms = "CC0 1.0"
+sha256 = "8a060c9589e98afb6f09549965fa41049f9d35634619ded1bf52a17fcf8700c9"
+relation = "Skin-bowl spike-fiddle timbre across G3–Eb5 and held-out check for rababa/default; no waveform is bundled"
+
+[[sets.sources]]
+creator = "ajaysm"
+title = "Ussak Kemence (Freesound 194700)"
+url = "https://freesound.org/people/ajaysm/sounds/194700/"
+recording_terms = "CC BY 4.0"
+sha256 = "d5f74226537e2eadc77dc479e44695fee82c365bcee80ebb3fa0c2889945ab3f"
+relation = "Lower-register bowed modal timbre and held-out check for rababa/default; no waveform is bundled"
+
+[[sets]]
+name = "Fiddle, Cairo kamanja"
+files = [
+    "fiddle/kamanja.toml",
+]
+basis = "Warm Egyptian/Arabic maqam violin preset (GDGD default, GDAE available) combining the calibrated fiddle bow/string waveguide (matching fiddle/data/player.json Helmholtz corridors and pitch-flattening compensation across MIDI 55-96) with dynamic post-bridge bow-ribbon rounding (3143 Hz) and a 24-mode damped wooden corpus + 28-knot minimum-phase envelope fitted via differentiable JAX GPU optimization (rababa_fit.py) to solo Arab-Andalusian violin notes (4/12 = 33.3% time-disjoint held-out, -23 LUFS, 0.00 LU delta) with warm VSCO 2 CE outer-register anchors: held-out 1/3-octave RMSE 5.35 dB (vs 19.82 dB shipped fiddle), centroid 712.9 vs 701.9 Hz, all four bands within 0.6 dB (2-5 kHz -13.47 vs -13.79 dB), Bayati E-half-flat -0.78c, D4-D6 compass -0.57..+3.00c (G3 +9.32c), NumPy-vs-JAX body parity 0.032 dB (r = 0.9951)."
+limits = "Single recorded solo Arab violin plus orchestral VSCO 2 CE anchors; player Helmholtz corridors share the calibrated fiddle table; unreviewed. No waveform is bundled."
+
+[[sets.sources]]
+creator = "xserra (performed by Amin Chaachoo)"
+title = "Arab-Andalusian Solo Violin (Freesound 182731)"
+url = "https://freesound.org/people/xserra/sounds/182731/"
+recording_terms = "CC BY 4.0"
+sha256 = "9e9ba4430f4ce57fd17e02400417bb5ed71a4ef372b5063551559e8e4c0520eb"
+relation = "Primary Arab kamanja timbre, 2–5 kHz warmth balance, and held-out validation for fiddle/kamanja; no waveform is bundled"
+
+[[sets.sources]]
+creator = "Versilian Studios (Samuel Gossner)"
+title = "VSCO 2 Community Edition: Solo Violin arco vibrato (p)"
+url = "https://github.com/sgossner/VSCO-2-CE"
+recording_terms = "CC0 1.0"
+relation = "Outer-register warm anchor calibration for fiddle/kamanja; no waveform is bundled"

@@ -30,6 +30,7 @@ INSTRUMENT_SPECS: dict[str, InstrumentSpec] = {
     "fiddle": InstrumentSpec("render_fiddle.py"),
     "viola": InstrumentSpec("render_fiddle.py"),
     "cello": InstrumentSpec("render_fiddle.py"),
+    "rababa": InstrumentSpec("render_rababa.py", mix=(0.0, -0.15)),
     "chimera": InstrumentSpec("render_chimera.py", singer=True),
     "flabiol": InstrumentSpec("render_flabiol.py", mix=(0.0, -0.2)),
     "xeremia": InstrumentSpec("render_xeremia.py", mix=(0.0, 0.2)),

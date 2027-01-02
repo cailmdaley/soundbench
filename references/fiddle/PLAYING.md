@@ -11,7 +11,11 @@ fiddle = { model = "fiddle", gain_db = 6, pan = 0.15 }
 
 [fiddle_model]
 tuning = "AEAE"          # standard, AEAE, ADAE, GDGD, or four MIDI pitches high to low
-# preset = "modern"   # brighter, untilted; the default is the old-time fiddle
+# preset = "modern"      # brighter, untilted; "kamanja" is the warm Cairo Arabic maqam violin (GDGD default)
+# maqam = "bayati"       # optional maqam from soundbench.scripts.models.maqam
+# tonic = "D"            # tonic note name or pitch class 0..11
+# nuance = "24tet"       # 24tet (50c quarter tones) or traditional
+# bend_range = 2.0       # pitchwheel range in semitones (+/-200c for +/-8192)
 
 [fiddle_strings]
 fiddle = 2               # optional selector -> physical string, high to low
@@ -20,7 +24,7 @@ fiddle = 2               # optional selector -> physical string, high to low
 
 `gain_db = 6` is a starting mix setting, not a calibrated balance against every other instrument.
 A raw old-time reel stem measures about −36 LUFS before stem gain, room and mastering.
-The default preset is the old-time tone (−1 dB/octave above 1 kHz); `modern` is the same body untilted, as a close modern recording hears it.
+The default preset is the old-time tone (−1 dB/octave above 1 kHz); `modern` is the same body untilted, as a close modern recording hears it; `kamanja` is the warm Cairo Arabic maqam violin preset (default `GDGD` tuning, `GDAE` also available) combining the calibrated `fiddle` bow/string waveguide with post-bridge bow-ribbon rounding and a 24-mode wooden corpus.
 
 ## Pitch, dynamics and physical strings
 
@@ -76,7 +80,7 @@ Normal stopped notes longer than 0.7 s default to 12-cent vibrato after 250 ms, 
 Set CC1=0 for a deliberately straight long tone.
 CC2 supplies absolute manual newtons, including for notes carrying mid-note force events; raw mode uses preset force until overridden.
 CC1/5/16/20/21/22/23/25/26/27/28/68 are latched at note-on, not edited mid-note.
-CC64 and MIDI pitch bend are ignored.
+CC64 is ignored. Standard MIDI pitchwheel (±200 cents for ±8192, configurable via `bend_range`) persists per channel across consecutive notes, ignores resets landing at `note_off` so releasing tails stay on pitch, and composes additively with `maqam`, `tonic`, `nuance`, and `tuning_cents`.
 
 ## Gestures
 
