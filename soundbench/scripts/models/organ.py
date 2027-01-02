@@ -13,7 +13,7 @@ high harmonics fold back by octaves. Wheel phases are shared across keys.
 import math
 import numpy as np
 from numba import njit
-from scipy.signal import butter, sosfilt, lfilter
+from scipy.signal import butter, sosfilt, lfilter, resample_poly
 from .keys_common import SR, ROOT, load_config as _load, validate, curve, smooth, finish
 from . import amplifier
 from .dsp import lowshelf_sos as _lowshelf_sos, peaking_sos
@@ -26,6 +26,20 @@ GEARS = np.array([(85,104),(71,82),(67,73),(35,36),(69,67),(12,11),
 OFFSETS = (-12, 7, 0, 12, 19, 24, 28, 31, 36)
 LEAKS = (7, 14, 16, 21, 26, 33)   # unrelated wheels heard under a held M100 key, in semitones from it
 SHAFT_HZ = 20.0
+
+
+def _saturate_4x(x, drive, asym=0.0):
+    """4x-oversampled tanh preamp saturation so upper harmonics stay below Nyquist."""
+    if drive <= 0.0 or len(x) == 0 or not np.any(x):
+        return x
+    z = resample_poly(x, 4, 1, axis=0)
+    u = z * drive
+    if abs(asym) > 1e-9:
+        tb = math.tanh(asym)
+        shaped = (np.tanh(u + asym) - tb) / (1.0 - tb * tb) / drive
+    else:
+        shaped = np.tanh(u) / drive
+    return resample_poly(shaped, 1, 4, axis=0)[:len(x)]
 
 
 def _peaking_sos(fc, q, gain_db, sr=SR):
@@ -778,11 +792,7 @@ def _render_reed_voice(notes, seconds, cfg, controls):
         drive = float(cfg['preamp']['drive'])
         if drive > 0.0:
             asym = float(v.get('preamp_asymmetry', 0.0))
-            if abs(asym) > 1e-9:
-                u = out * drive
-                out = (np.tanh(u + asym) - math.tanh(asym)) / (1.0 - math.tanh(asym) ** 2) / drive
-            else:
-                out = np.tanh(out * drive) / drive
+            out = _saturate_4x(out, drive, asym)
 
     # Physical acoustic cabinet & rotary speaker stage
     cab_cfg = cfg.get('cabinet', {})
@@ -828,7 +838,9 @@ def render(notes, seconds, config=None, controls=()):
         end = min(n,off+round(release*12*SR)); t = np.arange(start,end)/SR
         env = np.ones(len(t)); r = np.arange(end-start)
         env *= np.minimum(1,r/(SR*.002))
-        env *= np.exp(-np.maximum(r-(off-start),0)/(SR*release))
+        u_rel = np.maximum(r-(off-start),0.0)/SR
+        tau_r = min(.001, .25*release)
+        env *= np.exp(-(u_rel-tau_r*(1.0-np.exp(-u_rel/tau_r)))/release)
         for j, offset in enumerate(OFFSETS):
             p = wheel_pitch(note['pitch']+offset); hz = wheel_frequency(p)
             if hz > SR*.45: continue
@@ -854,7 +866,7 @@ def render(notes, seconds, config=None, controls=()):
             tt = np.arange(count)/SR
             noise = rng.normal(size=count)
             noise = sosfilt(butter(1,1400,'highpass',fs=SR,output='sos'),noise)
-            out[when:when+count] += click*amount*noise*np.exp(-tt/cfg['contacts']['click_decay_s'])
+            out[when:when+count] += click*amount*noise*(1.0-np.exp(-tt/.0005))*np.exp(-tt/cfg['contacts']['click_decay_s'])
     pc = cfg['percussion']
     triggers = [t for t,_ in percussion_triggers(notes)]
     for note in sorted(notes,key=lambda x:(x['time'],x['pitch'])):
@@ -868,7 +880,9 @@ def render(notes, seconds, config=None, controls=()):
         end = min(n,round(note['off']*SR)+round(release*12*SR))
         t = np.arange(start,end)/SR; age = t-start_time
         envelope = (1-np.exp(-age/.001))*np.exp(-age/tau)
-        envelope *= np.exp(-np.maximum(t-note['off'],0)/release)
+        tau_r = min(.001, .25*release)
+        u_rel_p = np.maximum(t-note['off'],0.0)
+        envelope *= np.exp(-(u_rel_p-tau_r*(1.0-np.exp(-u_rel_p/tau_r)))/release)
         envelope *= np.minimum(1,np.maximum(t-note['time'],0)/.001)
         p = wheel_pitch(note['pitch']+(12 if harmonic==2 else 19))
         out[start:end] += pc['gain']*(.55 if soft else 1)*envelope*np.sin(2*np.pi*wheel_frequency(p)*t+phases[p-24])
@@ -876,5 +890,5 @@ def render(notes, seconds, config=None, controls=()):
     out = scanner(out,modes,cfg)
     expression = smooth(curve(controls,11,n,127)/127,.01)
     drive = cfg['preamp']['drive']
-    out = np.tanh(out*drive)/drive*expression
+    out = _saturate_4x(out, drive)*expression
     return finish(leslie(out,controls,cfg) if cfg['leslie']['enabled'] else np.column_stack((out,out)),cfg['engine']['output_gain'])
