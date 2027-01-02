@@ -116,14 +116,25 @@ def play(events, shapes, samples, sr, opens, gaps, places, stiffness, detune, de
     plane's motion dies away against the first's.
     """
     lanes, frets = len(opens), len(places)
+    n_taps = len(taps)
     owners = int(events[:, 3].max())+1 if len(events) else 1
     out = np.zeros((owners, samples))
     q, p = np.zeros((lanes, 2, partials)), np.zeros((lanes, 2, partials))
     turn, ring, omega = np.zeros((lanes, 2, partials)), np.zeros((lanes, 2, partials)), np.zeros((lanes, 2, partials))
-    phi, tap = np.zeros((lanes, frets, partials)), np.zeros((lanes, len(taps), partials))
+    phi, tap = np.zeros((lanes, frets, partials)), np.zeros((lanes, n_taps, partials))
+    tap_v0 = np.zeros((lanes, n_taps, partials))
+    tap_v1 = np.zeros((lanes, n_taps, partials))
+    tap_u0 = np.zeros((lanes, n_taps, partials))
+    tap_u1 = np.zeros((lanes, n_taps, partials))
+    rw = np.zeros(partials)
+    n2 = np.empty(partials)
+    for n in range(partials):
+        n2[n] = (n + 1.0) * (n + 1.0)
     matrix, gap = np.zeros((lanes, frets, frets)), np.zeros((lanes, frets))
     first = np.zeros(lanes, np.int64)
     count = np.zeros(lanes, np.int64)
+    active_c = np.zeros(lanes, np.int64)
+    stretch_coeff = np.zeros(lanes)
     pitch, start_pitch, target = opens.copy(), opens.copy(), opens.copy()
     ramp_start, ramp = np.zeros(lanes), np.ones(lanes)
     owner, token = np.zeros(lanes, np.int64), np.full(lanes, -1, np.int64)
@@ -133,9 +144,11 @@ def play(events, shapes, samples, sr, opens, gaps, places, stiffness, detune, de
     share = np.array([math.cos(tilt), math.sin(tilt)])            # of each plane's swing that faces the frets
     across = np.array([-math.sin(tilt), math.cos(tilt)])
     heard = share+sideways*across
+    sh0, sh1 = share[0], share[1]
+    hd0, hd1 = heard[0], heard[1]
     down = np.zeros(frets)
     rest = np.zeros((lanes, frets), np.int64)     # the first sample at which the string could reach each fret
-    pulled, pull_start, pull = np.zeros((lanes, 2, len(taps))), np.zeros(lanes), np.zeros(lanes)
+    pulled, pull_start, pull = np.zeros((lanes, 2, n_taps)), np.zeros(lanes), np.zeros(lanes)
     puller = np.zeros(lanes, np.int64)
     fastest = np.zeros(lanes)                     # farthest any point of it can move toward the frets in one sample
     checked = np.full(lanes, -(1 << 40), np.int64)
@@ -160,23 +173,24 @@ def play(events, shapes, samples, sr, opens, gaps, places, stiffness, detune, de
                 if ev[5] >= 0:
                     owner[s], token[s], extra[s], loss[s] = int(ev[3]), int(ev[6]), 0, ev[5]
                     q[s] += shapes[i]
+                    alive[s] = True
                 stale[s] = True
             elif kind == 3:
                 length = 2**(-(ev[4]-opens[s])/12)
                 pull_start[s], pull[s], puller[s] = t, max(1., ev[7]), int(ev[3])
-                for k in range(len(taps)):
+                for k in range(n_taps):
                     pulled[s, :, k] = 0
                     for n in range(partials):
                         f = math.sin(math.pi*(n+1)*taps[k]/length)
-                        pulled[s, 0, k] += f*(share[0]*shapes[i, 0, n]+share[1]*shapes[i, 1, n])
-                        pulled[s, 1, k] += f*(heard[0]*shapes[i, 0, n]+heard[1]*shapes[i, 1, n])
+                        pulled[s, 0, k] += f*(sh0*shapes[i, 0, n]+sh1*shapes[i, 1, n])
+                        pulled[s, 1, k] += f*(hd0*shapes[i, 0, n]+hd1*shapes[i, 1, n])
             rest[s], checked[s] = t, t-256
             i += 1
         for s in range(lanes):
             if pull[s] > 0:
                 x = math.pi*(t-pull_start[s])/pull[s]
                 if x < math.pi:
-                    for k in range(len(taps)):
+                    for k in range(n_taps):
                         u = .5*(1-math.cos(x))*pulled[s, 0, k]
                         v = .5*math.pi/pull[s]*math.sin(x)*pulled[s, 1, k]
                         if magnet > 0:
@@ -186,7 +200,7 @@ def play(events, shapes, samples, sr, opens, gaps, places, stiffness, detune, de
                     pull[s] = 0
             if not alive[s]:
                 continue
-            if t % BLOCK == 0 or stale[s]:
+            if (t & 31) == 0 or stale[s]:
                 x = min(1., (t-ramp_start[s])/ramp[s])
                 wanted = start_pitch[s]+x*x*(3-2*x)*(target[s]-start_pitch[s])
                 if stale[s] or abs(wanted-pitch[s]) > 1e-6:
@@ -194,96 +208,164 @@ def play(events, shapes, samples, sr, opens, gaps, places, stiffness, detune, de
                     pitch[s], stale[s] = wanted, False
                     hz = 440*2**((pitch[s]-69)/12)
                     count[s] = c = _tune(s, hz, partials, stiffness[s], detune[s], decay_hz, decay_rate[s], loss[s], aside, extra[s], sr, turn, ring, omega)
-                    q[s, :, c:] = p[s, :, c:] = 0
+                    active_c[s] = c
+                    stretch_coeff[s] = 0.5 * stretch[s] * 4.0 ** ((pitch[s] - opens[s]) / 12.0)
+                    for n in range(c, partials):
+                        q[s, 0, n] = q[s, 1, n] = p[s, 0, n] = p[s, 1, n] = 0.0
                     length = 2**(-(pitch[s]-opens[s])/12)
                     stop = min(max(int(round(pitch[s]-opens[s])), 0), frets)
                     first[s] = stop
                     for j in range(stop, frets):
                         gap[s, j] = gaps[stop, j]
                         _shape(c, places[j]/length, phi[s, j])
+                    for n in range(c):
+                        rw[n] = (sh0*sh0*ring[s, 0, n]/omega[s, 0, n]
+                                 + sh1*sh1*ring[s, 1, n]/omega[s, 1, n])
                     for a in range(stop, frets):
-                        for b in range(stop, frets):
-                            matrix[s, a, b] = 0
-                            for plane in range(2):
-                                matrix[s, a, b] += share[plane]**2*np.sum(phi[s, a, :c]*phi[s, b, :c]*ring[s, plane, :c]/omega[s, plane, :c])
-                    for k in range(len(taps)):
+                        pa = phi[s, a]
+                        for b in range(a, frets):
+                            pb = phi[s, b]
+                            acc = 0.0
+                            for n in range(c):
+                                acc += pa[n] * pb[n] * rw[n]
+                            matrix[s, a, b] = acc
+                            matrix[s, b, a] = acc
+                    for k in range(n_taps):
                         _shape(c, taps[k]/length, tap[s, k])
+                        ap_fac = -0.5 * (math.pi * apertures[k] / length) ** 2
                         for n in range(c):
-                            tap[s, k, n] *= math.exp(-.5*((n+1)*math.pi*apertures[k]/length)**2)
-                    level = 0.
+                            tv = tap[s, k, n] * math.exp(ap_fac * n2[n])
+                            tap[s, k, n] = tv
+                            tap_v0[s, k, n] = tv * hd0 * omega[s, 0, n]
+                            tap_v1[s, k, n] = tv * hd1 * omega[s, 1, n]
+                            tap_u0[s, k, n] = tv * sh0
+                            tap_u1[s, k, n] = tv * sh1
+                    level = 0.0
                     for n in range(c):
                         level += abs(q[s, 0, n])+abs(q[s, 1, n])+abs(p[s, 0, n])+abs(p[s, 1, n])
                     if level < 1e-9:
                         alive[s] = False
                         continue
             c = count[s]
-            for plane in range(2):
-                qs, ps, a, b = q[s, plane], p[s, plane], turn[s, plane], ring[s, plane]
-                for n in range(c):
-                    x, y = qs[n], ps[n]
-                    qs[n], ps[n] = a[n]*x+b[n]*y, a[n]*y-b[n]*x
-            # A string that swings wide is longer, so tighter: all of its modes sharpen together.
-            if stretch[s] > 0:
-                longer = 0.
-                for n in range(c):
-                    longer += (n+1)**2*(q[s, 0, n]**2+q[s, 1, n]**2)
-                longer *= stretch[s]*4**((pitch[s]-opens[s])/12)
-                for plane in range(2):
-                    qs, ps, w = q[s, plane], p[s, plane], omega[s, plane]
-                    for n in range(c):
-                        ps[n] -= .5*longer*w[n]*qs[n]
-            if t-checked[s] >= 256:
-                fastest[s], checked[s] = _fastest(q[s], p[s], omega[s], share, c), t
+            ac = active_c[s]
+            q0, p0 = q[s, 0], p[s, 0]
+            q1, p1 = q[s, 1], p[s, 1]
+            t0, r0 = turn[s, 0], ring[s, 0]
+            t1, r1 = turn[s, 1], ring[s, 1]
+            sc = stretch_coeff[s]
+            if sc > 0.0:
+                longer = 0.0
+                for n in range(ac):
+                    x0, y0 = q0[n], p0[n]
+                    nx0 = t0[n]*x0 + r0[n]*y0
+                    ny0 = t0[n]*y0 - r0[n]*x0
+                    q0[n], p0[n] = nx0, ny0
+                    x1, y1 = q1[n], p1[n]
+                    nx1 = t1[n]*x1 + r1[n]*y1
+                    ny1 = t1[n]*y1 - r1[n]*x1
+                    q1[n], p1[n] = nx1, ny1
+                    longer += n2[n] * (nx0*nx0 + nx1*nx1)
+                longer *= sc
+                w0, w1 = omega[s, 0], omega[s, 1]
+                for n in range(ac):
+                    p0[n] -= longer * w0[n] * q0[n]
+                    p1[n] -= longer * w1[n] * q1[n]
+            else:
+                for n in range(ac):
+                    x0, y0 = q0[n], p0[n]
+                    q0[n], p0[n] = t0[n]*x0 + r0[n]*y0, t0[n]*y0 - r0[n]*x0
+                    x1, y1 = q1[n], p1[n]
+                    q1[n], p1[n] = t1[n]*x1 + r1[n]*y1, t1[n]*y1 - r1[n]*x1
+            if t - checked[s] >= 256:
+                # Trim decayed upper modes and retire completely silent strings.
+                while ac > 0 and (abs(q0[ac - 1]) + abs(p0[ac - 1]) + abs(q1[ac - 1]) + abs(p1[ac - 1])) < 1e-13:
+                    ac -= 1
+                active_c[s] = ac
+                level = 0.0
+                for n in range(ac):
+                    level += abs(q0[n]) + abs(p0[n]) + abs(q1[n]) + abs(p1[n])
+                if level < 1e-9:
+                    alive[s] = False
+                    continue
+                fastest[s], checked[s] = _fastest(q[s], p[s], omega[s], share, ac), t
             # What lies below a fret's top is pushed back up to it. The blows add up along the string.
             struck = False
-            for j in range(first[s], frets):
-                force[j] = 0
+            fs = first[s]
+            inv_fastest = 1.0 / fastest[s]
+            for j in range(fs, frets):
+                force[j] = 0.0
                 if t < rest[s, j]:
                     down[j] = FAR
                     continue
-                d = 0.
-                f, qa, qb = phi[s, j], q[s, 0], q[s, 1]
-                for n in range(c):
-                    d += f[n]*(share[0]*qa[n]+share[1]*qb[n])
-                down[j] = d+gap[s, j]
-                struck = struck or down[j] < 0
-                rest[s, j] = t+int(min(max(down[j], 0.)/fastest[s], 256.))
+                d = 0.0
+                f = phi[s, j]
+                for n in range(ac):
+                    d += f[n]*(sh0*q0[n] + sh1*q1[n])
+                dj = d + gap[s, j]
+                down[j] = dj
+                if dj < 0.0:
+                    struck = True
+                    rest[s, j] = t
+                else:
+                    step = dj * inv_fastest
+                    rest[s, j] = t + (256 if step >= 256.0 else int(step))
             if struck:
-                # A blow at one fret can press the string onto any other.
-                for j in range(first[s], frets):
+                # A blow at one fret can press the string onto any other and re-excite upper modes.
+                ac = c
+                active_c[s] = c
+                for j in range(fs, frets):
                     if down[j] == FAR:
-                        d = 0.
-                        f, qa, qb = phi[s, j], q[s, 0], q[s, 1]
+                        d = 0.0
+                        f = phi[s, j]
                         for n in range(c):
-                            d += f[n]*(share[0]*qa[n]+share[1]*qb[n])
-                        down[j] = d+gap[s, j]
+                            d += f[n]*(sh0*q0[n] + sh1*q1[n])
+                        down[j] = d + gap[s, j]
                     rest[s, j] = t
                 checked[s] = t-256
                 for _ in range(12):
-                    for j in range(first[s], frets):
+                    for j in range(fs, frets):
                         r = down[j]
-                        for k in range(first[s], frets):
-                            if force[k] > 0:
+                        for k in range(fs, frets):
+                            if force[k] > 0.0:
                                 r += matrix[s, j, k]*force[k]
-                        force[j] = max(0., force[j]-r/(matrix[s, j, j]*(1+give)))
-                for j in range(first[s], frets):
-                    if force[j] > 0:
+                        nv = force[j] - r/(matrix[s, j, j]*(1.0+give))
+                        force[j] = nv if nv > 0.0 else 0.0
+                for j in range(fs, frets):
+                    fj = force[j]
+                    if fj > 0.0:
                         f = phi[s, j]
                         for plane in range(2):
                             qs, ps, a, b, w = q[s, plane], p[s, plane], turn[s, plane], ring[s, plane], omega[s, plane]
+                            sfj = share[plane] * fj
                             for n in range(c):
-                                kick = share[plane]*force[j]*f[n]/w[n]
+                                kick = sfj * f[n] / w[n]
                                 qs[n] += b[n]*kick
                                 ps[n] += a[n]*kick
-            for k in range(len(taps)):
-                u = v = 0.
-                f = tap[s, k]
-                for n in range(c):
-                    v += f[n]*(heard[0]*omega[s, 0, n]*p[s, 0, n]+heard[1]*omega[s, 1, n]*p[s, 1, n])
-                    u += f[n]*(share[0]*q[s, 0, n]+share[1]*q[s, 1, n])
-                if magnet > 0:
-                    v *= (1+u/magnet)**-3 if u > -.8*magnet else 125.
-                out[owner[s], t] += weights[k]*v
+            own_s = owner[s]
+            if magnet > 0.0:
+                inv_mag = 1.0 / magnet
+                neg_lim = -0.8 * magnet
+                for k in range(n_taps):
+                    u = 0.0
+                    v = 0.0
+                    tv0, tv1 = tap_v0[s, k], tap_v1[s, k]
+                    tu0, tu1 = tap_u0[s, k], tap_u1[s, k]
+                    for n in range(ac):
+                        v += tv0[n]*p0[n] + tv1[n]*p1[n]
+                        u += tu0[n]*q0[n] + tu1[n]*q1[n]
+                    if u > neg_lim:
+                        d_m = 1.0 + u * inv_mag
+                        v /= d_m * d_m * d_m
+                    else:
+                        v *= 125.0
+                    out[own_s, t] += weights[k] * v
+            else:
+                for k in range(n_taps):
+                    v = 0.0
+                    tv0, tv1 = tap_v0[s, k], tap_v1[s, k]
+                    for n in range(ac):
+                        v += tv0[n]*p0[n] + tv1[n]*p1[n]
+                    out[own_s, t] += weights[k] * v
     return out
 
 

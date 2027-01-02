@@ -267,8 +267,11 @@ def _render(events, pulses, samples, owners_count, sr, opens, t60, mix, dispersi
     lanes = len(opens)
     rich = bank.shape[1] > 0
     filters = np.zeros((lanes, 65))
-    history = np.zeros((lanes, 65))
+    history = np.zeros((lanes, 130))
     stage_x, stage_y = np.zeros((lanes, 3)), np.zeros((lanes, 3))
+    has_stages = np.zeros(lanes, np.bool_)
+    for s in range(lanes):
+        has_stages[s] = (stages[s, 0] != 0.0) or (stages[s, 1] != 0.0) or (stages[s, 2] != 0.0)
     delay = np.zeros((lanes, size))
     injection = np.zeros((lanes, size))
     ap_y = np.zeros(lanes)
@@ -279,6 +282,8 @@ def _render(events, pulses, samples, owners_count, sr, opens, t60, mix, dispersi
     owner, token = np.zeros(lanes, np.int64), np.full(lanes, -1, np.int64)
     extra_loss = np.ones(lanes)
     loss_target = np.ones(lanes)
+    prev_extra = np.ones(lanes)
+    log_extra_val = np.zeros(lanes)
     # Running sum of per-sample log loss; its difference over one period is a round trip's loss.
     log_loss = np.zeros((lanes, size))
     damp_glide = glide if continuous else 1.0 - math.exp(-1.0 / (0.002 * sr))
@@ -289,14 +294,23 @@ def _render(events, pulses, samples, owners_count, sr, opens, t60, mix, dispersi
         if rich:
             ints[s], aps[s], filters[s] = _rich_coefficients(pitch[s], sr, dispersion[s], bank, s, stages[s])
     modes = len(modal_c)
+    use_body = (head_pickup != 0.0) or (feedback != 0.0)
     y1, y2 = np.zeros((owners_count, modes)), np.zeros((owners_count, modes))
     out = np.zeros((owners_count, samples))
     forces = np.zeros(owners_count)
     waves = np.zeros(lanes)
     head_previous = 0.0
     event_index = 0
+    inv_lanes = 1.0 / lanes
+    pos = 0
+    hpos = 64
     for n in range(samples):
-        pos = n % size
+        if n > 0:
+            pos += 1
+            if pos == size:
+                pos = 0
+        hpos = hpos - 1 if hpos > 0 else 64
+        prev_pos = pos - 1 if pos > 0 else size - 1
         while event_index < len(events) and events[event_index, 0] <= n:
             ev = events[event_index]
             kind, s = int(ev[1]), int(ev[2])
@@ -364,47 +378,71 @@ def _render(events, pulses, samples, owners_count, sr, opens, t60, mix, dispersi
             event_index += 1
         common = 0.0
         for s in range(lanes):
-            frac = min(1.0, (n - ramp_start[s]) / ramp_length[s])
-            if shape[s] == 1:
-                frac = frac * frac * (3.0 - 2.0 * frac)
-            desired = start_pitch[s] + frac * (target[s] - start_pitch[s])
-            new_pitch = pitch[s] + smoothing * (desired - pitch[s])
-            if abs(new_pitch - pitch[s]) > 1e-10:
-                pitch[s] = new_pitch
-                ints[s], aps[s], gains[s] = _coefficients(pitch[s], sr, mix[s], dispersion[s], t60[s])
-                if rich:
-                    ints[s], aps[s], filters[s] = _rich_coefficients(pitch[s], sr, dispersion[s], bank, s, stages[s])
-            read = (pos - ints[s]) % size
-            extra_loss[s] += damp_glide * (loss_target[s] - extra_loss[s])
-            if abs(loss_target[s] - extra_loss[s]) < 1e-12:
-                extra_loss[s] = loss_target[s]
+            if pitch[s] != target[s] or n <= ramp_start[s] + ramp_length[s]:
+                frac = min(1.0, (n - ramp_start[s]) / ramp_length[s])
+                if shape[s] == 1:
+                    frac = frac * frac * (3.0 - 2.0 * frac)
+                desired = start_pitch[s] + frac * (target[s] - start_pitch[s])
+                new_pitch = pitch[s] + smoothing * (desired - pitch[s])
+                if abs(new_pitch - pitch[s]) > 1e-10:
+                    pitch[s] = new_pitch
+                    ints[s], aps[s], gains[s] = _coefficients(pitch[s], sr, mix[s], dispersion[s], t60[s])
+                    if rich:
+                        ints[s], aps[s], filters[s] = _rich_coefficients(pitch[s], sr, dispersion[s], bank, s, stages[s])
+            ints_s = ints[s]
+            read = pos - ints_s
+            if read < 0:
+                read += size
+            read_m1 = read - 1 if read > 0 else size - 1
+            el = extra_loss[s]
+            lt = loss_target[s]
+            if el != lt:
+                el += damp_glide * (lt - el)
+                if abs(lt - el) < 1e-12:
+                    el = lt
+                extra_loss[s] = el
+            if el != prev_extra[s]:
+                prev_extra[s] = el
+                log_extra_val[s] = 0.0 if el == 1.0 else math.log(el)
             dent = 1.0
-            if continuous:
+            if continuous and n - contact_start[s] < contact:
                 # The contact never spans a whole round trip, so a high note keeps its new pulse.
-                width = min(contact, max(1, ints[s] - 2))
+                width = ints_s - 2 if ints_s - 2 > 1 else 1
+                if width > contact:
+                    width = contact
                 if n - contact_start[s] < width:
                     dent -= (1.0 - contact_keep) * 0.5 * (1.0 - math.cos(2.0 * math.pi * (n - contact_start[s]) / width))
-            total = log_loss[s, (pos - 1) % size] + math.log(extra_loss[s]) / max(1, ints[s])
+            denom = ints_s if ints_s > 1 else 1
+            total = log_loss[s, prev_pos] + log_extra_val[s] / denom
             log_loss[s, pos] = total
-            scale = dent * math.exp(total - log_loss[s, read])
+            diff = total - log_loss[s, read]
+            scale = dent if diff == 0.0 else dent * math.exp(diff)
             x = delay[s, read]
-            y = aps[s] * x + delay[s, (read - 1) % size] - aps[s] * ap_y[s]
+            aps_s = aps[s]
+            y = aps_s * x + delay[s, read_m1] - aps_s * ap_y[s]
             ap_y[s] = y
-            d = dispersion[s] * y + disp_x[s] - dispersion[s] * disp_y[s]
+            disp_s = dispersion[s]
+            d = disp_s * y + disp_x[s] - disp_s * disp_y[s]
             disp_x[s], disp_y[s] = y, d
-            v = ((1.0 - mix[s]) * d + mix[s] * loss_prev[s]) * gains[s] * scale
-            loss_prev[s] = d
             if rich:
-                for stage in range(3):
-                    filtered = stages[s, stage]*d + stage_x[s, stage] - stages[s, stage]*stage_y[s, stage]
-                    stage_x[s, stage] = d if abs(d) >= threshold else 0.
-                    stage_y[s, stage] = filtered if abs(filtered) >= threshold else 0.
-                    d = stage_y[s, stage]
-                history[s, n % 65] = d if abs(d) >= threshold else 0.
-                v = 0.
+                if has_stages[s]:
+                    for stage in range(3):
+                        st_c = stages[s, stage]
+                        filtered = st_c * d + stage_x[s, stage] - st_c * stage_y[s, stage]
+                        stage_x[s, stage] = d if abs(d) >= threshold else 0.0
+                        stage_y[s, stage] = filtered if abs(filtered) >= threshold else 0.0
+                        d = stage_y[s, stage]
+                hd = d if abs(d) >= threshold else 0.0
+                history[s, hpos] = hd
+                history[s, hpos + 65] = hd
+                v = 0.0
                 for k in range(65):
-                    v += filters[s, k]*history[s, (n-k) % 65]
+                    v += filters[s, k] * history[s, hpos + k]
                 v *= scale
+                loss_prev[s] = d
+            else:
+                v = ((1.0 - mix[s]) * d + mix[s] * loss_prev[s]) * gains[s] * scale
+                loss_prev[s] = d
             if abs(ap_y[s]) < threshold:
                 ap_y[s] = 0.0
             if abs(disp_x[s]) < threshold:
@@ -414,30 +452,35 @@ def _render(events, pulses, samples, owners_count, sr, opens, t60, mix, dispersi
             if abs(loss_prev[s]) < threshold:
                 loss_prev[s] = 0.0
             waves[s] = v
-            common += v / lanes
-        forces[:] = 0.0
+            common += v * inv_lanes
+        for o in range(owners_count):
+            forces[o] = 0.0
+        direct_keep = 1.0 - coupling - feedback
         for s in range(lanes):
             drive = injection[s, pos]
             injection[s, pos] = 0.0
-            v = (1.0 - coupling - feedback) * waves[s] + coupling * common + feedback * head_previous
-            delay[s, pos] = v + drive
+            v = direct_keep * waves[s] + coupling * common + feedback * head_previous + drive
             # Flush far above IEEE subnormal range, below any audible level.
-            if abs(delay[s, pos]) < threshold:
-                delay[s, pos] = 0.0
+            delay[s, pos] = v if abs(v) >= threshold else 0.0
             forces[owner[s]] += waves[s] + drive
-        head_previous = 0.0
-        for o in range(owners_count):
-            head = 0.0
-            for m in range(modes):
-                y = modal_c[m] * y1[o, m] - modal_r2[m] * y2[o, m] + modal_in[m] * forces[o]
-                if abs(y) < threshold:
-                    y = 0.0
-                y2[o, m], y1[o, m] = y1[o, m], y
-                head += modal_weights[m] * y
-            head_previous += head
-            out[o, n] = output_gain * (head_pickup * head + string_pickup * forces[o])
-            if abs(out[o, n]) < threshold:
-                out[o, n] = 0.0
+        if use_body:
+            head_previous = 0.0
+            for o in range(owners_count):
+                head = 0.0
+                fo = forces[o]
+                for m in range(modes):
+                    y = modal_c[m] * y1[o, m] - modal_r2[m] * y2[o, m] + modal_in[m] * fo
+                    if abs(y) < threshold:
+                        y = 0.0
+                    y2[o, m], y1[o, m] = y1[o, m], y
+                    head += modal_weights[m] * y
+                head_previous += head
+                val = output_gain * (head_pickup * head + string_pickup * fo)
+                out[o, n] = val if abs(val) >= threshold else 0.0
+        else:
+            for o in range(owners_count):
+                val = output_gain * string_pickup * forces[o]
+                out[o, n] = val if abs(val) >= threshold else 0.0
     return out
 
 
