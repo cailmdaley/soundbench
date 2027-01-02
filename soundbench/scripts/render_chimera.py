@@ -32,7 +32,8 @@ from soundbench.scripts.singing import (aligned_lyrics, apply_marks, borrow, cha
 
 # The engine's source fork sits at the repository root, beside the package.
 fork = Path(__file__).resolve().parents[2] / "vendor/chimera"
-binary = fork / "target/release/chimera-studio"
+import os
+binary = Path(os.environ.get("CHIMERA_STUDIO", fork / "target/release/chimera-studio"))
 UPSTREAM = "d361a82ce1b18d0ac19001aab19169ff2c1eb9e8"
 ARPA = dict(zip(
     "AA AE AH AO AW AY EH ER EY IH IY OW OY UH UW B CH D DH F G HH JH K L M N NG P R S SH T TH V W Y Z ZH".split(),
