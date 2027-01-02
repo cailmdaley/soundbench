@@ -636,7 +636,10 @@ def splice(rolls, changes, cfg_by_roll, rng, sr=SAMPLE_RATE):
         else:
             y = np.interp(read, axis, source, left=0.0, right=float(source[-1]) if is_last else 0.0)
         out_offset_s = sum(len(q) for q in pieces) / sr
-        y = playback_colour(y, cfg, rng, sr, output_offset_s=out_offset_s) * (env[:, None] if stereo else env)
+        if stereo:
+            y = playback_colour_stereo(y, cfg, rng, sr, output_offset_s=out_offset_s) * env[:, None]
+        else:
+            y = playback_colour(y, cfg, rng, sr) * env
         records.append({"roll": seg["roll"], "program_start_s": round(position, 4),
                         "output_start_s": round(out_offset_s, 4),
                         "seconds": round(out_n / sr, 4)})
