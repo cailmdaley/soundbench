@@ -558,6 +558,8 @@ def render(rows, seconds, c, instrument, controls=(), track_id=0, bends=()):
         jet_noise = c["jet_noise"]*wind_noise(rows, n, sr, c["seed"], track_id, 1, normal=True)
         jet_smooth = 1-np.exp(-2*np.pi*c["jet_lowpass"]*note_hz/sr)
         audio = _flute(delay, jet_delay, jet_smooth, speed, jet_noise, sr, c["jet_gain"], c["jet_offset"], lb, la)
+        # Far-field radiated pressure carries no DC offset from the asymmetric jet profile.
+        audio = sosfilt(butter(1, 20, btype="highpass", fs=sr, output="sos"), audio)
     # The bell's own resonance, the player's hand in a horn's bell, or a reed's body.
     if "resonance" in c:
         hz, db, q = c["resonance"]
