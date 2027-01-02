@@ -13,7 +13,8 @@ import tomllib
 
 import numpy as np
 from numba import njit
-from scipy.signal import butter, lfilter, resample_poly, sosfilt
+from scipy.signal import butter, resample_poly, sosfilt
+from soundbench.scripts.models.dsp import highshelf_sos as _highshelf_sos, peaking_sos as _peaking_sos_raw
 from soundbench.scripts.paths import ROOMS, merged
 
 SR = 48000
@@ -74,37 +75,7 @@ def load_amp_preset(name="combo-clean"):
 
 
 def _peaking_sos(fc, gain_db, q, sr=SR):
-    if abs(gain_db) < 1e-6 or not (20.0 < fc < sr * 0.48):
-        return None
-    a = 10.0 ** (gain_db / 40.0)
-    w0 = 2.0 * math.pi * fc / sr
-    alpha = math.sin(w0) / (2.0 * q)
-    cw = math.cos(w0)
-    b0 = 1.0 + alpha * a
-    b1 = -2.0 * cw
-    b2 = 1.0 - alpha * a
-    a0 = 1.0 + alpha / a
-    a1 = -2.0 * cw
-    a2 = 1.0 - alpha / a
-    return np.array([[b0 / a0, b1 / a0, b2 / a0, 1.0, a1 / a0, a2 / a0]], dtype=np.float64)
-
-
-def _highshelf_sos(fc, gain_db, slope=0.7, sr=SR):
-    if abs(gain_db) < 1e-6 or not (20.0 < fc < sr * 0.48):
-        return None
-    a = 10.0 ** (gain_db / 40.0)
-    w0 = 2.0 * math.pi * fc / sr
-    cw = math.cos(w0)
-    sw = math.sin(w0)
-    alpha = sw / 2.0 * math.sqrt((a + 1.0 / a) * (1.0 / slope - 1.0) + 2.0)
-    t = 2.0 * math.sqrt(a) * alpha
-    b0 = a * ((a + 1.0) + (a - 1.0) * cw + t)
-    b1 = -2.0 * a * ((a - 1.0) + (a + 1.0) * cw)
-    b2 = a * ((a + 1.0) + (a - 1.0) * cw - t)
-    a0 = (a + 1.0) - (a - 1.0) * cw + t
-    a1 = 2.0 * ((a - 1.0) - (a + 1.0) * cw)
-    a2 = (a + 1.0) - (a - 1.0) * cw - t
-    return np.array([[b0 / a0, b1 / a0, b2 / a0, 1.0, a1 / a0, a2 / a0]], dtype=np.float64)
+    return _peaking_sos_raw(fc, gain_db, q, sr=sr, guard=True)
 
 
 @njit(cache=True)

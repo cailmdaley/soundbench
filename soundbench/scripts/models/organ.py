@@ -16,6 +16,7 @@ from numba import njit
 from scipy.signal import butter, sosfilt, lfilter
 from .keys_common import SR, ROOT, load_config as _load, validate, curve, smooth, finish
 from . import amplifier
+from .dsp import lowshelf_sos as _lowshelf_sos, peaking_sos
 from soundbench.scripts.paths import preset_path
 import itertools
 
@@ -28,35 +29,7 @@ SHAFT_HZ = 20.0
 
 
 def _peaking_sos(fc, q, gain_db, sr=SR):
-    A = 10.0 ** (float(gain_db) / 40.0)
-    w0 = 2.0 * math.pi * float(fc) / sr
-    cw = math.cos(w0)
-    alpha = math.sin(w0) / (2.0 * float(q))
-    b0 = 1.0 + alpha * A
-    b1 = -2.0 * cw
-    b2 = 1.0 - alpha * A
-    a0 = 1.0 + alpha / A
-    a1 = -2.0 * cw
-    a2 = 1.0 - alpha / A
-    return np.array([[b0 / a0, b1 / a0, b2 / a0, 1.0, a1 / a0, a2 / a0]], dtype=np.float64)
-
-
-def _lowshelf_sos(fc, gain_db, slope=0.72, sr=SR):
-    if abs(float(gain_db)) < 1e-6:
-        return None
-    A = 10.0 ** (float(gain_db) / 40.0)
-    w0 = 2.0 * math.pi * float(fc) / sr
-    cw = math.cos(w0)
-    sw = math.sin(w0)
-    alpha = sw / 2.0 * math.sqrt(max(1e-9, (A + 1.0 / A) * (1.0 / float(slope) - 1.0) + 2.0))
-    t = 2.0 * math.sqrt(A) * alpha
-    b0 = A * ((A + 1.0) - (A - 1.0) * cw + t)
-    b1 = 2.0 * A * ((A - 1.0) - (A + 1.0) * cw)
-    b2 = A * ((A + 1.0) - (A - 1.0) * cw - t)
-    a0 = (A + 1.0) + (A - 1.0) * cw + t
-    a1 = -2.0 * ((A - 1.0) + (A + 1.0) * cw)
-    a2 = (A + 1.0) + (A - 1.0) * cw - t
-    return np.array([[b0 / a0, b1 / a0, b2 / a0, 1.0, a1 / a0, a2 / a0]], dtype=np.float64)
+    return peaking_sos(fc, gain_db, q, sr=sr)
 
 
 @njit(cache=True)

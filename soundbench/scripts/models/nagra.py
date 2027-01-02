@@ -34,7 +34,8 @@ from pathlib import Path
 
 import numpy as np
 from scipy.signal import butter, lfilter, oaconvolve, resample_poly, sosfilt
-from soundbench.scripts.paths import ROOMS
+from soundbench.scripts.models.dsp import peaking_sos
+from soundbench.scripts.paths import ROOMS, merged as _merged_tables
 
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG = ROOMS / "nagra.toml"
@@ -183,14 +184,8 @@ def transfer_stereo(mono, cfg, sr=SAMPLE_RATE):
 
 
 def merged(base: dict, override: dict | None) -> dict:
-    """Machine defaults with a roll's overrides (one level of tables)."""
-    out = {k: dict(v) if isinstance(v, dict) else v for k, v in base.items()}
-    for key, value in (override or {}).items():
-        if isinstance(value, dict) and isinstance(out.get(key), dict):
-            out[key].update(value)
-        else:
-            out[key] = value
-    return out
+    """Machine defaults with a roll's overrides."""
+    return _merged_tables(base, override or {})
 
 
 # ------------------------------------------------------------------ filters
@@ -202,12 +197,8 @@ def one_pole_lowpass(x, hz, sr=SAMPLE_RATE):
 
 def peaking(x, hz, db, q, sr=SAMPLE_RATE):
     """RBJ peaking EQ."""
-    a = 10 ** (db / 40)
-    w = 2 * math.pi * hz / sr
-    alpha = math.sin(w) / (2 * q)
-    b = np.array([1 + alpha * a, -2 * math.cos(w), 1 - alpha * a])
-    den = np.array([1 + alpha / a, -2 * math.cos(w), 1 - alpha / a])
-    return lfilter(b / den[0], den / den[0], x)
+    sos = peaking_sos(hz, db, q, sr)
+    return lfilter(sos[0, :3], sos[0, 3:], x)
 
 
 def shelf(x, hz, db, sr=SAMPLE_RATE, inverse=False):
@@ -456,59 +447,59 @@ def reverb_send_ir(send_cfg: dict, rng, sr=SAMPLE_RATE) -> np.ndarray:
     return pair / rms_norm
 
 
+def _furthest_distance(r, m):
+    if not isinstance(r, dict):
+        return max(float(r), 0.1)
+    low = min(0.0, min(p[1] for p in r["gain_db"]))
+    return r["far_m"] / 10 ** (low / (20 * m["direct_exponent"]))
+
+
+def _direct_field(sig, distance, m, n, sr):
+    """Distance-delayed, air-attenuated direct path (static or moving) of length `n`."""
+    r0 = m["reference_m"]
+
+    def shaped(r):
+        r = max(float(r), 0.1)
+        corner = m["hf_corner_hz"] / (r / r0) ** m["hf_exponent"]
+        return one_pole_lowpass(sig, corner, sr) * (r0 / r) ** m["direct_exponent"]
+
+    if isinstance(distance, dict):
+        points = np.asarray(distance["gain_db"])
+        gain = np.interp(np.arange(n) / sr, points[:, 0], points[:, 1])
+        low, high = min(0.0, points[:, 1].min()), max(5.0, points[:, 1].max())
+        far = distance["far_m"] / 10 ** (low / (20 * m["direct_exponent"]))
+        near = distance["far_m"] / 10 ** (high / (20 * m["direct_exponent"]))
+        weight = np.clip((10 ** (gain / 20) - 10 ** (low / 20)) /
+                         (10 ** (high / 20) - 10 ** (low / 20)), 0, 1)
+        position = distance["far_m"] / 10 ** (gain / (20 * m["direct_exponent"]))
+        movement = np.clip((far - position) / (far - near), 0, 1)
+        far_delay = round(far / m["speed_of_sound"] * sr)
+        near_delay = round(near / m["speed_of_sound"] * sr)
+        source = np.arange(n) - (far_delay + (near_delay - far_delay) * movement)
+        axis = np.arange(len(sig))
+        # One moving propagation path, not two delayed copies that comb-filter.
+        moving = np.interp(source, axis, shaped(far), left=0, right=0) * (1 - weight)
+        moving += np.interp(source, axis, shaped(near), left=0, right=0) * weight
+        return moving
+    delay = round(max(float(distance), 0.1) / m["speed_of_sound"] * sr)
+    field = shaped(distance)
+    path = np.zeros(n)
+    end = min(n, delay + len(field))
+    path[delay:end] = field[: end - delay]
+    return path
+
+
 def mic(stems, distances, cfg, ir, rng, sr=SAMPLE_RATE):
     """One microphone hearing every stem (mono arrays) at its distance in the room."""
     m, room = cfg["mic"], cfg["room"]
     dry_n = max(len(s) for s in stems)
-    def furthest(r):
-        if not isinstance(r, dict):
-            return max(float(r), .1)
-        low = min(0., min(p[1] for p in r['gain_db']))
-        return r['far_m'] / 10**(low/(20*m['direct_exponent']))
-    max_delay = round(max(furthest(r) for r in distances) / m["speed_of_sound"] * sr)
+    max_delay = round(max(_furthest_distance(r, m) for r in distances) / m["speed_of_sound"] * sr)
     n = max(dry_n + len(ir) - 1, dry_n + max_delay)
     direct = np.zeros(n)
     dry = np.zeros(n)
-    r0 = m["reference_m"]
     for signal, distance in zip(stems, distances):
         dry[: len(signal)] += signal
-        def shaped(r):
-            r = max(float(r), .1)
-            corner = m['hf_corner_hz'] / (r/r0) ** m['hf_exponent']
-            return one_pole_lowpass(signal, corner, sr) * (r0/r) ** m['direct_exponent']
-        def heard(r):
-            delay = round(max(float(r), .1) / m['speed_of_sound'] * sr)
-            field = shaped(r)
-            path = np.zeros(n)
-            end = min(n, delay+len(field))
-            path[delay:end] = field[:end-delay]
-            return path
-        if isinstance(distance, dict):
-            points = np.asarray(distance['gain_db'])
-            gain = np.interp(np.arange(n)/sr, points[:,0], points[:,1])
-            # Signed approach is relative to the reference distance; retreat
-            # attenuates and darkens the direct field without boosting the room.
-            low, high = min(0., points[:,1].min()), max(5., points[:,1].max())
-            far = distance['far_m'] / 10**(low/(20*m['direct_exponent']))
-            near = distance['far_m'] / 10**(high/(20*m['direct_exponent']))
-            weight = np.clip((10**(gain/20)-10**(low/20)) /
-                             (10**(high/20)-10**(low/20)), 0, 1)
-            position = distance['far_m'] / 10**(gain/(20*m['direct_exponent']))
-            del gain
-            movement = np.clip((far-position)/(far-near), 0, 1)
-            del position
-            far_delay = round(far/m['speed_of_sound']*sr)
-            near_delay = round(near/m['speed_of_sound']*sr)
-            source = np.arange(n) - (far_delay+(near_delay-far_delay)*movement)
-            del movement
-            axis = np.arange(len(signal))
-            # One moving propagation path, not two delayed copies that comb-filter.
-            moving = np.interp(source,axis,shaped(far),left=0,right=0)*(1-weight)
-            moving += np.interp(source,axis,shaped(near),left=0,right=0)*weight
-            direct += moving
-            del source, axis, weight, moving
-        else:
-            direct += heard(distance)
+        direct += _direct_field(signal, distance, m, n, sr)
     # Overlap-add: one full-length FFT of the program would hold several copies of it at once.
     wet = oaconvolve(dry, ir)[:n] * 10 ** (room["wet_db"] / 20)
     out = direct + wet
@@ -521,21 +512,33 @@ def mic(stems, distances, cfg, ir, rng, sr=SAMPLE_RATE):
 
 
 def _program_rms(x, sr=SAMPLE_RATE):
-    """95th-percentile RMS over 400 ms blocks: the level of the music when it plays."""
+    """95th-percentile RMS over 400 ms blocks (mono 1D or stereo 2D)."""
     block = int(0.4 * sr)
-    usable = len(x) // block * block
+    power = x ** 2 if x.ndim == 1 else 0.5 * np.sum(x ** 2, axis=1)
+    usable = len(power) // block * block
     if usable == 0:
-        rms = float(np.sqrt(np.mean(x ** 2))) if len(x) else 0.0
+        rms = math.sqrt(float(np.mean(power))) if len(power) else 0.0
         return rms if rms > 1e-4 else 0.0
-    rms = np.sqrt(np.mean(x[:usable].reshape(-1, block) ** 2, axis=1))
-    if usable < len(x):
-        rms = np.append(rms, np.sqrt(np.mean(x[usable:] ** 2)))
+    rms = np.sqrt(np.mean(power[:usable].reshape(-1, block), axis=1))
+    if usable < len(power):
+        rms = np.append(rms, math.sqrt(float(np.mean(power[usable:]))))
     # Below -80 dBFS is not playing; also exclude blocks 60 dB below the peak.
     active = rms[rms > max(1e-4, float(rms.max(initial=0)) * 1e-3)]
     return float(np.percentile(active, 95)) if len(active) else 0.0
 
 
+_program_rms_stereo = _program_rms
+
+
 # ------------------------------------------------------------------ tape
+
+def _saturate_tape_channel(ch, t, sr):
+    k, b = t["drive"], t["asymmetry"]
+    slope = k * (1 - math.tanh(k * b) ** 2)
+    e = shelf(ch, t["emphasis_hz"], t["emphasis_db"], sr)
+    e = (np.tanh(k * (e + b)) - math.tanh(k * b)) / slope
+    return shelf(e, t["emphasis_hz"], t["emphasis_db"], sr, inverse=True)
+
 
 def record(x, cfg, sr=SAMPLE_RATE):
     """Program at operating level, saturated through the record emphasis."""
@@ -544,11 +547,7 @@ def record(x, cfg, sr=SAMPLE_RATE):
     if level == 0:
         return np.zeros_like(x)
     x = x * 10 ** (t["operating_level_dbfs"] / 20) / level
-    e = shelf(x, t["emphasis_hz"], t["emphasis_db"], sr)
-    k, b = t["drive"], t["asymmetry"]
-    slope = k * (1 - math.tanh(k * b) ** 2)
-    e = (np.tanh(k * (e + b)) - math.tanh(k * b)) / slope
-    return shelf(e, t["emphasis_hz"], t["emphasis_db"], sr, inverse=True)
+    return _saturate_tape_channel(x, t, sr)
 
 
 def speed_curve(n, cfg, rng, sr=SAMPLE_RATE):
@@ -565,12 +564,7 @@ def speed_curve(n, cfg, rng, sr=SAMPLE_RATE):
 
 
 def splice(rolls, changes, cfg_by_roll, rng, sr=SAMPLE_RATE):
-    """Play the recorded rolls in turn, cutting at each tape change.
-
-    rolls: {name: recorded program (same program time base)}; changes: sorted
-    [{"at_s", "roll", "gap_s"}]; the first segment plays roll "A" (or the only roll).
-    Returns the mono output and a list of segment records.
-    """
+    """Play recorded mono or stereo rolls in turn on a shared transport speed curve."""
     stops = [i for i, c in enumerate(changes) if c["roll"] == "stop"]
     if stops and stops != [len(changes) - 1]:
         raise ValueError("tape stop must occur at most once and be last")
@@ -582,16 +576,18 @@ def splice(rolls, changes, cfg_by_roll, rng, sr=SAMPLE_RATE):
            for i, c in enumerate(changes)):
         raise ValueError("tape changes must be strictly increasing")
     first = "A" if "A" in rolls else next(iter(rolls))
+    stereo = rolls[first].ndim == 2
     plan = [{"roll": first, "start": 0.0, "gap": 0.0}]
     for c in changes:
         plan.append({"roll": c["roll"], "start": float(c["at_s"]), "gap": float(c.get("gap_s", 0.0))})
     length = max(len(r) for r in rolls.values())
     pieces, records = [], []
+    zeros = lambda count: np.zeros((count, 2)) if stereo else np.zeros(count)
     for i, seg in enumerate(plan):
         if seg["roll"] == "stop":
             records.append({"roll": "stop", "output_start_s": round(sum(len(q) for q in pieces) / sr, 4),
                             "seconds": 1.5})
-            pieces.append(np.zeros(round(1.5 * sr)))
+            pieces.append(zeros(round(1.5 * sr)))
             break
         cfg = cfg_by_roll[seg["roll"]]
         p = cfg["transport"]
@@ -599,7 +595,7 @@ def splice(rolls, changes, cfg_by_roll, rng, sr=SAMPLE_RATE):
         position = seg["start"] + seg["gap"]
         if i:
             gap = round(seg["gap"] * sr)
-            pieces.append(np.zeros(gap))
+            pieces.append(zeros(gap))
         end = plan[i + 1]["start"] if i + 1 < len(plan) else length / sr + 0.5
         out_n = (round(end * sr) - round(seg["start"] * sr) - (gap if i else 0)
                  if i + 1 < len(plan) else int(round((length / sr - position) * sr)))
@@ -628,32 +624,63 @@ def splice(rolls, changes, cfg_by_roll, rng, sr=SAMPLE_RATE):
             ramp = np.linspace(p["start_speed"], 1.0, k)
             if i + 1 < len(plan):
                 ratio[:k] *= ramp
-            env[: int(0.004 * sr)] = np.linspace(0, 1, int(0.004 * sr))[: min(out_n, int(0.004 * sr))]
+            fade_n = min(out_n, int(0.004 * sr))
+            env[:fade_n] = np.linspace(0, 1, int(0.004 * sr))[:fade_n]
         if i + 1 < len(plan):  # the machine stops: speed falls, then the sound is gone
             k = min(out_n, int(p["stop_s"] * sr))
             ratio[out_n - k:] *= np.linspace(1.0, p["stop_speed"], k) ** 2
             f = min(out_n, int(p["stop_fade_s"] * sr))
             env[out_n - f:] *= np.linspace(1, 0, f) ** 2
         read = position * sr + np.concatenate(([0.0], np.cumsum(ratio[:-1])))
-        y = np.interp(read, np.arange(len(source)), source, left=0.0,
-                      right=float(source[-1]) if i + 1 == len(plan) else 0.0)
-        y = playback_colour(y, cfg, rng, sr) * env
+        axis = np.arange(len(source))
+        is_last = i + 1 == len(plan)
+        if stereo:
+            y = np.column_stack([
+                np.interp(read, axis, source[:, c], left=0.0, right=float(source[-1, c]) if is_last else 0.0)
+                for c in range(2)
+            ])
+        else:
+            y = np.interp(read, axis, source, left=0.0, right=float(source[-1]) if is_last else 0.0)
+        out_offset_s = sum(len(q) for q in pieces) / sr
+        y = playback_colour(y, cfg, rng, sr, output_offset_s=out_offset_s) * (env[:, None] if stereo else env)
         records.append({"roll": seg["roll"], "program_start_s": round(position, 4),
-                        "output_start_s": round(sum(len(q) for q in pieces) / sr, 4),
+                        "output_start_s": round(out_offset_s, 4),
                         "seconds": round(out_n / sr, 4)})
         pieces.append(y)
-    return np.concatenate(pieces), records
+    return (np.vstack(pieces) if stereo else np.concatenate(pieces)), records
 
 
-def playback_colour(y, cfg, rng, sr=SAMPLE_RATE):
+splice_stereo = splice
+
+
+def playback_colour(y, cfg, rng, sr=SAMPLE_RATE, output_offset_s=0.0):
     t = cfg["tape"]
-    y = peaking(y, t["head_bump_hz"], t["head_bump_db"], t["head_bump_q"], sr)
-    y = sosfilt(butter_sos(2, t["lowpass_hz"], "lowpass", sr), y)
-    hiss = rng.standard_normal(len(y))
-    hiss = sosfilt(butter_sos(1, t["hiss_highpass_hz"], "highpass", sr), hiss)
-    hiss = sosfilt(butter_sos(2, t["hiss_lowpass_hz"], "lowpass", sr), hiss)
-    hiss *= 10 ** (t["hiss_dbfs"] / 20) / (hiss.std() + 1e-20)
-    return y + hiss
+    lp_sos = butter_sos(2, t["lowpass_hz"], "lowpass", sr)
+    hp_hiss = butter_sos(1, t["hiss_highpass_hz"], "highpass", sr)
+    lp_hiss = butter_sos(2, t["hiss_lowpass_hz"], "lowpass", sr)
+    noise_fade = cfg.get("_noise_fade")
+    fade_env = _noise_fade_env(len(y), sr, (noise_fade[0] - output_offset_s, noise_fade[1])) if noise_fade is not None else None
+
+    def colour_channel(ch):
+        ch = peaking(ch, t["head_bump_hz"], t["head_bump_db"], t["head_bump_q"], sr)
+        ch = sosfilt(lp_sos, ch)
+        hiss = rng.standard_normal(len(ch))
+        hiss = sosfilt(hp_hiss, hiss)
+        hiss = sosfilt(lp_hiss, hiss)
+        hiss *= 10 ** (t["hiss_dbfs"] / 20) / (hiss.std() + 1e-20)
+        if fade_env is not None:
+            hiss *= fade_env
+        return ch + hiss
+
+    if y.ndim == 1:
+        return colour_channel(y)
+    out = np.empty_like(y)
+    for c in range(y.shape[1]):
+        out[:, c] = colour_channel(y[:, c])
+    return out
+
+
+playback_colour_stereo = playback_colour
 
 
 def render(stems, rolls, changes, cfg, ir, seed, sr=SAMPLE_RATE):
@@ -680,21 +707,6 @@ def render(stems, rolls, changes, cfg, ir, seed, sr=SAMPLE_RATE):
 
 
 # ------------------------------------------------------------------ stereo chain
-
-def _program_rms_stereo(x, sr=SAMPLE_RATE):
-    """95th-percentile stereo RMS over 400 ms blocks."""
-    block = int(0.4 * sr)
-    power = 0.5 * np.sum(x ** 2, axis=1)
-    usable = len(power) // block * block
-    if usable == 0:
-        rms = math.sqrt(float(np.mean(power))) if len(power) else 0.0
-        return rms if rms > 1e-4 else 0.0
-    rms = np.sqrt(np.mean(power[:usable].reshape(-1, block), axis=1))
-    if usable < len(power):
-        rms = np.append(rms, math.sqrt(float(np.mean(power[usable:]))))
-    active = rms[rms > max(1e-4, float(rms.max(initial=0)) * 1e-3)]
-    return float(np.percentile(active, 95)) if len(active) else 0.0
-
 
 def _noise_fade_env(n: int, sr: int, noise_fade: tuple[float, float] | None) -> np.ndarray | None:
     """Quadratic fade-out envelope (1 -> 0) for room tone and tape hiss at natural endings."""
@@ -724,14 +736,7 @@ def mic_stereo(stems, distances, pans, room_sends, send_levels, cfg, ir_stereo, 
     m, room = cfg["mic"], cfg["room"]
     send_cfg = cfg.get("send") or {}
     dry_n = max(len(s) for s in stems)
-
-    def furthest(r):
-        if not isinstance(r, dict):
-            return max(float(r), 0.1)
-        low = min(0.0, min(p[1] for p in r["gain_db"]))
-        return r["far_m"] / 10 ** (low / (20 * m["direct_exponent"]))
-
-    max_delay = round(max(furthest(r) for r in distances) / m["speed_of_sound"] * sr)
+    max_delay = round(max(_furthest_distance(r, m) for r in distances) / m["speed_of_sound"] * sr)
     ir_len = len(ir_stereo) if ir_stereo is not None and np.any(ir_stereo) else 1
     send_len = len(send_ir) if send_ir is not None and np.any(send_ir) else 1
     n = max(dry_n + ir_len - 1, dry_n + send_len - 1, dry_n + max_delay)
@@ -739,7 +744,6 @@ def mic_stereo(stems, distances, pans, room_sends, send_levels, cfg, ir_stereo, 
     direct = np.zeros((n, 2), dtype=np.float64)
     room_bus = np.zeros((n, 2), dtype=np.float64)
     send_bus = np.zeros(n, dtype=np.float64)
-    r0 = m["reference_m"]
     pan_spread = float(m.get("pan_spread", 1.0))
     pan_coupling = float(room.get("pan_coupling", 0.35))
 
@@ -755,36 +759,9 @@ def mic_stereo(stems, distances, pans, room_sends, send_levels, cfg, ir_stereo, 
         sl = float(s_lvl)
         if sl > 0:
             send_bus[: len(sig)] += sig * sl
-
-        def shaped(r):
-            r = max(float(r), 0.1)
-            corner = m["hf_corner_hz"] / (r / r0) ** m["hf_exponent"]
-            return one_pole_lowpass(sig, corner, sr) * (r0 / r) ** m["direct_exponent"]
-
-        if isinstance(distance, dict):
-            points = np.asarray(distance["gain_db"])
-            gain = np.interp(np.arange(n) / sr, points[:, 0], points[:, 1])
-            low, high = min(0.0, points[:, 1].min()), max(5.0, points[:, 1].max())
-            far = distance["far_m"] / 10 ** (low / (20 * m["direct_exponent"]))
-            near = distance["far_m"] / 10 ** (high / (20 * m["direct_exponent"]))
-            weight = np.clip((10 ** (gain / 20) - 10 ** (low / 20)) /
-                             (10 ** (high / 20) - 10 ** (low / 20)), 0, 1)
-            position = distance["far_m"] / 10 ** (gain / (20 * m["direct_exponent"]))
-            movement = np.clip((far - position) / (far - near), 0, 1)
-            far_delay = round(far / m["speed_of_sound"] * sr)
-            near_delay = round(near / m["speed_of_sound"] * sr)
-            source = np.arange(n) - (far_delay + (near_delay - far_delay) * movement)
-            axis = np.arange(len(sig))
-            moving = np.interp(source, axis, shaped(far), left=0, right=0) * (1 - weight)
-            moving += np.interp(source, axis, shaped(near), left=0, right=0) * weight
-            direct[:, 0] += moving * gl
-            direct[:, 1] += moving * gr
-        else:
-            delay = round(max(float(distance), 0.1) / m["speed_of_sound"] * sr)
-            field = shaped(distance)
-            end = min(n, delay + len(field))
-            direct[delay:end, 0] += field[: end - delay] * gl
-            direct[delay:end, 1] += field[: end - delay] * gr
+        path = _direct_field(sig, distance, m, n, sr)
+        direct[:, 0] += path * gl
+        direct[:, 1] += path * gr
 
     out = direct
     if ir_stereo is not None and np.any(ir_stereo) and room.get("wet_db") is not None:
@@ -827,7 +804,7 @@ def mic_stereo(stems, distances, pans, room_sends, send_levels, cfg, ir_stereo, 
         fade_env = _noise_fade_env(n, sr, cfg.get("_noise_fade"))
         if fade_env is not None:
             tone *= fade_env[:, None]
-        out = out + tone * _program_rms_stereo(out, sr)
+        out = out + tone * _program_rms(out, sr)
 
     hp_sos = butter_sos(2, m["highpass_hz"], "highpass", sr)
     for c in range(2):
@@ -883,23 +860,19 @@ def _bus_compress_stereo(x, t_cfg, sr=SAMPLE_RATE):
 def record_stereo(x, cfg, sr=SAMPLE_RATE):
     """Stereo program at operating level, optional bus leveling, pre-emphasised tape saturation and crosstalk."""
     t = cfg["tape"]
-    level = _program_rms_stereo(x, sr)
+    level = _program_rms(x, sr)
     if level == 0:
         return np.zeros_like(x)
     target = 10 ** (t["operating_level_dbfs"] / 20)
     x = x * (target / level)
     x = _bus_compress_stereo(x, t, sr)
-    post_level = _program_rms_stereo(x, sr)
+    post_level = _program_rms(x, sr)
     if post_level > 0:
         x = x * (target / post_level)
 
-    k, b = t["drive"], t["asymmetry"]
-    slope = k * (1 - math.tanh(k * b) ** 2)
     out = np.empty_like(x)
     for c in range(2):
-        e = shelf(x[:, c], t["emphasis_hz"], t["emphasis_db"], sr)
-        e = (np.tanh(k * (e + b)) - math.tanh(k * b)) / slope
-        out[:, c] = shelf(e, t["emphasis_hz"], t["emphasis_db"], sr, inverse=True)
+        out[:, c] = _saturate_tape_channel(x[:, c], t, sr)
 
     xt_db = t.get("crosstalk_db")
     if xt_db is not None and float(xt_db) > -120:
@@ -909,110 +882,6 @@ def record_stereo(x, cfg, sr=SAMPLE_RATE):
         r_ch = (out[:, 1] + xt * out[:, 0]) * norm
         out = np.column_stack((l_ch, r_ch))
     return out
-
-
-def playback_colour_stereo(y, cfg, rng, sr=SAMPLE_RATE, output_offset_s=0.0):
-    t = cfg["tape"]
-    lp_sos = butter_sos(2, t["lowpass_hz"], "lowpass", sr)
-    hp_hiss = butter_sos(1, t["hiss_highpass_hz"], "highpass", sr)
-    lp_hiss = butter_sos(2, t["hiss_lowpass_hz"], "lowpass", sr)
-    noise_fade = cfg.get("_noise_fade")
-    if noise_fade is not None:
-        fade_env = _noise_fade_env(len(y), sr, (noise_fade[0] - output_offset_s, noise_fade[1]))
-    else:
-        fade_env = None
-    out = np.empty_like(y)
-    for c in range(2):
-        ch = peaking(y[:, c], t["head_bump_hz"], t["head_bump_db"], t["head_bump_q"], sr)
-        ch = sosfilt(lp_sos, ch)
-        hiss = rng.standard_normal(len(ch))
-        hiss = sosfilt(hp_hiss, hiss)
-        hiss = sosfilt(lp_hiss, hiss)
-        hiss *= 10 ** (t["hiss_dbfs"] / 20) / (hiss.std() + 1e-20)
-        if fade_env is not None:
-            hiss *= fade_env
-        out[:, c] = ch + hiss
-    return out
-
-
-def splice_stereo(rolls, changes, cfg_by_roll, rng, sr=SAMPLE_RATE):
-    """Play recorded stereo rolls in turn on a shared transport speed curve."""
-    stops = [i for i, c in enumerate(changes) if c["roll"] == "stop"]
-    if stops and stops != [len(changes) - 1]:
-        raise ValueError("tape stop must occur at most once and be last")
-    if any(c["roll"] not in rolls and c["roll"] != "stop" for c in changes):
-        raise ValueError("unknown tape roll")
-    if any(float(c.get("gap_s", 0)) < 0 for c in changes):
-        raise ValueError("tape gaps must be nonnegative")
-    if any(float(c["at_s"]) <= (float(changes[i - 1]["at_s"]) if i else 0)
-           for i, c in enumerate(changes)):
-        raise ValueError("tape changes must be strictly increasing")
-    first = "A" if "A" in rolls else next(iter(rolls))
-    plan = [{"roll": first, "start": 0.0, "gap": 0.0}]
-    for c in changes:
-        plan.append({"roll": c["roll"], "start": float(c["at_s"]), "gap": float(c.get("gap_s", 0.0))})
-    length = max(len(r) for r in rolls.values())
-    pieces, records = [], []
-    for i, seg in enumerate(plan):
-        if seg["roll"] == "stop":
-            records.append({"roll": "stop", "output_start_s": round(sum(len(q) for q in pieces) / sr, 4),
-                            "seconds": 1.5})
-            pieces.append(np.zeros((round(1.5 * sr), 2)))
-            break
-        cfg = cfg_by_roll[seg["roll"]]
-        p = cfg["transport"]
-        source = rolls[seg["roll"]]
-        position = seg["start"] + seg["gap"]
-        if i:
-            gap = round(seg["gap"] * sr)
-            pieces.append(np.zeros((gap, 2)))
-        end = plan[i + 1]["start"] if i + 1 < len(plan) else length / sr + 0.5
-        out_n = (round(end * sr) - round(seg["start"] * sr) - (gap if i else 0)
-                 if i + 1 < len(plan) else int(round((length / sr - position) * sr)))
-        if out_n <= 0:
-            raise ValueError("tape gap consumes the next segment")
-        if i + 1 == len(plan):
-            budget = max(out_n, round(out_n / 2 ** (cfg["speed_cents"] / 1200) * 1.25 + sr))
-            while True:
-                ratio, _ = speed_curve(budget, cfg, rng, sr)
-                if i:
-                    k = min(budget, round(p["start_s"] * sr))
-                    ratio[:k] *= np.linspace(p["start_speed"], 1.0, k)
-                integrated = np.cumsum(ratio)
-                if integrated[-1] >= len(source) - position * sr:
-                    break
-                budget *= 2
-            out_n = int(np.searchsorted(integrated, len(source) - position * sr)) + 1
-            ratio = ratio[:out_n]
-        else:
-            ratio, _ = speed_curve(out_n, cfg, rng, sr)
-        env = np.ones(out_n)
-        if i:
-            k = min(out_n, int(p["start_s"] * sr))
-            ramp = np.linspace(p["start_speed"], 1.0, k)
-            if i + 1 < len(plan):
-                ratio[:k] *= ramp
-            fade_n = min(out_n, int(0.004 * sr))
-            env[:fade_n] = np.linspace(0, 1, int(0.004 * sr))[:fade_n]
-        if i + 1 < len(plan):
-            k = min(out_n, int(p["stop_s"] * sr))
-            ratio[out_n - k:] *= np.linspace(1.0, p["stop_speed"], k) ** 2
-            f = min(out_n, int(p["stop_fade_s"] * sr))
-            env[out_n - f:] *= np.linspace(1, 0, f) ** 2
-        read = position * sr + np.concatenate(([0.0], np.cumsum(ratio[:-1])))
-        axis = np.arange(len(source))
-        y = np.column_stack([
-            np.interp(read, axis, source[:, c], left=0.0,
-                      right=float(source[-1, c]) if i + 1 == len(plan) else 0.0)
-            for c in range(2)
-        ])
-        out_offset_s = sum(len(q) for q in pieces) / sr
-        y = playback_colour_stereo(y, cfg, rng, sr, output_offset_s=out_offset_s) * env[:, None]
-        records.append({"roll": seg["roll"], "program_start_s": round(position, 4),
-                        "output_start_s": round(out_offset_s, 4),
-                        "seconds": round(out_n / sr, 4)})
-        pieces.append(y)
-    return np.vstack(pieces), records
 
 
 def _render_stereo(stems, rolls, changes, cfg, ir, seed, sr=SAMPLE_RATE):

@@ -109,24 +109,12 @@ def features(y, frequencies):
 
 def eq_biquad(freq, gain_db, q, kind, sr=FS):
     """RBJ peaking and shelving EQ coefficients (one SOS row)."""
-    a = 10**(gain_db/40)
-    w = 2*np.pi*freq/sr
-    c, s = np.cos(w), np.sin(w)
-    alpha = s/(2*q)
+    from soundbench.scripts.models.dsp import peaking_sos, shelf_sos
     if kind == 'peak':
-        b = np.array([1+alpha*a, -2*c, 1-alpha*a])
-        d = np.array([1+alpha/a, -2*c, 1-alpha/a])
-    else:
-        z = 2*np.sqrt(a)*alpha
-        if kind == 'low':
-            b = a*np.array([(a+1)-(a-1)*c+z, 2*((a-1)-(a+1)*c), (a+1)-(a-1)*c-z])
-            d = np.array([(a+1)+(a-1)*c+z, -2*((a-1)+(a+1)*c), (a+1)+(a-1)*c-z])
-        elif kind == 'high':
-            b = a*np.array([(a+1)+(a-1)*c+z, -2*((a-1)+(a+1)*c), (a+1)+(a-1)*c-z])
-            d = np.array([(a+1)-(a-1)*c+z, 2*((a-1)-(a+1)*c), (a+1)-(a-1)*c-z])
-        else:
-            raise ValueError('invalid EQ type')
-    return np.r_[b/d[0], d/d[0]]
+        return peaking_sos(freq, gain_db, q, sr=sr)[0]
+    if kind in ('low', 'high'):
+        return shelf_sos(kind, freq, gain_db, sr=sr, guard=False, q=q)[0]
+    raise ValueError('invalid EQ type')
 
 
 @njit(cache=True)
