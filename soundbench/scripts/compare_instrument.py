@@ -34,6 +34,7 @@ import pyloudnorm as pyln
 from scipy import signal
 from scipy.integrate import trapezoid
 from soundbench.scripts.audio_pitch import isolated_pitch_report
+from soundbench.scripts.perform import TempoMap
 
 SAMPLE_RATE = 24_000
 TARGET_LUFS = -23.0
@@ -110,21 +111,18 @@ def third_octave_spectrum(audio: np.ndarray, sr: int, low_hz: float, high_hz: fl
 def midi_note_events(path: Path, excerpt_start: float, excerpt_end: float) -> list[dict]:
     """Read note on/off groups from a rendered one-track stem MIDI."""
     midi = mido.MidiFile(path)
-    tempo = 500_000
-    seconds = 0.0
+    tempo = TempoMap(midi)
+    tick = 0
     active: dict[tuple[int, int], list[float]] = {}
     notes: list[tuple[float, float, int]] = []
     for message in mido.merge_tracks(midi.tracks):
-        seconds += mido.tick2second(message.time, midi.ticks_per_beat, tempo)
-        if message.type == "set_tempo":
-            tempo = message.tempo
-        elif message.type == "note_on" and message.velocity > 0:
-            active.setdefault((message.channel, message.note), []).append(seconds)
+        tick += message.time
+        if message.type == "note_on" and message.velocity > 0:
+            active.setdefault((message.channel, message.note), []).append(tempo.seconds_at(tick))
         elif message.type in ("note_off", "note_on"):
-            key = (message.channel, message.note)
-            pending = active.get(key, [])
+            pending = active.get((message.channel, message.note), [])
             if pending:
-                notes.append((pending.pop(0), seconds, message.note))
+                notes.append((pending.pop(0), tempo.seconds_at(tick), message.note))
     last = max((off for _, off, _ in notes), default=excerpt_end)
     for (channel, pitch), starts in active.items():
         notes.extend((start, max(last, start + 0.1), pitch) for start in starts)

@@ -33,6 +33,7 @@ import matplotlib.pyplot as plt
 import mido
 import numpy as np
 from scipy.signal import find_peaks
+from soundbench.scripts.perform import TempoMap
 
 SR = 22_050
 HOP = 256
@@ -53,7 +54,6 @@ def load_audio(path: str | Path, start: float | None = None,
 
 
 def _tempo_map(midi: mido.MidiFile, total_tick: int):
-    changes: dict[int, int] = {0: 500_000}
     signatures: dict[int, tuple[int, int]] = {0: (4, 4)}
     track_data = []
     for track_index, track in enumerate(midi.tracks):
@@ -61,12 +61,10 @@ def _tempo_map(midi: mido.MidiFile, total_tick: int):
         name = f"track-{track_index + 1}"
         raw_notes: list[tuple[int, int, int, int]] = []
         active: dict[tuple[int, int], deque[tuple[int, int]]] = defaultdict(deque)
-        for order, message in enumerate(track):
+        for message in track:
             tick += message.time
             if message.type == "track_name":
                 name = message.name or name
-            elif message.type == "set_tempo":
-                changes[tick] = message.tempo
             elif message.type == "time_signature":
                 signatures[tick] = (message.numerator, message.denominator)
             elif message.type == "note_on" and message.velocity > 0:
@@ -82,23 +80,7 @@ def _tempo_map(midi: mido.MidiFile, total_tick: int):
             for onset, velocity in queue:
                 raw_notes.append((onset, max(onset, total_tick), pitch, velocity))
         track_data.append({"name": name, "index": track_index, "raw_notes": raw_notes})
-
-    tempo_ticks = sorted(changes)
-    tempo_values = [changes[tick] for tick in tempo_ticks]
-    cumulative = [0.0]
-    for index in range(1, len(tempo_ticks)):
-        cumulative.append(
-            cumulative[-1] + (tempo_ticks[index] - tempo_ticks[index - 1])
-            * tempo_values[index - 1] / (midi.ticks_per_beat * 1_000_000)
-        )
-
-    def seconds_at(tick: int | float) -> float:
-        index = max(0, bisect_right(tempo_ticks, tick) - 1)
-        return cumulative[index] + (tick - tempo_ticks[index]) * tempo_values[index] / (
-            midi.ticks_per_beat * 1_000_000
-        )
-
-    return signatures, track_data, seconds_at
+    return signatures, track_data, TempoMap(midi).seconds_at
 
 
 def read_midi(path: str | Path, offset: float = 0.0) -> dict[str, Any]:
