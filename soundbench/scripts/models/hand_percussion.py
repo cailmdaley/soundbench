@@ -11,6 +11,9 @@ engine's `release_ms`), so muted slaps and closed cymbals damp sharply while
 open re-strikes overlap gently (asymmetric choke idea from Anomaly
 `blood-sound`, MIT).
 
+A key with `damp_t60` rings free only while its note is held; at note-off the
+player's fingers close on the metal and it dies with that decay time.
+
 A key with `notches` is a scrape: the stick crosses that many ridges while the
 note is held, each ridge one light stroke, gathering speed and weight toward
 the end. A scrape too short to cross them all at `max_ticks_per_s` crosses part.
@@ -35,7 +38,7 @@ SR = 48000
 INSTRUMENT = "hand-percussion"
 ENGINE = {"sample_rate", "seed", "tail_seconds", "output_gain", "velocity_exponent", "release_ms"}
 KEY = {"stroke", "gain_db", "tune", "choke"}
-KEY_OPTIONAL = {"choke_ms"}
+KEY_OPTIONAL = {"choke_ms", "damp_t60"}
 SCRAPE = {"notches", "max_ticks_per_s", "rise_db", "scatter_db"}
 ROLL = {"roll_hz", "roll_alt_stroke", "roll_alt_db", "roll_level_db", "roll_arch_db", "roll_jitter"}
 STROKE = {"tune", "modes_hz", "modes_t60", "modes_db", "modes_growth", "modes_phase", "bend_cents", "scatter_db",
@@ -74,6 +77,8 @@ def load_config(instrument, path=None):
             raise ValueError(f"invalid key {key}")
         if "choke_ms" in k and not 2.0 <= float(k["choke_ms"]) <= 300.0:
             raise ValueError(f"invalid choke_ms on key {key}")
+        if "damp_t60" in k and not .02 <= float(k["damp_t60"]) <= 5:
+            raise ValueError(f"invalid damp_t60 on key {key}")
         if "roll_hz" in k:
             if k["roll_alt_stroke"] not in c["strokes"] or not 4.0 <= float(k["roll_hz"]) <= 45.0 or not 0.0 <= float(k["roll_jitter"]) <= 0.35:
                 raise ValueError(f"invalid roll parameters on key {key}")
@@ -169,6 +174,9 @@ def render(rows, seconds, c, track_id=0):
         else:
             y = measured_stroke(m, strength, stroke_len, SR, rng, k["tune"]*m["tune"])
             y[-taper:] *= np.linspace(1, 0, taper)
+            if "damp_t60" in k:
+                held = min(len(y), int((row["off"]-row["time"])*SR))
+                y[held:] *= 10.0**(-3*np.arange(len(y)-held)/(SR*k["damp_t60"]))
         if k["choke"]:
             nxt = next((r for r in rows[i+1:] if r["time"] > row["time"] and keys.get(r["pitch"], {}).get("choke") == k["choke"]), None)
             if nxt is not None and (cut := int((nxt["time"]-row["time"])*SR)) < len(y):

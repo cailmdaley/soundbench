@@ -52,7 +52,7 @@ PROFILES = {
     "metal_open": dict(
         n_modes=32, fmin=1800.0, fmax=16500.0, n_samples=96000,
         long_win_s=0.85, short_win_s=0.040, esprit_sr=0, esprit_top=0.0,
-        max_t60=4.9, min_t60=0.04, init_bend_cents=0.0, init_bend_ms=20.0,
+        max_t60=15.0, min_t60=0.04, init_bend_cents=0.0, init_bend_ms=20.0,
         init_attack_ms=0.2, max_attack_ms=1.5, init_bloom=0.12, allow_bloom=True,
         flat_weight=0.45, steps=700, lr=0.025,
     ),
