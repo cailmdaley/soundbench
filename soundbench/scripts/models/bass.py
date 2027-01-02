@@ -82,6 +82,8 @@ def _strings(rows, amplitudes, noises, samples, owners, sr, opens, stiffness, kn
     dirty = np.zeros(4,np.bool_)
     excitation = np.zeros((4,modes))
     excitation_start = np.zeros(4)
+    fade_val = np.zeros(4)
+    fade_rem = np.zeros(4, np.int64)
     contact = np.sin(np.pi*fbpos*np.arange(1,modes+1))
     norm = np.sum(contact**2)
     output = np.zeros((owners,samples))
@@ -92,6 +94,15 @@ def _strings(rows, amplitudes, noises, samples, owners, sr, opens, stiffness, kn
             r = rows[event]
             k, s, o, token = int(r[1]), int(r[2]), int(r[3]), int(r[10])
             if k in (0,3,4,5,7):
+                if active[s]:
+                    prev_b = 0.0
+                    for j in range(modes):
+                        prev_b += (j+1)*(q[s,j]+fast_q[s,j])
+                    if fade_rem[s] > 0:
+                        prev_b += fade_val[s]*0.5*(1.0-math.cos(math.pi*fade_rem[s]/96.0))
+                    if abs(prev_b) > 1e-18:
+                        fade_val[s] = prev_b
+                        fade_rem[s] = 96
                 q[s],v[s] = 0.,0.
                 excitation[s] = amplitudes[event]
                 fast_q[s],fast_v[s] = 0.,0.
@@ -182,6 +193,9 @@ def _strings(rows, amplitudes, noises, samples, owners, sr, opens, stiffness, kn
                         impulse[owner[s],n] += impact_gain*(-velocity)
             for j in range(modes):
                 bridge += (j+1)*(q[s,j]+fast_q[s,j])
+            if fade_rem[s] > 0:
+                fade_rem[s] -= 1
+                bridge += fade_val[s]*0.5*(1.0-math.cos(math.pi*fade_rem[s]/96.0))
             output[owner[s],n] += bridge*gains[s]
     return output, impulse
 
