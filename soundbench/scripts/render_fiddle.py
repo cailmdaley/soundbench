@@ -6,7 +6,6 @@
 """Render a bowed-string instrument (fiddle, viola, cello) from a studio JSON job manifest."""
 from __future__ import annotations
 import hashlib
-from pathlib import Path
 import time
 
 import mido
@@ -19,14 +18,8 @@ from soundbench.scripts.models.maqam import (
 from soundbench.scripts.paths import data_path, preset_path
 from soundbench.scripts.perform import TempoMap
 from soundbench.scripts.render_common import (
-    check_options,
-    config_digest,
-    load_manifest,
-    manifest_model,
-    pin_tracks,
-    validate_gain,
-    write_metrics,
-    write_pcm32_wav,
+    check_options, config_digest, load_manifest, manifest_model,
+    pin_tracks, validate_gain, write_metrics, write_owner_stems,
 )
 
 CC = {
@@ -165,11 +158,7 @@ def main():
     start = time.perf_counter()
     audio, diagnostic = render(rows, seconds, len(data["jobs"]), config, diagnostics=True, trace=False, channels=1)
     elapsed = time.perf_counter() - start
-    stems = {}
-    for owner, job in enumerate(data["jobs"]):
-        write_pcm32_wav(Path(job["output"]), audio[owner])
-        stems[str(job["index"])] = dict(engine="model", model=model, parameters=str(path),
-                                        parameters_sha256=digest, overrides=options)
+    stems = write_owner_stems(data["jobs"], audio, model, path, digest, options)
     metrics = dict(
         stems=stems, audio_seconds=seconds, render_seconds=elapsed,
         peak=float(np.max(np.abs(audio))), assignment=diagnostic["assignment"],

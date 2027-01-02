@@ -6,29 +6,19 @@
 """Render plain MIDI piano notes/CC64/CC67 into source-attributed stereo stems."""
 from pathlib import Path
 import time
-
 import mido
 import numpy as np
-
 from soundbench.scripts.models.piano import load_config, render
-from soundbench.scripts.paths import preset_label, preset_path
+from soundbench.scripts.paths import preset_path
 from soundbench.scripts.render_common import (
-    check_options,
-    config_digest,
-    extract_track_events,
-    load_manifest,
-    midi_end_seconds,
-    validate_gain,
-    write_metrics,
-    write_pcm32_wav,
+    check_options, config_digest, extract_track_events, load_manifest,
+    midi_end_seconds, stem_entry, validate_gain, write_metrics, write_pcm32_wav,
 )
 
 
 def track_events(midi, index):
-    return extract_track_events(
-        midi, index, controls=(64, 67), include_channel=True,
-        strict_release=False, error_prefix="piano MIDI",
-    )
+    return extract_track_events(midi, index, controls=(64, 67), include_channel=True,
+                                strict_release=False, error_prefix="piano MIDI")
 
 
 def main():
@@ -40,8 +30,7 @@ def main():
     if "output_gain" in options:
         cfg["engine"]["output_gain"] = validate_gain(options["output_gain"], max_gain=4, label="piano output_gain")
     midi = mido.MidiFile(data["performed_midi"])
-    seconds = midi_end_seconds(midi, cfg["engine"]["tail_seconds"])
-    digest = config_digest(path, options)
+    seconds, digest = midi_end_seconds(midi, cfg["engine"]["tail_seconds"]), config_digest(path, options)
     warm = time.perf_counter()
     render([{"time": 0, "off": 0.02, "pitch": 60, "velocity": 64}], 0.1, cfg)
     compile_seconds = time.perf_counter() - warm
@@ -59,8 +48,7 @@ def main():
         peak = max(peak, float(abs(audio).max(initial=0)))
         write_pcm32_wav(Path(job["output"]), audio, 48000, stereo_only=True, label="piano stem")
         count += len(rows)
-        stems[str(job["index"])] = {"engine": "model", "model": "piano",
-                                    "parameters": preset_label(path), "parameters_sha256": digest}
+        stems[str(job["index"])] = stem_entry("piano", path, digest)
     metrics = {"stems": stems, "notes": count, "peak": peak, "audio_seconds": seconds,
                "render_seconds": elapsed, "compile_or_cache_seconds": compile_seconds,
                "realtime_factor": seconds * len(data["jobs"]) / max(elapsed, 1e-9)}

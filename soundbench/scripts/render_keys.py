@@ -6,23 +6,14 @@
 """Render organ, pipe-organ or electric-piano MIDI to stereo stems and attributed metrics."""
 from pathlib import Path
 import time
-
 import mido
 import numpy as np
-
 from soundbench.scripts.models import electric_piano, organ, pipe_organ
 from soundbench.scripts.models.keys_common import SR
-from soundbench.scripts.paths import preset_label, preset_path
+from soundbench.scripts.paths import preset_path
 from soundbench.scripts.render_common import (
-    check_options,
-    config_digest,
-    extract_track_events,
-    load_manifest,
-    manifest_model,
-    midi_end_seconds,
-    validate_gain,
-    write_metrics,
-    write_pcm32_wav,
+    check_options, config_digest, extract_track_events, load_manifest,
+    manifest_model, midi_end_seconds, stem_entry, validate_gain, write_metrics, write_pcm32_wav,
 )
 
 ENGINES = {"organ": organ, "electric-piano": electric_piano, "pipe-organ": pipe_organ}
@@ -34,10 +25,8 @@ CONTROLS = {
 
 
 def track_events(midi, index, model):
-    return extract_track_events(
-        midi, index, controls=CONTROLS[model], include_channel=True,
-        strict_release=False, error_prefix="keyboard MIDI",
-    )
+    return extract_track_events(midi, index, controls=CONTROLS[model], include_channel=True,
+                                strict_release=False, error_prefix="keyboard MIDI")
 
 
 def main():
@@ -57,10 +46,8 @@ def main():
         if name is not None and name not in cfg.get("registration", {}):
             raise ValueError(f"unknown registration {name!r}")
     midi = mido.MidiFile(data["performed_midi"])
-    seconds = midi_end_seconds(midi, cfg["engine"]["tail_seconds"])
-    digest = config_digest(path, options)
-    stems, peak, count = {}, 0.0, 0
-    start = time.perf_counter()
+    seconds, digest = midi_end_seconds(midi, cfg["engine"]["tail_seconds"]), config_digest(path, options)
+    stems, peak, count, start = {}, 0.0, 0, time.perf_counter()
     for job in data["jobs"]:
         notes, controls = track_events(midi, job["index"], model)
         job_cfg = cfg
@@ -74,11 +61,8 @@ def main():
         peak = max(peak, float(np.max(abs(audio), initial=0)))
         write_pcm32_wav(Path(job["output"]), audio, SR, stereo_only=True, label="keyboard stem")
         count += len(notes)
-        stems[str(job["index"])] = {
-            "engine": "model", "model": model,
-            **({"registration": job_cfg["active"]} if model == "pipe-organ" else {}),
-            "parameters": preset_label(path), "parameters_sha256": digest,
-        }
+        extra = {"registration": job_cfg["active"]} if model == "pipe-organ" else {}
+        stems[str(job["index"])] = stem_entry(model, path, digest, **extra)
     metrics = {"stems": stems, "notes": count, "peak": peak, "audio_seconds": seconds,
                "render_seconds": time.perf_counter() - start}
     write_metrics(manifest, metrics, f"{model}: {count} notes, {seconds:.2f}s; peak {peak:.3f}")

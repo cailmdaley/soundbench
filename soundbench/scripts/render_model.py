@@ -7,7 +7,6 @@
 from __future__ import annotations
 from collections import defaultdict, deque
 import math
-from pathlib import Path
 import time
 
 import mido
@@ -15,16 +14,10 @@ import numpy as np
 
 from soundbench.scripts.instrumentation import aliases, matching_tracks
 from soundbench.scripts.models.banjo import assign_string, load_config, render
-from soundbench.scripts.paths import preset_label, preset_path
+from soundbench.scripts.paths import preset_path
 from soundbench.scripts.render_common import (
-    align_scored_notes,
-    check_options,
-    config_digest,
-    load_manifest,
-    pin_tracks,
-    validate_gain,
-    write_metrics,
-    write_pcm32_wav,
+    align_scored_notes, check_options, config_digest, load_manifest,
+    pin_tracks, validate_gain, write_metrics, write_owner_stems, write_pcm32_wav,
 )
 
 
@@ -259,7 +252,6 @@ def main():
     check_options(selection, {"output_gain", "preset", "tuning"}, "banjo_model")
     parameter_path = preset_path("banjo", selection.get("preset"))
     config = load_config(parameter_path)
-    parameter_name = preset_label(parameter_path)
     options = {k: v for k, v in selection.items() if k != "preset"}
     if "output_gain" in options:
         config["engine"]["output_gain"] = validate_gain(options["output_gain"], label="banjo_model.output_gain")
@@ -280,13 +272,7 @@ def main():
     start = time.perf_counter()
     audio = render(events, seconds, len(indices), config)
     elapsed = time.perf_counter() - start
-    stems = {}
-    for owner, job in enumerate(data["jobs"]):
-        write_wav(Path(job["output"]), audio[owner])
-        stems[str(job["index"])] = {
-            "engine": "model", "model": "banjo",
-            "parameters": parameter_name, "parameters_sha256": parameter_hash, "overrides": options,
-        }
+    stems = write_owner_stems(data["jobs"], audio, "banjo", parameter_path, parameter_hash, options, relative=True)
     metrics = {
         "stems": stems, "audio_seconds": seconds, "render_seconds": elapsed,
         "compile_or_cache_seconds": compile_seconds, "realtime_factor": seconds / elapsed,

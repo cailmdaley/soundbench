@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 import math
-from pathlib import Path
 import time
 
 import mido
@@ -21,12 +20,7 @@ from soundbench.scripts.models.electric_guitar import (
 from soundbench.scripts.paths import merged, preset_path
 from soundbench.scripts.perform import TempoMap
 from soundbench.scripts.render_common import (
-    check_options,
-    config_digest,
-    load_manifest,
-    validate_gain,
-    write_metrics,
-    write_pcm32_wav,
+    check_options, config_digest, load_manifest, validate_gain, write_metrics, write_owner_stems,
 )
 from soundbench.scripts.render_guitar import schedule_guitar
 from soundbench.scripts.render_model import assignment_statistics
@@ -163,12 +157,7 @@ def main():
     if expr_curve is not None:
         audio = audio * expr_curve[None, :]
     elapsed = time.perf_counter() - start
-    digest = config_digest(path, options)
-    stems = {}
-    for owner, job in enumerate(data["jobs"]):
-        write_pcm32_wav(Path(job["output"]), audio[owner])
-        stems[str(job["index"])] = dict(engine="model", model="electric-guitar", parameters=str(path),
-                                        parameters_sha256=digest, overrides=options)
+    stems = write_owner_stems(data["jobs"], audio, "electric-guitar", path, config_digest(path, options), options)
     metrics = dict(
         stems=stems, audio_seconds=seconds, render_seconds=elapsed,
         realtime_factor=seconds / max(elapsed, 1e-9), assignment=assignment,

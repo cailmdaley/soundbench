@@ -2,21 +2,13 @@
 from __future__ import annotations
 from pathlib import Path
 import time
-
 import mido
 import numpy as np
-
 from soundbench.scripts.models.mallorca_winds import load_config, render
-from soundbench.scripts.paths import preset_label, preset_path
+from soundbench.scripts.paths import preset_path
 from soundbench.scripts.render_common import (
-    check_options,
-    config_digest,
-    extract_track_events,
-    load_manifest,
-    midi_end_seconds,
-    validate_gain,
-    write_float32_wav,
-    write_metrics,
+    check_options, config_digest, extract_track_events, load_manifest,
+    midi_end_seconds, stem_entry, validate_gain, write_float32_wav, write_metrics,
 )
 
 
@@ -44,16 +36,15 @@ def main(instrument):
     config, path, digest, options = selected_config(data.get("settings", {}), instrument)
     midi = mido.MidiFile(data["performed_midi"])
     seconds = midi_end_seconds(midi, config["tail_seconds"])
-    stems, assignments, peak = {}, {}, 0.0
-    start = time.perf_counter()
+    stems, assignments, peak, start = {}, {}, 0.0, time.perf_counter()
     for job in data["jobs"]:
         rows, controls = midi_controls(midi, job["index"])
         audio = render(rows, seconds, config, instrument, controls, track_id=job["index"])
         write_wav(Path(job["output"]), audio, config["sample_rate"])
         peak = max(peak, float(np.max(np.abs(audio), initial=0)))
-        stems[str(job["index"])] = dict(engine="model", model=instrument,
-            parameters=preset_label(path), parameters_sha256=digest, overrides=options)
-        assignments[str(job["index"])] = dict(notes=rows, controls=controls)
+        idx = str(job["index"])
+        stems[idx] = stem_entry(instrument, path, digest, options)
+        assignments[idx] = dict(notes=rows, controls=controls)
     elapsed = time.perf_counter() - start
     metrics = dict(stems=stems, audio_seconds=seconds, render_seconds=elapsed, peak=peak,
                    schedule=assignments, includes_compile_or_cache=True)

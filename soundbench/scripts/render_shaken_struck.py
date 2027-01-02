@@ -14,15 +14,10 @@ import numpy as np
 
 from soundbench.scripts.instrumentation import resolve_instruments
 from soundbench.scripts.models import bars, hand_percussion, shaken
-from soundbench.scripts.paths import preset_label, preset_path
+from soundbench.scripts.paths import preset_path
 from soundbench.scripts.render_common import (
-    check_options,
-    config_digest,
-    extract_track_events,
-    load_manifest,
-    midi_end_seconds,
-    write_metrics,
-    write_pcm32_wav,
+    check_options, config_digest, extract_track_events, load_manifest,
+    midi_end_seconds, stem_entry, write_metrics, write_pcm32_wav,
 )
 
 ENGINES = {
@@ -86,8 +81,7 @@ def main():
         peak = float(np.max(np.abs(audio), initial=0))
         write_pcm32_wav(Path(job["output"]), audio, c["engine"]["sample_rate"], label=f"{model} stem")
         index = str(job["index"])
-        stems[index] = dict(engine="model", model=model, parameters=preset_label(path),
-                            parameters_sha256=digest, overrides=_model_options(model, settings))
+        stems[index] = stem_entry(model, path, digest, _model_options(model, settings))
         played[index], peaks[index] = rows, peak
     metrics = dict(stems=stems, gestures=played, peaks=peaks, render_seconds=time.perf_counter() - start)
     write_metrics(manifest, metrics,

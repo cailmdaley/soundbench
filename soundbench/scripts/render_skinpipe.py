@@ -7,19 +7,13 @@
 from __future__ import annotations
 from pathlib import Path
 import time
-
 import mido
 import numpy as np
-
 from soundbench.scripts.instrumentation import aliases
 from soundbench.scripts.models.skinpipe import load_config, render, validate
-from soundbench.scripts.paths import preset_label, preset_path
+from soundbench.scripts.paths import preset_path
 from soundbench.scripts.render_common import (
-    check_options,
-    config_digest,
-    load_manifest,
-    midi_end_seconds,
-    write_metrics,
+    check_options, config_digest, load_manifest, midi_end_seconds, stem_entry, write_metrics,
 )
 from soundbench.scripts.render_winds import midi_controls, write_wav
 
@@ -53,25 +47,20 @@ def main():
     c, path, digest, options = selected_config(data.get("settings", {}))
     midi = mido.MidiFile(data["performed_midi"])
     seconds = midi_end_seconds(midi, c["tail_seconds"])
-    stems, schedule, peak = {}, {}, 0.0
-    start = time.perf_counter()
+    stems, schedule, peak, start = {}, {}, 0.0, time.perf_counter()
     for job, thumbs in groups(midi, data["jobs"]):
         index = job["index"]
         rows, controls = midi_controls(midi, index)
         plucks = []
         for thumb in thumbs:
-            r, _ = midi_controls(midi, thumb["index"])
-            plucks.extend(r)
+            plucks.extend(midi_controls(midi, thumb["index"])[0])
             stems[str(thumb["index"])] = dict(merged_into=index, engine="model", model="skinpipe")
         audio = render(rows, seconds, c, controls, plucks, track_id=midi.tracks[index].name)
         write_wav(Path(job["output"]), audio, c["sample_rate"])
         peak = max(peak, float(np.max(abs(audio), initial=0)))
         indices = [index] + [j["index"] for j in thumbs]
-        stems[str(index)] = dict(
-            engine="model", model="skinpipe", parameters=preset_label(path),
-            parameters_sha256=digest, overrides=options, track_indices=indices,
-            track_names=[midi.tracks[i].name for i in indices],
-        )
+        stems[str(index)] = stem_entry("skinpipe", path, digest, options, track_indices=indices,
+                                       track_names=[midi.tracks[i].name for i in indices])
         schedule[str(index)] = dict(notes=rows, controls=controls, plucks=plucks)
     elapsed = time.perf_counter() - start
     metrics = dict(stems=stems, audio_seconds=seconds, render_seconds=elapsed, peak=peak,

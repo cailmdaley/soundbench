@@ -5,7 +5,6 @@
 # ///
 """Render a shared four-string electric bass from MIDI notes and controllers."""
 from collections import defaultdict, deque
-from pathlib import Path
 import time
 
 import mido
@@ -15,12 +14,7 @@ from soundbench.scripts.models.electric_bass import SR, assign_string, load_conf
 from soundbench.scripts.paths import preset_path
 from soundbench.scripts.perform import TempoMap
 from soundbench.scripts.render_common import (
-    check_options,
-    config_digest,
-    load_manifest,
-    validate_gain,
-    write_metrics,
-    write_pcm32_wav,
+    check_options, config_digest, load_manifest, validate_gain, write_metrics, write_owner_stems,
 )
 
 
@@ -109,12 +103,7 @@ def main():
     start = time.perf_counter()
     audio = render(events, seconds, len(indices), config)
     elapsed = time.perf_counter() - start
-    digest = config_digest(path, options)
-    stems = {}
-    for owner, job in enumerate(data["jobs"]):
-        write_pcm32_wav(Path(job["output"]), audio[owner])
-        stems[str(job["index"])] = dict(engine="model", model="electric-bass", parameters=str(path),
-                                        parameters_sha256=digest, overrides=options)
+    stems = write_owner_stems(data["jobs"], audio, "electric-bass", path, config_digest(path, options), options)
     metrics = dict(stems=stems, audio_seconds=seconds, render_seconds=elapsed,
                    peak=float(np.max(abs(audio), initial=0)), assignment=assignment)
     write_metrics(manifest, metrics, f"Electric bass: {seconds:.2f}s in {elapsed:.2f}s")

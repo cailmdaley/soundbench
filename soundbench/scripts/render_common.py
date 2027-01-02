@@ -14,7 +14,7 @@ import numpy as np
 from scipy.io import wavfile
 
 from soundbench.scripts.instrumentation import matching_tracks
-from soundbench.scripts.paths import preset_bytes
+from soundbench.scripts.paths import preset_bytes, preset_label
 from soundbench.scripts.perform import BarMap, TempoMap
 
 
@@ -164,6 +164,30 @@ def write_metrics(manifest_path: Path, metrics: dict, summary: str | None = None
     manifest_path.with_suffix(".metrics.json").write_text(json.dumps(metrics, indent=2, default=default) + "\n")
     if summary:
         print(summary)
+
+
+def stem_entry(model: str, path: Path, digest: str, options=None, *, relative: bool = True, **extra) -> dict:
+    """Standard per-stem provenance dictionary written into `<manifest>.metrics.json`."""
+    entry = {
+        "engine": "model",
+        "model": model,
+        **extra,
+        "parameters": preset_label(path) if relative else str(path),
+        "parameters_sha256": digest,
+    }
+    if options is not None:
+        entry["overrides"] = options
+    return entry
+
+
+def write_owner_stems(jobs, audio, model: str, path: Path, digest: str, options=None, *,
+                      relative: bool = False, sr: int = 48000, label: str = "model", **extra) -> dict:
+    """Write one PCM32 WAV per owner job and return the `stems` provenance mapping."""
+    stems = {}
+    for owner, job in enumerate(jobs):
+        write_pcm32_wav(Path(job["output"]), audio[owner], sr, label=label)
+        stems[str(job["index"])] = stem_entry(model, path, digest, options, relative=relative, **extra)
+    return stems
 
 
 def pin_tracks(settings: dict, key: str, indices: list[int], names: dict[int, str], max_string: int) -> dict[int, int]:

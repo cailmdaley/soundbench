@@ -13,17 +13,11 @@ import numpy as np
 
 from soundbench.scripts.machine_time import TIMING_KEYS
 from soundbench.scripts.models.drum_machine import load_config, render, voice_of
-from soundbench.scripts.paths import preset_label, preset_path
+from soundbench.scripts.paths import preset_path
 from soundbench.scripts.perform import BarMap
 from soundbench.scripts.render_common import (
-    check_options,
-    config_digest,
-    extract_track_events,
-    load_manifest,
-    manifest_model,
-    midi_end_seconds,
-    write_metrics,
-    write_pcm32_wav,
+    check_options, config_digest, extract_track_events, load_manifest,
+    manifest_model, midi_end_seconds, stem_entry, write_metrics, write_pcm32_wav,
 )
 
 ENGINE_OPTIONS = frozenset(("seed", "output_gain", "unit", "accent", "velocity", "toms"))
@@ -95,8 +89,7 @@ def main():
         audio = render(rows, seconds, machine, c, bass=model == "tr808-bass")
         write_stereo_wav(Path(job["output"]), audio, c["engine"]["sample_rate"])
         index = str(job["index"])
-        stems[index] = dict(engine="model", model=model, parameters=preset_label(path or preset_path(machine)),
-                            parameters_sha256=digest, overrides=data.get("settings", {}).get(f"{machine}_model", {}))
+        stems[index] = stem_entry(model, path or preset_path(machine), digest, data.get("settings", {}).get(f"{machine}_model", {}))
         played[index] = dict(notes=rows)
         peaks[index] = float(np.max(abs(audio), initial=0))
     metrics = dict(stems=stems, gestures=played, peaks=peaks,

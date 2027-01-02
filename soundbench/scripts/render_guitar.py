@@ -6,7 +6,6 @@
 """Render one shared physical guitar into source-attributed studio stems."""
 from __future__ import annotations
 import math
-from pathlib import Path
 import time
 
 import mido
@@ -18,14 +17,8 @@ from soundbench.scripts.models.guitar_release import finish
 from soundbench.scripts.paths import preset_path
 from soundbench.scripts.plucked import track_options
 from soundbench.scripts.render_common import (
-    align_scored_notes,
-    check_options,
-    config_digest,
-    load_manifest,
-    pin_tracks,
-    validate_gain,
-    write_metrics,
-    write_pcm32_wav,
+    align_scored_notes, check_options, config_digest, load_manifest,
+    pin_tracks, validate_gain, write_metrics, write_owner_stems,
 )
 from soundbench.scripts.render_model import assignment_statistics, notes
 
@@ -294,12 +287,7 @@ def main():
     start = time.perf_counter()
     audio = render(events, seconds, len(indices), c)
     elapsed = time.perf_counter() - start
-    digest = config_digest(path, options)
-    stems = {}
-    for owner, job in enumerate(data["jobs"]):
-        write_pcm32_wav(Path(job["output"]), audio[owner])
-        stems[str(job["index"])] = dict(engine="model", model="guitar", parameters=str(path),
-                                        parameters_sha256=digest, overrides=options)
+    stems = write_owner_stems(data["jobs"], audio, "guitar", path, config_digest(path, options), options)
     metrics = dict(
         stems=stems, audio_seconds=seconds, render_seconds=elapsed,
         realtime_factor=seconds / elapsed, assignment=assignment,

@@ -13,16 +13,10 @@ import mido
 import numpy as np
 
 from soundbench.scripts.models.drums import load_config, render
-from soundbench.scripts.paths import preset_label, preset_path
+from soundbench.scripts.paths import preset_path
 from soundbench.scripts.render_common import (
-    check_options,
-    config_digest,
-    extract_track_events,
-    load_manifest,
-    midi_end_seconds,
-    validate_gain,
-    write_metrics,
-    write_pcm32_wav,
+    check_options, config_digest, extract_track_events, load_manifest,
+    midi_end_seconds, stem_entry, validate_gain, write_metrics, write_pcm32_wav,
 )
 
 
@@ -71,8 +65,7 @@ def main():
         peak = float(np.max(abs(audio), initial=0))
         write_pcm32_wav(Path(job["output"]), audio, c["engine"]["sample_rate"], label="drum stem")
         index = str(job["index"])
-        stems[index] = dict(engine="model", model="drums", parameters=preset_label(path),
-                            parameters_sha256=digest, overrides=data.get("settings", {}).get("drums_model", {}))
+        stems[index] = stem_entry("drums", path, digest, data.get("settings", {}).get("drums_model", {}))
         played[index] = dict(notes=rows, cc4=pedals)
         peaks[index] = peak
     metrics = dict(stems=stems, gestures=played, peaks=peaks,
