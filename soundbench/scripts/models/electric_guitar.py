@@ -10,20 +10,23 @@ and integration with models.amplifier. No samples enter synthesis.
 """
 from __future__ import annotations
 
-from functools import lru_cache
 import json
 import math
 from pathlib import Path
-import tomllib
 
 import numpy as np
-from scipy.optimize import minimize_scalar
 from scipy.signal import butter, lfilter, sosfilt
-from soundbench.scripts.models import fretted_string, stiff_string
-from soundbench.scripts.models.amplifier import amplify, SPEAKER_PRESETS, SR as AMP_SR
-from soundbench.scripts.models.banjo import _render, _output_guard, _rich_coefficients
-from soundbench.scripts.models.string_loss import design_loss, PITCHES
-from soundbench.scripts.paths import PRESETS, data_path, preset_path, read_preset
+from soundbench.scripts.models import fretted_string, guitar, stiff_string
+from soundbench.scripts.models.amplifier import SPEAKER_PRESETS, amplify
+from soundbench.scripts.models.banjo import _output_guard, _render
+from soundbench.scripts.models.dsp import (
+    aperture_smooth,
+    assign_plucked_string,
+    hollow_body,
+    pickup_circuit as _pickup_circuit,
+)
+from soundbench.scripts.models.string_loss import dispersion_stages, loss_bank
+from soundbench.scripts.paths import PRESETS, read_preset
 
 SR = 48000
 ROOT = Path(__file__).resolve().parents[2]
@@ -190,62 +193,7 @@ def configure(c, tuning=None, capo=0):
 
 
 def assign_string(pitch, config, explicit=None, sounding=None, started=None):
-    opens = config["strings"]["open_midi"]
-    if explicit is not None and (not isinstance(explicit, int) or explicit not in range(1, 7)):
-        raise ValueError("string numbers are 1..6")
-    choices = [explicit - 1] if explicit is not None else range(6)
-    choices = [s for s in choices if 0 <= pitch - opens[s] <= config["strings"]["max_fret"]]
-    if not choices:
-        raise ValueError(f"MIDI {pitch} is unplayable on the selected electric guitar string")
-    free = [s for s in choices if sounding is None or not sounding[s]]
-    return min(free, key=lambda s: (pitch - opens[s], s)) if free else min(choices, key=lambda s: (started[s], s))
-
-
-@lru_cache(maxsize=8)
-def _bank(serialized):
-    s = json.loads(serialized)
-    min_rate = np.log(1000.0) / 10.0
-    bank = np.empty((12, len(PITCHES), 65))
-    for lane in range(12):
-        string = lane % 6
-        rates = np.maximum(np.log(1000.0) / np.array(s["decay_t60"][string], float), min_rate)
-        if lane >= 6:
-            rates = np.maximum(rates * s["polarization_rate"][string], min_rate)
-        for i, pitch in enumerate(PITCHES):
-            bank[lane, i] = design_loss(s["decay_hz"], rates, 440.0 * 2.0 ** ((pitch - 69.0) / 12.0))
-    return bank
-
-
-def _allpass_phase(a, w):
-    return np.angle((a + np.exp(-1j * w)) / (1 + a * np.exp(-1j * w)))
-
-
-@lru_cache(maxsize=8)
-def _stages(serialized):
-    s = json.loads(serialized)
-    if "dispersion_stages" in s:
-        st = np.array(s["dispersion_stages"], dtype=float)
-        return np.vstack((st, st))
-    bank = _bank(serialized)
-    stages = np.zeros((12, 3))
-    w = np.linspace(1e-4, 2 * np.pi * 4500 / SR, 20000)
-    for string, (pitch, B) in enumerate(zip(s["open_midi"], s["inharmonicity"])):
-        if B <= 0:
-            continue
-        f0 = 440.0 * 2.0 ** ((pitch - 69.0) / 12.0)
-        n = np.arange(1, int(4000 / f0) + 1)
-        target = 1200 * np.log2(np.sqrt(1 + B * n * n) / np.sqrt(1 + B))
-
-        def error(a):
-            integer, thiran, h = _rich_coefficients(float(pitch), SR, s["dispersion"][string], bank, string, np.full(3, a))
-            phase = -w * integer + _allpass_phase(thiran, w) + _allpass_phase(s["dispersion"][string], w) + 3 * _allpass_phase(a, w)
-            phase += np.angle(np.polyval(h[::-1], np.exp(-1j * w)))
-            cents = 1200 * np.log2(np.interp(2 * np.pi * n, np.unwrap(-phase), w) * SR / (2 * np.pi) / (n * f0))
-            return np.sum((cents - target) ** 2 / n ** 2)
-
-        a = minimize_scalar(error, bounds=(-0.9, 0.0), method="bounded", options=dict(xatol=1e-3)).x
-        stages[string] = stages[string + 6] = a
-    return stages
+    return assign_plucked_string(pitch, config, explicit, sounding, started, label="electric guitar")
 
 
 def _fractional_delay(y, delay_samples):
@@ -279,71 +227,10 @@ def _fractional_delay(y, delay_samples):
     return out
 
 
-def _aperture_smooth(y, aperture_samples):
-    """Causal Gaussian magnetic polepiece spatial integration."""
-    sigma = 0.21233 * aperture_samples  # FWHM = aperture_samples / 2 -> sigma = FWHM / 2.3548
-    if sigma < 0.25:
-        return y
-    radius = min(32, int(math.ceil(3.0 * sigma)))
-    grid = np.arange(-radius, radius + 1, dtype=np.float64)
-    kernel = np.exp(-0.5 * (grid / sigma) ** 2)
-    kernel /= kernel.sum()
-    return lfilter(kernel, [1.0], y)
-
-
-def _rlc_lowpass_sos(fc, q, sr=SR):
-    """Bilinear transform of a passive 2nd-order RLC magnetic pickup circuit."""
-    fc = float(np.clip(fc, 200.0, sr * 0.45))
-    q = float(np.clip(q, 0.4, 8.0))
-    w0 = 2.0 * math.pi * fc / sr
-    cw = math.cos(w0)
-    alpha = math.sin(w0) / (2.0 * q)
-    b0 = (1.0 - cw) / 2.0
-    b1 = 1.0 - cw
-    b2 = (1.0 - cw) / 2.0
-    a0 = 1.0 + alpha
-    a1 = -2.0 * cw
-    a2 = 1.0 - alpha
-    return np.array([[b0 / a0, b1 / a0, b2 / a0, 1.0, a1 / a0, a2 / a0]], dtype=np.float64)
-
-
 def pickup_circuit(y, pickup_cfg, tone_override=None, sr=SR):
     """Passive magnetic pickup RLC resonance + tone pot/capacitor roll-off."""
-    tone = float(np.clip(pickup_cfg["tone"] if tone_override is None else tone_override, 0.0, 1.0))
-    fr = float(pickup_cfg["resonant_hz"])
-    qr = float(pickup_cfg["resonant_q"])
-    # Rolling back the passive tone pot damps pickup Q and shifts the corner down.
-    eff_q = 0.65 + (qr - 0.65) * (tone ** 1.5)
-    eff_fr = fr * (0.72 + 0.28 * tone)
-    sos = _rlc_lowpass_sos(eff_fr, eff_q, sr=sr)
-    if tone < 0.98:
-        f_min = float(pickup_cfg.get("tone_min_hz", 480.0))
-        f_tone = f_min * (14000.0 / f_min) ** (tone / 0.98)
-        sos = np.vstack([sos, butter(1, min(f_tone, sr * 0.45), "lowpass", fs=sr, output="sos")])
-    return sosfilt(sos, y, axis=-1)
-
-
-def _hollow_body(force_2d, body_cfg, sr=SR):
-    """Optional parallel modal top/cavity resonance for hollow-body presets."""
-    mix = float(body_cfg.get("mix", 0.0))
-    if mix <= 1e-9:
-        return np.zeros_like(force_2d)
-    freqs = np.asarray(body_cfg["frequency_hz"], dtype=np.float64)
-    t60s = np.asarray(body_cfg["t60_seconds"], dtype=np.float64)
-    weights = np.asarray(body_cfg["weights"], dtype=np.float64)
-    w_sum = float(np.sum(weights))
-    if w_sum <= 1e-12:
-        return np.zeros_like(force_2d)
-    weights = weights / w_sum
-    out = np.zeros_like(force_2d)
-    for f, t60, w in zip(freqs, t60s, weights):
-        if w <= 0.0:
-            continue
-        r = math.exp(-math.log(1000.0) / (sr * t60))
-        ang = 2.0 * math.pi * f / sr
-        b = (1.0 - r) * abs(1.0 - r * np.exp(-2j * ang))
-        out += w * lfilter([b], [1.0, -2.0 * r * math.cos(ang), r * r], force_2d, axis=-1)
-    return mix * out
+    return _pickup_circuit(y, pickup_cfg, tone_override=tone_override, sr=sr, min_fc=200.0,
+                           default_tone_min_hz=480.0, max_tone_hz=14000.0)
 
 
 def _fretted(rows, positions, n_samples, owners, opens, c):
@@ -373,8 +260,8 @@ def _waveguides(rows, pulses, nominal_positions, pick_clicks, n_samples, owners,
     # Build waveguide lanes:
     # 6-string: 6 primary + 6 secondary polarization = 12 lanes; channels = owners * 6
     # 12-string: 6 main (2 pol) + 6 companion (2 pol) = 24 lanes; channels = owners * 12
-    bank12 = _bank(json.dumps(s, sort_keys=True))
-    stages12 = _stages(json.dumps(s, sort_keys=True))
+    bank12 = loss_bank(s, paired=True, min_t60=10.0)
+    stages12 = dispersion_stages(s, SR, min_t60=10.0)
     cents = np.asarray(s["polarization_cents"], dtype=float)
     pol_weights = np.asarray(s["polarization_mix"], dtype=float)
 
@@ -491,7 +378,7 @@ def _waveguides(rows, pulses, nominal_positions, pick_clicks, n_samples, owners,
                 # between the wave's trip to the bridge and its return.
                 if pos < max(p["position"]):
                     comb = _fractional_delay(comb, (max(p["position"]) - pos) * period / 2)
-                picked += wt * _aperture_smooth(comb, ap * period)
+                picked += wt * aperture_smooth(comb, ap * period, max_radius=32)
             out[own] += picked / w_norm
     return out, body_drive
 
@@ -535,32 +422,7 @@ def render(events, seconds, owners=1, config=None, *,
     un_capoed_opens = opens_base - float(s.get("capo", 0))
 
     # Preprocess releases and automatic refret damping on pitch changes.
-    current, choked, kept, moves, held = {}, set(), [], {}, {}
-    for row in rows:
-        token = int(row[10])
-        if row[1] == 2:
-            moves[int(row[0]), token] = abs(row[4] - current.get(token, row[4]))
-        string = int(row[2])
-        if row[1] == 0 and string in held:
-            start, old, own = held[string]
-            if abs(current[old] - row[4]) > 0.01:
-                kept.append(np.array([max(start + 1, row[0] - round(s["refret_ms"] * SR / 1000)), 5, string, own,
-                                      0, 0, 0, 0, 0, s["refret_t60"], old]))
-        if row[1] in (0, 3, 4):
-            held[string] = (row[0], token, row[3])
-        if row[1] in (0, 2, 3, 4):
-            current[token] = row[4]
-        elif row[1] == 5:
-            choked.add(token)
-        elif row[1] == 1:
-            pit = current.get(token, s["open_midi"][string] + 1)
-            is_open = abs(pit - s["open_midi"][string]) < 0.01
-            if token in choked or (is_open and row[8] != 2):
-                continue
-            f = 440.0 * 2.0 ** ((pit - 69.0) / 12.0)
-            row[9] = np.interp(np.log(f), np.log(s["release_hz"]), s["release_t60"])
-        kept.append(row)
-    rows = np.asarray(kept, dtype=float).reshape(-1, 11)
+    rows, moves = guitar.preprocess_events(rows, s, SR)
 
     # Apply per-string micro-detune to event pitches (subtle chorus on ostrich/real strings).
     if len(rows):
@@ -637,7 +499,7 @@ def render(events, seconds, owners=1, config=None, *,
 
     # Optional hollow-body top/cavity resonance coloration
     if b["mix"] > 1e-9:
-        out += _hollow_body(body_drive, b, sr=SR)
+        out += hollow_body(body_drive, b, sr=SR)
 
     out += slides
 
@@ -660,70 +522,17 @@ def render(events, seconds, owners=1, config=None, *,
     return _output_guard(out, 0.85, 0.98)
 
 
-def note(on, off, pitch, velocity, string, token, sr=SR, owner=0, kind=0, hardness=0, let_ring=False):
-    """A pluck or legato destination with an explicit release, in seconds."""
-    return [
-        [round(on * sr), kind, string - 1, owner, pitch, velocity, 0.008 * sr, 1, 0, hardness, token],
-        [round(off * sr), 1, string - 1, owner, 0, 0, 0, 0, int(let_ring), 0, token],
-    ]
-
-
-@lru_cache(maxsize=1)
-def stroke_profile():
-    return tomllib.loads(data_path("guitar", "stroke.toml").read_text())
+note = guitar.note
+stroke_profile = guitar.stroke_profile
 
 
 def strum(on, duration, pitches, config, velocity=90, direction="down", speed_ms=None,
           strings=None, accent=1.0, muted=False, fingers=1, token=0, owner=0, hardness=0,
           let_ring=True, tempo_bpm=100.0, reach=None, humanize=True):
-    """One hand stroke across explicit chord strings, or a rasgueado of sweeps.
-
-    Matches soundbench.scripts.models.guitar.strum conventions and supports
-    unison/ostrich tunings where multiple strings carry the same pitch.
-    Each call uses tokens token .. token+23.
-    """
-    if direction not in ("down", "up") or (speed_ms is not None and not 10 <= speed_ms <= 80) or not isinstance(fingers, int) or not 1 <= fingers <= 4:
-        raise ValueError("direction down/up, speed 10..80 ms, fingers 1..4")
-    if not 0 < accent <= 1.5 or not 1 <= velocity <= 127 or duration <= 0 or not 30 <= tempo_bpm <= 300:
-        raise ValueError("invalid strum dynamics, duration or tempo")
-    if strings is None or len(strings) != len(pitches) or len(set(strings)) != len(strings) or not len(strings):
-        raise ValueError("strum needs distinct explicit strings paired with pitches")
-    if reach is not None and (not isinstance(reach, int) or not 1 <= reach <= len(strings)):
-        raise ValueError("reach is a string count within the chord")
-    if muted is not True and muted is not False and not 0.005 <= muted <= 2:
-        raise ValueError("muted is a boolean or a damping T60 of 5 ms to 2 s")
-    pairs = sorted(zip(strings, pitches))
-    for string, pitch in pairs:
-        assign_string(pitch, config, string)
-    hand = stroke_profile()
-    rng = np.random.default_rng(np.random.SeedSequence([config["engine"]["seed"], token, owner]))
-    jitter = lambda sigma, size=None: rng.lognormal(0, sigma, size) if humanize else np.ones(size) if size else 1.0
-    exponent = config["excitation"]["velocity_exponent"]
-    t60 = config["strings"]["choke_seconds"] if muted is True else muted
-    rows, start = [], on
-    for finger in range(fingers):
-        down = (direction == "down") != bool(finger % 2)
-        struck = sorted(pairs, reverse=down)
-        count = reach or (len(struck) if down else min(len(struck), int(rng.integers(hand["up_reach"][0], hand["up_reach"][1] + 1)) if humanize else hand["up_reach"][1]))
-        struck = struck[:count]
-        span = speed_ms
-        if span is None:
-            six = hand["six_string_ms"] * (90 / velocity) ** hand["velocity_exponent"] * (100 / tempo_bpm) ** hand["tempo_exponent"]
-            span = six * (1 if down else hand["up_factor"]) * jitter(hand["spread_sigma"]) * max(1, abs(struck[-1][0] - struck[0][0])) / 5
-        weights = np.array([abs(b[0] - a[0]) * (1 + hand["resistance"] * (a[0] - 1) / 5) for a, b in zip(struck, struck[1:])])
-        weights = weights * jitter(hand["gap_sigma"], len(weights)) if len(weights) else weights
-        offsets = np.r_[0, np.cumsum(weights) / max(weights.sum(), 1e-12) * span / 1000]
-        forces = hand["last_first_force"] ** (np.arange(count) / max(1, count - 1)) * 0.92 ** finger * jitter(hand["force_sigma"], count)
-        for i, (string, pitch) in enumerate(struck):
-            t = start + offsets[i]
-            vel = min(127, max(1, round(velocity * (forces[i] * (accent if i == 0 else 1)) ** (1 / exponent))))
-            ident = token + finger * 6 + i
-            evs = note(t, t + (0.065 if muted is True else duration), pitch, vel, string, ident,
-                       owner=owner, hardness=hardness, let_ring=let_ring and not muted)
-            # Mark stroke direction in col 7 (0 down / 1 up) for 12-string course crossing.
-            evs[0][7] = 0 if down else 1
-            rows += evs
-            if muted:
-                rows.append([round((t + hand["mute_ms"] / 1000) * SR), 5, string - 1, owner, 0, 0, 0, 0, 0, t60, ident])
-        start += max(0.035, offsets[-1] + 0.003)
-    return rows
+    """One hand stroke across explicit chord strings, marking stroke direction in col 7."""
+    return guitar.strum(
+        on, duration, pitches, config, velocity=velocity, direction=direction, speed_ms=speed_ms,
+        strings=strings, accent=accent, muted=muted, fingers=fingers, token=token, owner=owner,
+        hardness=hardness, let_ring=let_ring, tempo_bpm=tempo_bpm, reach=reach, humanize=humanize,
+        mark_direction=True,
+    )

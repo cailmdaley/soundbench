@@ -11,6 +11,7 @@ import numpy as np
 from numba import njit
 from scipy.signal import lfilter
 from soundbench.scripts.models.banjo import _output_guard
+from soundbench.scripts.models.dsp import assign_plucked_string
 from soundbench.scripts.paths import preset_path, read_preset
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -57,14 +58,7 @@ def load_config(path=CONFIG):
 
 
 def assign_string(pitch, config, explicit=None, sounding=None, started=None):
-    if explicit is not None and (type(explicit) is not int or explicit not in range(1,5)):
-        raise ValueError('string must be 1..4 (G D A E)')
-    choices = [explicit-1] if explicit else range(4)
-    choices = [s for s in choices if 0 <= pitch-config['strings']['open_midi'][s] <= config['strings']['max_semitones']]
-    if not choices:
-        raise ValueError(f'MIDI {pitch} is outside the selected bass string')
-    free = [s for s in choices if sounding is None or not sounding[s]]
-    return min(free, key=lambda s: pitch-config['strings']['open_midi'][s]) if free else min(choices,key=lambda s: started[s])
+    return assign_plucked_string(pitch, config, explicit, sounding, started, fret_key='max_semitones', label='bass')
 
 
 @njit(cache=True)

@@ -13,10 +13,10 @@ from pathlib import Path
 import tomllib
 
 import numpy as np
-from scipy.optimize import minimize_scalar
 from scipy.signal import lfilter
-from soundbench.scripts.models.banjo import _render, _output_guard, _rich_coefficients
-from soundbench.scripts.models.string_loss import design_loss, PITCHES
+from soundbench.scripts.models.banjo import _render, _output_guard
+from soundbench.scripts.models.dsp import assign_plucked_string
+from soundbench.scripts.models.string_loss import dispersion_stages, loss_bank
 from soundbench.scripts.paths import data_path, preset_path, read_preset
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -110,66 +110,38 @@ def configure(c, tuning='standard', capo=0):
 
 
 def assign_string(pitch, config, explicit=None, sounding=None, started=None):
-    opens = config['strings']['open_midi']
-    if explicit is not None and (not isinstance(explicit, int) or explicit not in range(1, len(opens)+1)):
-        raise ValueError(f'string numbers are 1..{len(opens)}')
-    choices = [explicit-1] if explicit is not None else range(len(opens))
-    choices = [s for s in choices if 0 <= pitch-opens[s] <= config['strings']['max_fret']]
-    if not choices:
-        raise ValueError(f'MIDI {pitch} is unplayable on the selected guitar string')
-    free = [s for s in choices if sounding is None or not sounding[s]]
-    return min(free, key=lambda s: (pitch-opens[s], s)) if free else min(choices, key=lambda s: (started[s], s))
+    return assign_plucked_string(pitch, config, explicit, sounding, started, label="guitar")
 
 
-@lru_cache(maxsize=8)
-def _bank(serialized):
-    s = json.loads(serialized)
-    count = len(s['open_midi'])
-    bank = np.empty((2*count, len(PITCHES), 65))
-    for lane in range(2*count):
-        string = lane % count
-        rates = np.log(1000) / np.array(s['decay_t60'][string])
-        if lane >= count:
-            rates *= s['polarization_rate'][string]
-        for i, pitch in enumerate(PITCHES):
-            bank[lane, i] = design_loss(s['decay_hz'], rates, 440*2**((pitch-69)/12))
-    return bank
-
-
-def _allpass_phase(a, w):
-    return np.angle((a+np.exp(-1j*w))/(1+a*np.exp(-1j*w)))
-
-
-@lru_cache(maxsize=8)
-def _stages(serialized):
-    """Three equal allpass stages per lane that stretch the partials like a stiff string.
-
-    The target is f_n = n f1 sqrt(1+B n^2)/sqrt(1+B) at the open pitch
-    (B = strings.inharmonicity). The loop phase, including the Thiran tuning
-    and minimum-phase loss, is solved for its partials below 4 kHz and fitted
-    in cents with weight 1/n^2. First-order stages follow the stiff-string
-    curve to about the 30th partial and stretch higher partials less.
-    """
-    s = json.loads(serialized)
-    count, sr = len(s['open_midi']), 48000
-    bank = _bank(serialized)
-    stages = np.zeros((2*count, 3))
-    w = np.linspace(1e-4, 2*np.pi*4500/sr, 20000)
-    for string, (pitch, B) in enumerate(zip(s['open_midi'], s['inharmonicity'])):
-        if B <= 0:
-            continue
-        f0 = 440*2**((pitch-69)/12)
-        n = np.arange(1, int(4000/f0)+1)
-        target = 1200*np.log2(np.sqrt(1+B*n*n)/np.sqrt(1+B))
-        def error(a):
-            integer, thiran, h = _rich_coefficients(pitch, sr, s['dispersion'][string], bank, string, np.full(3, a))
-            phase = -w*integer+_allpass_phase(thiran, w)+_allpass_phase(s['dispersion'][string], w)+3*_allpass_phase(a, w)
-            phase += np.angle(np.polyval(h[::-1], np.exp(-1j*w)))
-            cents = 1200*np.log2(np.interp(2*np.pi*n, np.unwrap(-phase), w)*sr/(2*np.pi)/(n*f0))
-            return np.sum((cents-target)**2/n**2)
-        a = minimize_scalar(error, bounds=(-.9, 0), method='bounded', options=dict(xatol=1e-3)).x
-        stages[string] = stages[string+count] = a
-    return stages
+def preprocess_events(rows, s, sr):
+    """Insert refret damps on pitch changes and compute frequency-dependent release T60s."""
+    current, choked, kept, moves, held = {}, set(), [], {}, {}
+    for row in rows:
+        token = int(row[10])
+        if row[1] == 2:
+            moves[int(row[0]), token] = abs(row[4] - current.get(token, row[4]))
+        string = int(row[2])
+        if row[1] == 0 and string in held:
+            # The fretting hand leaves the old note before the pick arrives.
+            start, old, owner = held[string]
+            if abs(current[old] - row[4]) > 0.01:
+                kept.append(np.array([max(start + 1, row[0] - round(s["refret_ms"] * sr / 1000)), 5, string, owner,
+                                      0, 0, 0, 0, 0, s["refret_t60"], old]))
+        if row[1] in (0, 3, 4):
+            held[string] = (row[0], token, row[3])
+        if row[1] in (0, 2, 3, 4):
+            current[token] = row[4]
+        elif row[1] == 5:
+            choked.add(token)
+        elif row[1] == 1:
+            p = current.get(token, s["open_midi"][string] + 1)
+            is_open = abs(p - s["open_midi"][string]) < 0.01
+            if token in choked or (is_open and row[8] != 2):
+                continue
+            f = 440.0 * 2.0 ** ((p - 69.0) / 12.0)
+            row[9] = np.interp(np.log(f), np.log(s["release_hz"]), s["release_t60"])
+        kept.append(row)
+    return np.asarray(kept, dtype=float).reshape(-1, 11), moves
 
 
 def render(events, seconds, owners=1, config=None, *, member_stems=False, excite_member=None):
@@ -208,33 +180,7 @@ def render(events, seconds, owners=1, config=None, *, member_stems=False, excite
             assign_string(row[4], c, int(row[2])+1)
     rows = rows[np.argsort(rows[:, 0], kind='stable')].copy()
     s, x, b, bridge, e = (c[k] for k in ('strings', 'excitation', 'body', 'bridge', 'engine'))
-    current, choked, kept, moves, held = {}, set(), [], {}, {}
-    for row in rows:
-        token = int(row[10])
-        if row[1] == 2:
-            moves[int(row[0]), token] = abs(row[4]-current.get(token,row[4]))
-        string = int(row[2])
-        if row[1] == 0 and string in held:
-            # The fretting hand leaves the old note before the pick arrives.
-            start, old, owner = held[string]
-            if abs(current[old]-row[4]) > .01:
-                kept.append(np.array([max(start+1, row[0]-round(s['refret_ms']*sr/1000)), 5, string, owner,
-                                      0, 0, 0, 0, 0, s['refret_t60'], old]))
-        if row[1] in (0, 3, 4):
-            held[string] = (row[0], token, row[3])
-        if row[1] in (0, 2, 3, 4):
-            current[token] = row[4]
-        elif row[1] == 5:
-            choked.add(token)
-        elif row[1] == 1:
-            p = current.get(token, s['open_midi'][int(row[2])]+1)
-            is_open = abs(p-s['open_midi'][int(row[2])]) < .01
-            if token in choked or (is_open and row[8] != 2):
-                continue
-            f = 440*2**((p-69)/12)
-            row[9] = np.interp(np.log(f), np.log(s['release_hz']), s['release_t60'])
-        kept.append(row)
-    rows = np.asarray(kept, dtype=float).reshape(-1, 11)
+    rows, moves = preprocess_events(rows, s, sr)
     # The hand stays over one place of the string, a larger share of it the higher the fret.
     fret = rows[:, 4]-np.array(s['open_midi'])[rows[:, 2].astype(int)] if x['position_from'] == 'nut' else np.zeros(len(rows))
     nominal_positions = np.where(rows[:, 8] > 0, rows[:, 8], np.minimum(x['position']*2**(fret/12), .45))
@@ -329,7 +275,7 @@ def render(events, seconds, owners=1, config=None, *, member_stems=False, excite
         bridge['coupling'], 0., 2*radii*np.cos(angles), radii**2,
         modal_in, np.array(b['weights']), 1., bridge['direct'],
         e['output_gain'], e['silence_threshold'],
-        _bank(json.dumps(s, sort_keys=True)), _stages(json.dumps(s, sort_keys=True)),
+        loss_bank(s, paired=True, min_t60=None), dispersion_stages(s, sr),
         continuous=True, glide=1-math.exp(-1/(s['damping_glide_ms']*sr/1000)),
         contact=round(x['contact_ms']*sr/1000), contact_keep=x['restrike_keep'],
         reflected=x['pluck_comb'] < 1)
@@ -352,7 +298,7 @@ def stroke_profile():
 
 def strum(on, duration, pitches, config, velocity=90, direction='down', speed_ms=None,
           strings=None, accent=1., muted=False, fingers=1, token=0, owner=0, hardness=0,
-          let_ring=True, tempo_bpm=100., reach=None, humanize=True):
+          let_ring=True, tempo_bpm=100., reach=None, humanize=True, *, mark_direction=False):
     """One hand stroke across explicit chord strings, or a rasgueado of sweeps.
 
     Pitches and strings pair in any order. A downstroke crosses from the
@@ -396,7 +342,7 @@ def strum(on, duration, pitches, config, velocity=90, direction='down', speed_ms
         span = speed_ms
         if span is None:
             six = hand['six_string_ms']*(90/velocity)**hand['velocity_exponent']*(100/tempo_bpm)**hand['tempo_exponent']
-            span = six*(1 if down else hand['up_factor'])*jitter(hand['spread_sigma'])*abs(struck[-1][0]-struck[0][0])/5
+            span = six*(1 if down else hand['up_factor'])*jitter(hand['spread_sigma'])*max(1, abs(struck[-1][0]-struck[0][0]))/5
         # The pick crosses string spacings, held longer by the heavier string it leaves.
         weights = np.array([abs(b[0]-a[0])*(1+hand['resistance']*(a[0]-1)/5) for a, b in zip(struck, struck[1:])])
         weights = weights*jitter(hand['gap_sigma'], len(weights)) if len(weights) else weights
@@ -406,8 +352,11 @@ def strum(on, duration, pitches, config, velocity=90, direction='down', speed_ms
             t = start+offsets[i]
             vel = min(127, max(1, round(velocity*(forces[i]*(accent if i == 0 else 1))**(1/exponent))))
             ident = token+finger*6+i
-            rows += note(t, t+(.065 if muted is True else duration), pitch, vel, string, ident,
-                         owner=owner, hardness=hardness, let_ring=let_ring and not muted)
+            evs = note(t, t+(.065 if muted is True else duration), pitch, vel, string, ident,
+                       owner=owner, hardness=hardness, let_ring=let_ring and not muted)
+            if mark_direction:
+                evs[0][7] = 0 if down else 1
+            rows += evs
             if muted:
                 rows.append([round((t+hand['mute_ms']/1000)*48000), 5, string-1, owner, 0, 0, 0, 0, 0, t60, ident])
         start += max(.035, offsets[-1]+.003)

@@ -7,8 +7,6 @@ The string loop and contractive frequency-dependent losses are shared with
 models.guitar. Pickup taps are a traveling-wave approximation, not a full
 magnetic field or split-coil hum simulation. No recorded samples enter render.
 """
-from functools import lru_cache
-import json
 import math
 from pathlib import Path
 
@@ -17,96 +15,20 @@ from numba import njit
 from scipy.signal import butter, lfilter, resample_poly, sosfilt
 from soundbench.scripts.models.banjo import _render, _output_guard
 from soundbench.scripts.models import fretted_string, stiff_string
-from soundbench.scripts.models.string_loss import design_loss, PITCHES
+from soundbench.scripts.models.dsp import (
+    aperture_smooth,
+    assign_plucked_string,
+    hollow_body,
+    peaking_sos,
+    pickup_circuit,
+)
+from soundbench.scripts.models.string_loss import loss_bank
 from soundbench.scripts.paths import preset_path, read_preset
 
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG = preset_path('electric-bass')
 SR = 48000
 STROKE = {3: .28, 4: .4, 6: .16}      # hammer-ons, pull-offs and ghost notes against a full pluck
-
-
-def _aperture_smooth(y, aperture_samples):
-    """Causal Gaussian magnetic polepiece spatial integration."""
-    sigma = stiff_string.APERTURE_SIGMA * aperture_samples
-    if sigma < 0.25:
-        return y
-    radius = min(48, int(math.ceil(3.0 * sigma)))
-    grid = np.arange(-radius, radius + 1, dtype=np.float64)
-    kernel = np.exp(-0.5 * (grid / sigma) ** 2)
-    kernel /= kernel.sum()
-    return lfilter(kernel, [1.0], y)
-
-
-def _rlc_lowpass_sos(fc, q, sr=SR):
-    """Bilinear transform of a passive 2nd-order RLC magnetic pickup circuit."""
-    fc = float(np.clip(fc, 150.0, sr * 0.45))
-    q = float(np.clip(q, 0.4, 8.0))
-    w0 = 2.0 * math.pi * fc / sr
-    cw = math.cos(w0)
-    alpha = math.sin(w0) / (2.0 * q)
-    b0 = (1.0 - cw) / 2.0
-    b1 = 1.0 - cw
-    b2 = b0
-    a0 = 1.0 + alpha
-    a1 = -2.0 * cw
-    a2 = 1.0 - alpha
-    return np.array([[b0 / a0, b1 / a0, b2 / a0, 1.0, a1 / a0, a2 / a0]], dtype=np.float64)
-
-
-def _peaking_eq_sos(fc, q, gain_db, sr=SR):
-    """Audio EQ Cookbook 2nd-order peaking EQ (for bass cabinet porting resonance)."""
-    A = 10.0 ** (float(gain_db) / 40.0)
-    w0 = 2.0 * math.pi * float(fc) / sr
-    cw = math.cos(w0)
-    alpha = math.sin(w0) / (2.0 * float(q))
-    b0 = 1.0 + alpha * A
-    b1 = -2.0 * cw
-    b2 = 1.0 - alpha * A
-    a0 = 1.0 + alpha / A
-    a1 = -2.0 * cw
-    a2 = 1.0 - alpha / A
-    return np.array([[b0 / a0, b1 / a0, b2 / a0, 1.0, a1 / a0, a2 / a0]], dtype=np.float64)
-
-
-def _hollow_body(signal_2d, body_cfg, sr=SR):
-    """Parallel causal modal resonators for semi-hollow/hollow-body bass cavity & top."""
-    mix = float(body_cfg.get('mix', 0.0))
-    if mix <= 1e-9:
-        return np.zeros_like(signal_2d)
-    freqs = np.asarray(body_cfg['frequency_hz'], dtype=np.float64)
-    t60s = np.asarray(body_cfg['t60_seconds'], dtype=np.float64)
-    weights = np.asarray(body_cfg['weights'], dtype=np.float64)
-    w_norm = float(np.sum(np.abs(weights)))
-    if w_norm <= 1e-12:
-        return np.zeros_like(signal_2d)
-    weights = weights / w_norm
-    out = np.zeros_like(signal_2d)
-    for f, t60, w in zip(freqs, t60s, weights):
-        if abs(w) <= 1e-12:
-            continue
-        r = math.exp(-math.log(1000.0) / (sr * t60))
-        ang = 2.0 * math.pi * f / sr
-        b = (1.0 - r) * abs(1.0 - r * np.exp(-2j * ang))
-        out += w * lfilter([b], [1.0, -2.0 * r * math.cos(ang), r * r], signal_2d, axis=-1)
-    return mix * out
-
-
-def _pickup_circuit(y, p, sr=SR):
-    """Optional passive magnetic pickup RLC resonance + tone capacitor roll-off."""
-    if 'resonant_hz' not in p:
-        return y
-    tone = float(np.clip(p.get('tone', 1.0), 0.0, 1.0))
-    fr = float(p['resonant_hz'])
-    qr = float(p.get('resonant_q', 1.2))
-    eff_q = 0.65 + (qr - 0.65) * (tone ** 1.5)
-    eff_fr = fr * (0.72 + 0.28 * tone)
-    sos = _rlc_lowpass_sos(eff_fr, eff_q, sr=sr)
-    if tone < 0.98:
-        f_min = float(p.get('tone_min_hz', 320.0))
-        f_tone = f_min * (10000.0 / f_min) ** (tone / 0.98)
-        sos = np.vstack([sos, butter(1, min(f_tone, sr * 0.45), 'lowpass', fs=sr, output='sos')])
-    return sosfilt(sos, y, axis=-1)
 
 
 def load_config(path=CONFIG):
@@ -182,24 +104,7 @@ def load_config(path=CONFIG):
 
 
 def assign_string(pitch, config, explicit=None):
-    opens = config['strings']['open_midi']
-    if explicit is not None and (not isinstance(explicit,int) or explicit not in range(1,5)):
-        raise ValueError('strings are 1..4, high to low')
-    choices = [explicit-1] if explicit else range(4)
-    playable = [s for s in choices if 0 <= pitch-opens[s] <= config['strings']['max_fret']]
-    if not playable:
-        raise ValueError(f'MIDI {pitch} is outside the four-string bass')
-    return min(playable, key=lambda s: pitch-opens[s])
-
-
-@lru_cache(maxsize=8)
-def _bank(serialized):
-    s = json.loads(serialized)
-    bank = np.empty((4,len(PITCHES),65))
-    for lane in range(4):
-        for i,pitch in enumerate(PITCHES):
-            bank[lane,i] = design_loss(s['decay_hz'], np.log(1000)/np.array(s['decay_t60'][lane]), 440*2**((pitch-69)/12))
-    return bank
+    return assign_plucked_string(pitch, config, explicit, label='four-string bass')
 
 
 @njit(cache=True)
@@ -244,7 +149,7 @@ def amp_stage(y, config):
     hp_hz = float(a.get('highpass_hz', 28.0))
     y = sosfilt(butter(2, hp_hz, 'highpass', fs=SR, output='sos'), y, axis=1)
     if abs(a.get('cab_resonance_db', 0.0)) > 1e-9:
-        y = sosfilt(_peaking_eq_sos(a.get('cab_resonance_hz', 85.0), a.get('cab_resonance_q', 1.1), a['cab_resonance_db'], SR), y, axis=1)
+        y = sosfilt(peaking_sos(a.get('cab_resonance_hz', 85.0), a['cab_resonance_db'], a.get('cab_resonance_q', 1.1), SR), y, axis=1)
     y = sosfilt(butter(2, a['cab_hz'], fs=SR, output='sos'), y, axis=1)
     if a['compressor_ratio'] > 1:
         gain = _compress_gains(y.sum(axis=0), 10**(a['compressor_threshold_db']/20), a['compressor_ratio'],
@@ -354,7 +259,7 @@ def render(events, seconds, owners=1, config=None):
             np.full(4,4.),np.zeros(4),np.full(4,s['dispersion']),s['release_t60'],s['choke_t60'],
             1-math.exp(-1/(s['pitch_smoothing_ms']*SR/1000)),0.,0.,
             np.zeros(0),np.zeros(0),np.zeros(0),np.zeros(0),0.,1.,1.,1e-18,
-            _bank(json.dumps(s,sort_keys=True)),stages,fractional_pluck=frac_pluck,reflected=stiffness is not None)
+            loss_bank(s, paired=False, min_t60=None),stages,fractional_pluck=frac_pluck,reflected=stiffness is not None)
         audio += noises
         out = np.zeros((owners,audio.shape[1]))
         ap_mode = p.get('aperture_mode', 'boxcar')
@@ -377,17 +282,17 @@ def render(events, seconds, owners=1, config=None):
                     if position < furthest:
                         diff = _delayed(diff, (furthest*period-delay)/2)
                     if ap_mode == 'gaussian':
-                        pickup += weight*_aperture_smooth(diff, aperture*period)
+                        pickup += weight*aperture_smooth(diff, aperture*period, max_radius=48)
                     else:
                         width = max(1,round(aperture*period))
                         pickup += weight*lfilter(np.ones(width)/width,[1],diff)
                 out[owner] += pickup/sum(p['weight'])
     if 'resonant_hz' in p:
-        out = _pickup_circuit(out, p, SR)
+        out = pickup_circuit(out, p, sr=SR, min_fc=150.0, default_tone_min_hz=320.0, max_tone_hz=10000.0)
     if 'body' in c and c['body'].get('mix', 0.0) > 0.0:
         # Bridge force sum per owner drives parallel hollow-body cavity & wood plate modes.
         bridge_sum = audio.reshape(owners, 4, -1).sum(axis=1)
-        out = out + _hollow_body(bridge_sum, c['body'], SR)
+        out = out + hollow_body(bridge_sum, c['body'], SR)
     if thumps is not None:
         out = out + thumps
     out = amp_stage(out*c['amp']['input_gain'],c)*e['output_gain']
