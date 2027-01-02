@@ -11,7 +11,7 @@ import math
 from pathlib import Path
 import numpy as np
 from numba import njit
-from scipy.signal import butter, sosfilt, sosfiltfilt, lfilter
+from scipy.signal import butter, sosfilt, sosfilt_zi, sosfiltfilt, lfilter
 from .note_random import wind_noise
 from soundbench.scripts.paths import preset_path, read_preset
 
@@ -421,7 +421,8 @@ def render(rows, seconds, config=None, instrument="flabiol", controls=(), track_
     # Written expression shapes radiated level; CC2 independently controls the bag/jet.
     expression = _cc_lane(controls, 11, len(f), sr, 127)/127
     if any(e['control']==11 for e in controls):
-        expression = sosfilt(butter(1, 12, fs=sr, output='sos'), expression)
+        sos = butter(1, 12, fs=sr, output='sos')
+        expression, _ = sosfilt(sos, expression, zi=sosfilt_zi(sos)*expression[0])
     audio *= c["output_gain"] * expression
     if not np.isfinite(audio).all() or np.max(np.abs(audio), initial=0) >= 1:
         raise ValueError("unstable or clipping wind render")

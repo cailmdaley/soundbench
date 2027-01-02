@@ -551,8 +551,9 @@ def render(rows, seconds, c, instrument, controls=(), track_id=0, bends=()):
         bore_hz = glide(p["bore_hz"]*bend, .004, sr)
         # Two open ends: two inversions, a full-period positive return.
         delay = sr/bore_hz - phase_delay(lb, la, note_hz, sr) - phase_delay([1, -1], [1, -.995], note_hz, sr)
-        # Vibrato is breath: pressure swings with the pitch it pulls.
-        speed = np.sqrt(p["breath"]*(1+p["cents"]/300))
+        # Vibrato is breath: pressure swings with the vibrato/tremor pitch modulation, not MIDI pitchwheel.
+        vib_mod = np.maximum(0.05, 1.0 + (p["cents"] - p["bend_cents"]) / 300.0)
+        speed = np.sqrt(p["breath"] * vib_mod)
         jet_delay = c["jet_ratio"]*sr/note_hz
         jet_noise = c["jet_noise"]*wind_noise(rows, n, sr, c["seed"], track_id, 1, normal=True)
         jet_smooth = 1-np.exp(-2*np.pi*c["jet_lowpass"]*note_hz/sr)
