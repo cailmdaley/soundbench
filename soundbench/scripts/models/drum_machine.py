@@ -20,6 +20,7 @@ noise and oscillator phases.
 """
 from __future__ import annotations
 import copy
+import json
 import math
 from pathlib import Path
 import zlib
@@ -27,6 +28,7 @@ import zlib
 from numba import njit
 import numpy as np
 from scipy.signal import lfilter, resample_poly
+from soundbench.scripts.models.string_loss import cached_arrays
 from soundbench.scripts.paths import preset_path, read_preset
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -603,20 +605,44 @@ def tom909(total, hs, v, tol, sr, c):
 _ROM_CACHE: dict = {}
 
 
+@njit(cache=True)
+def _modal_plate_sum(n, f, t60, amp, ph, bloom_ms, hi, sr):
+    """Synthesize inharmonic blooming modal plate sum via per-mode phasor recurrence."""
+    y = np.zeros(n, dtype=np.float64)
+    ln1000 = math.log(1000.0)
+    two_pi_inv_sr = 2.0 * math.pi / sr
+    inv_sr = 1.0 / sr
+    for m in range(len(f)):
+        w = two_pi_inv_sr * f[m]
+        r = math.exp(-ln1000 / (t60[m] * sr))
+        rc = r * math.cos(w)
+        rs = r * math.sin(w)
+        a = amp[m]
+        p0 = ph[m]
+        cr = a * math.cos(p0)
+        si = a * math.sin(p0)
+        tau = bloom_ms / 1000.0 * (f[m] / hi)
+        if tau < 1e-4:
+            tau = 1e-4
+        rb = math.exp(-inv_sr / tau)
+        eb = 1.0
+        for i in range(n):
+            y[i] += si * (1.0 - eb)
+            ncr = cr * rc - si * rs
+            si = cr * rs + si * rc
+            cr = ncr
+            eb *= rb
+    return y
+
+
 def modal_plate(rng, seconds, modes, lo, hi, t60_lo, t60_hi, tilt, bloom_ms, noise, noise_t60, sr=48000):
     """A struck plate: inharmonic modes denser at high frequency, high modes blooming late."""
     n = round(seconds*sr)
-    t = np.arange(n)/sr
     f = np.sort(lo*(hi/lo)**(rng.random(modes)**.7))
     t60 = t60_lo*(f/lo)**(math.log(t60_hi/t60_lo)/math.log(hi/lo))*rng.uniform(.7, 1.3, modes)
     amp = rng.rayleigh(1, modes)*(f/lo)**tilt
     ph = rng.random(modes)*2*math.pi
-    y = np.zeros(n)
-    for j in range(0, modes, 16):
-        sl = slice(j, j+16)
-        tau = bloom_ms/1000*(f[sl]/hi)
-        y += np.sum(amp[sl, None]*np.sin(2*math.pi*f[sl, None]*t+ph[sl, None])
-                    * np.exp(-LN1000*t/t60[sl, None])*(1-np.exp(-t/np.maximum(tau[:, None], 1e-4))), axis=0)
+    y = _modal_plate_sum(n, f, t60, amp, ph, float(bloom_ms), float(hi), float(sr))
     y /= np.max(abs(y))+1e-12
     hiss = filt(rng.standard_normal(n), "hp", lo*2, .7, sr)*decay(n, noise_t60, sr)
     y += noise*hiss/(np.max(abs(hiss))+1e-12)
@@ -704,18 +730,21 @@ def rom(c, machine, voice):
     """
     key = _rom_key(c, machine, voice)
     if key not in _ROM_CACHE:
-        rng = np.random.default_rng(_seed(machine, c["engine"]["unit"], voice, "rom"))
-        src = (_plate_source if machine == "tr909" else _linn_sources)(c, voice, rng)
-        fade = min(len(src), round(.01*48000))
-        src = src.copy()
-        src[-fade:] *= np.linspace(1, 0, fade)
-        e = c["engine"]
-        env = np.ones(len(src))
-        if e["rom_flatten"]:
-            k = round(.01*48000)
-            env = np.sqrt(np.convolve(src*src, np.ones(k)/k, "same"))+1e-4*np.max(abs(src))
-            env /= env.max()
-        _ROM_CACHE[key] = (freeze(src/env, int(e["rom_rate"]), int(e["rom_bits"]), bool(e["rom_mu_law"])), env)
+        def _build():
+            rng = np.random.default_rng(_seed(machine, c["engine"]["unit"], voice, "rom"))
+            src = (_plate_source if machine == "tr909" else _linn_sources)(c, voice, rng)
+            fade = min(len(src), round(.01*48000))
+            src = src.copy()
+            src[-fade:] *= np.linspace(1, 0, fade)
+            e = c["engine"]
+            env = np.ones(len(src))
+            if e["rom_flatten"]:
+                k = round(.01*48000)
+                env = np.sqrt(np.convolve(src*src, np.ones(k)/k, "same"))+1e-4*np.max(abs(src))
+                env /= env.max()
+            return (freeze(src/env, int(e["rom_rate"]), int(e["rom_bits"]), bool(e["rom_mu_law"])), env)
+        disk_key = json.dumps(key, sort_keys=True, default=repr)
+        _ROM_CACHE[key] = cached_arrays("drum_rom_v1", disk_key, _build)
     return _ROM_CACHE[key]
 
 
