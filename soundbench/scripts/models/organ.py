@@ -839,7 +839,7 @@ def render(notes, seconds, config=None, controls=()):
         env = np.ones(len(t)); r = np.arange(end-start)
         env *= np.minimum(1,r/(SR*.002))
         u_rel = np.maximum(r-(off-start),0.0)/SR
-        tau_r = min(.001, .25*release)
+        tau_r = min(.003, release)
         env *= np.exp(-(u_rel-tau_r*(1.0-np.exp(-u_rel/tau_r)))/release)
         for j, offset in enumerate(OFFSETS):
             p = wheel_pitch(note['pitch']+offset); hz = wheel_frequency(p)
@@ -865,8 +865,8 @@ def render(notes, seconds, config=None, controls=()):
             if count <= 0: continue
             tt = np.arange(count)/SR
             noise = rng.normal(size=count)
-            noise = sosfilt(butter(1,1400,'highpass',fs=SR,output='sos'),noise)
-            out[when:when+count] += click*amount*noise*(1.0-np.exp(-tt/.0005))*np.exp(-tt/cfg['contacts']['click_decay_s'])
+            noise = sosfilt(butter(2,[1400,6000],'bandpass',fs=SR,output='sos'),noise)
+            out[when:when+count] += click*amount*noise*(1.0-np.exp(-tt/.0008))*np.exp(-tt/cfg['contacts']['click_decay_s'])
     pc = cfg['percussion']
     triggers = [t for t,_ in percussion_triggers(notes)]
     for note in sorted(notes,key=lambda x:(x['time'],x['pitch'])):
@@ -880,7 +880,7 @@ def render(notes, seconds, config=None, controls=()):
         end = min(n,round(note['off']*SR)+round(release*12*SR))
         t = np.arange(start,end)/SR; age = t-start_time
         envelope = (1-np.exp(-age/.001))*np.exp(-age/tau)
-        tau_r = min(.001, .25*release)
+        tau_r = min(.003, release)
         u_rel_p = np.maximum(t-note['off'],0.0)
         envelope *= np.exp(-(u_rel_p-tau_r*(1.0-np.exp(-u_rel_p/tau_r)))/release)
         envelope *= np.minimum(1,np.maximum(t-note['time'],0)/.001)

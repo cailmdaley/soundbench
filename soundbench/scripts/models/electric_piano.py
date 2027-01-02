@@ -108,7 +108,7 @@ def render(notes, seconds, config=None, controls=()):
         offset=key_state(note['pitch'],note['velocity'],cfg)[1]
         x=displacement(note['pitch'],note['velocity'],cfg,t)*(1-np.exp(-t/cfg['hammer']['attack_s']))
         rel_s=cfg['damper']['release_s']
-        tau_d=min(.002,.2*rel_s)
+        tau_d=min(.004,.2*rel_s)
         u_rel=np.maximum(t-(release-note['time']),0.0)
         x*=np.exp(-(u_rel-tau_d*(1.0-np.exp(-u_rel/tau_d)))/rel_s)
         voltage=pickup_voltage(x,offset,cfg['pickup']['gap'],sr)
