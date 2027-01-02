@@ -286,29 +286,22 @@ def _stribeck_friction_step(relative, normal, adhered, y_imp, ms, md, vs, hyperb
     return friction, stick_out, adhered_n
 
 
-def fiddle_single_scan(
-    pitches,
-    force,
-    speed,
-    beta,
-    damping,
-    rough,
-    excite,
-    bank,
-    phase,
-    low,
-    impedance,
-    dispersion,
-    coupling,
-    mu_s,
-    mu_d,
-    vs,
-    *,
-    hyperbolic=True,
-    rate=96000.0,
-    unroll=1,
+def _read_delay(buf, i, delay, mask, s_idx=None):
+    d_i = jnp.floor(delay).astype(jnp.int32)
+    frac = delay - d_i.astype(delay.dtype)
+    idx1 = (i - d_i) & mask
+    idx0 = (idx1 - jnp.int32(1)) & mask
+    one = jnp.asarray(1.0, delay.dtype)
+    if s_idx is None:
+        return buf[idx0] * frac + buf[idx1] * (one - frac)
+    return buf[s_idx, idx0] * frac + buf[s_idx, idx1] * (one - frac)
+
+
+def _fiddle_scan(
+    pitches, force, speed, beta, damping, rough, excite,
+    bank, phase, low, impedance, dispersion, coupling, mu_s, mu_d, vs,
+    *, multi: bool, hyperbolic=True, rate=96000.0, unroll=1,
 ):
-    """Fast single-string JAX twin of `fiddle._kernel` (power-of-2 FIR ring buffer)."""
     dtype = pitches.dtype
     buf_size = 2048
     buf_mask = jnp.int32(buf_size - 1)
@@ -316,29 +309,17 @@ def fiddle_single_scan(
     hist_size = 1 << (taps - 1).bit_length()
     hist_mask = jnp.int32(hist_size - 1)
     tap_idx = jnp.arange(taps, dtype=jnp.int32)
+    s_idx = jnp.arange(4, dtype=jnp.int32) if multi else None
 
-    bank_d = bank.astype(dtype)
-    phase_d = phase.astype(dtype)
-    low_i = jnp.int32(low)
-    max_k = jnp.int32(bank.shape[0] - 2)
+    bank_d, phase_d = bank.astype(dtype), phase.astype(dtype)
+    low_i, max_k = jnp.int32(low), jnp.int32(bank.shape[0] - 2)
     y_imp = jnp.asarray(2.0, dtype) * jnp.asarray(impedance, dtype)
     inv_y_imp = jnp.asarray(1.0, dtype) / y_imp
-    disp = jnp.asarray(dispersion, dtype)
-    coup = jnp.asarray(coupling, dtype)
-    keep_c = jnp.asarray(1.0, dtype) - coup
-    self_c = jnp.asarray(0.25, dtype) * coup
-    ms0 = jnp.asarray(mu_s, dtype)
-    md0 = jnp.asarray(mu_d, dtype)
-    vs_d = jnp.asarray(vs, dtype)
-    rate_d = jnp.asarray(rate, dtype)
-
-    zero = jnp.asarray(0.0, dtype)
-    one = jnp.asarray(1.0, dtype)
-    two = jnp.asarray(2.0, dtype)
-    c440 = jnp.asarray(440.0, dtype)
-    c69 = jnp.asarray(69.0, dtype)
-    inv12 = jnp.asarray(1.0 / 12.0, dtype)
-    c015 = jnp.asarray(0.15, dtype)
+    disp, coup = jnp.asarray(dispersion, dtype), jnp.asarray(coupling, dtype)
+    keep_c, self_c = jnp.asarray(1.0, dtype) - coup, jnp.asarray(0.25, dtype) * coup
+    ms0, md0, vs_d, rate_d = (jnp.asarray(v, dtype) for v in (mu_s, mu_d, vs, rate))
+    zero, one, two = jnp.asarray(0.0, dtype), jnp.asarray(1.0, dtype), jnp.asarray(2.0, dtype)
+    c440, c69, inv12, c015 = (jnp.asarray(v, dtype) for v in (440.0, 69.0, 1.0 / 12.0, 0.15))
 
     def step(carry, inputs):
         left, right, hist, apx, apy, prev_b, adhered, i = carry
@@ -352,14 +333,21 @@ def fiddle_single_scan(
         dl = jnp.maximum(two, b_pos * period)
         dr = jnp.maximum(two, (one - b_pos) * period - comp - c015)
 
-        a = -read_pow2(left, i, dl, buf_mask)
-        bridge = read_pow2(right, i, dr, buf_mask)
+        a = -_read_delay(left, i, dl, buf_mask, s_idx)
+        bridge = _read_delay(right, i, dr, buf_mask, s_idx)
 
-        h_in = keep_c * bridge + self_c * prev_b
-        hist_n = hist.at[i & hist_mask].set(h_in)
-        h_vals = hist_n[(i - tap_idx) & hist_mask]
-        h_coeffs = (one - frac) * bank_d[k] + frac * bank_d[k + 1]
-        filtered = jnp.dot(h_coeffs, h_vals)
+        if multi:
+            h_in = keep_c * bridge + coup * jnp.mean(prev_b)
+            hist_n = hist.at[:, i & hist_mask].set(h_in)
+            h_vals = hist_n[:, (i - tap_idx) & hist_mask]
+            h_coeffs = (one - frac)[:, None] * bank_d[k] + frac[:, None] * bank_d[k + 1]
+            filtered = jnp.sum(h_coeffs * h_vals, axis=-1)
+        else:
+            h_in = keep_c * bridge + self_c * prev_b
+            hist_n = hist.at[i & hist_mask].set(h_in)
+            h_vals = hist_n[(i - tap_idx) & hist_mask]
+            h_coeffs = (one - frac) * bank_d[k] + frac * bank_d[k + 1]
+            filtered = jnp.dot(h_coeffs, h_vals)
 
         dispersed = disp * filtered + apx - disp * apy
         b_wave = -dispersed
@@ -372,18 +360,29 @@ def fiddle_single_scan(
 
         added = (friction + exc) * inv_y_imp
         idx = i & buf_mask
-        left_n = left.at[idx].set((b_wave + added) * damp)
-        right_n = right.at[idx].set((a + added) * damp)
+        if multi:
+            left_n = left.at[:, idx].set((b_wave + added) * damp)
+            right_n = right.at[:, idx].set((a + added) * damp)
+        else:
+            left_n = left.at[idx].set((b_wave + added) * damp)
+            right_n = right.at[idx].set((a + added) * damp)
 
         return (left_n, right_n, hist_n, filtered, dispersed, bridge, adhered_n, i + jnp.int32(1)), (bridge, stick_out)
 
+    if multi:
+        init = (
+            jnp.zeros((4, buf_size), dtype=dtype), jnp.zeros((4, buf_size), dtype=dtype),
+            jnp.zeros((4, hist_size), dtype=dtype), jnp.zeros(4, dtype=dtype),
+            jnp.zeros(4, dtype=dtype), jnp.zeros(4, dtype=dtype),
+            jnp.ones(4, dtype=jnp.bool_), jnp.int32(0),
+        )
+        seq = tuple(jnp.swapaxes(arr, 0, 1) for arr in (pitches, force, speed, beta, damping, rough, excite))
+        _, (bridge_out, stick_out) = jax.lax.scan(step, init, seq, unroll=unroll)
+        return jnp.swapaxes(bridge_out, 0, 1), jnp.swapaxes(stick_out, 0, 1)
     init = (
-        jnp.zeros(buf_size, dtype=dtype),
-        jnp.zeros(buf_size, dtype=dtype),
-        jnp.zeros(hist_size, dtype=dtype),
-        zero, zero, zero,
-        jnp.bool_(True),
-        jnp.int32(0),
+        jnp.zeros(buf_size, dtype=dtype), jnp.zeros(buf_size, dtype=dtype),
+        jnp.zeros(hist_size, dtype=dtype), zero, zero, zero,
+        jnp.bool_(True), jnp.int32(0),
     )
     _, (bridge_out, stick_out) = jax.lax.scan(
         step, init, (pitches, force, speed, beta, damping, rough, excite), unroll=unroll
@@ -391,119 +390,27 @@ def fiddle_single_scan(
     return bridge_out, stick_out
 
 
+def fiddle_single_scan(
+    pitches, force, speed, beta, damping, rough, excite,
+    bank, phase, low, impedance, dispersion, coupling, mu_s, mu_d, vs,
+    *, hyperbolic=True, rate=96000.0, unroll=1,
+):
+    """Fast single-string JAX twin of `fiddle._kernel` (power-of-2 FIR ring buffer)."""
+    return _fiddle_scan(
+        pitches, force, speed, beta, damping, rough, excite,
+        bank, phase, low, impedance, dispersion, coupling, mu_s, mu_d, vs,
+        multi=False, hyperbolic=hyperbolic, rate=rate, unroll=unroll,
+    )
+
+
 def fiddle_four_scan(
-    pitches,
-    force,
-    speed,
-    beta,
-    damping,
-    rough,
-    excite,
-    bank,
-    phase,
-    low,
-    impedance,
-    dispersion,
-    coupling,
-    mu_s,
-    mu_d,
-    vs,
-    *,
-    hyperbolic=True,
-    rate=96000.0,
-    unroll=1,
+    pitches, force, speed, beta, damping, rough, excite,
+    bank, phase, low, impedance, dispersion, coupling, mu_s, mu_d, vs,
+    *, hyperbolic=True, rate=96000.0, unroll=1,
 ):
     """Exact 4-string coupled JAX twin of `fiddle._kernel`."""
-    dtype = pitches.dtype
-    buf_size = 2048
-    buf_mask = jnp.int32(buf_size - 1)
-    taps = bank.shape[1]
-    hist_size = 1 << (taps - 1).bit_length()
-    hist_mask = jnp.int32(hist_size - 1)
-    tap_idx = jnp.arange(taps, dtype=jnp.int32)
-
-    bank_d = bank.astype(dtype)
-    phase_d = phase.astype(dtype)
-    low_i = jnp.int32(low)
-    max_k = jnp.int32(bank.shape[0] - 2)
-    y_imp = jnp.asarray(2.0, dtype) * jnp.asarray(impedance, dtype)
-    inv_y_imp = jnp.asarray(1.0, dtype) / y_imp
-    disp = jnp.asarray(dispersion, dtype)
-    coup = jnp.asarray(coupling, dtype)
-    keep_c = jnp.asarray(1.0, dtype) - coup
-    ms0 = jnp.asarray(mu_s, dtype)
-    md0 = jnp.asarray(mu_d, dtype)
-    vs_d = jnp.asarray(vs, dtype)
-    rate_d = jnp.asarray(rate, dtype)
-
-    zero = jnp.asarray(0.0, dtype)
-    one = jnp.asarray(1.0, dtype)
-    two = jnp.asarray(2.0, dtype)
-    c440 = jnp.asarray(440.0, dtype)
-    c69 = jnp.asarray(69.0, dtype)
-    inv12 = jnp.asarray(1.0 / 12.0, dtype)
-    c015 = jnp.asarray(0.15, dtype)
-    s_idx = jnp.arange(4, dtype=jnp.int32)
-
-    seq = tuple(jnp.swapaxes(arr, 0, 1) for arr in (pitches, force, speed, beta, damping, rough, excite))
-
-    def step(carry, inputs):
-        left, right, hist, apx, apy, previous, adhered, i = carry
-        pitch, normal, spd, b_pos, damp, rgh, exc = inputs
-
-        common = jnp.mean(previous)
-        f = c440 * jnp.exp2((pitch - c69) * inv12)
-        k = jnp.clip(jnp.floor(pitch).astype(jnp.int32) - low_i, jnp.int32(0), max_k)
-        frac = jnp.clip(pitch - (k + low_i).astype(dtype), zero, one)
-        comp = phase_d[k] * (one - frac) + phase_d[k + 1] * frac
-        period = rate_d / f
-        dl = jnp.maximum(two, b_pos * period)
-        dr = jnp.maximum(two, (one - b_pos) * period - comp - c015)
-
-        dl_i = jnp.floor(dl).astype(jnp.int32)
-        fl = dl - dl_i.astype(dtype)
-        il_i1 = (i - dl_i) & buf_mask
-        il_i0 = (il_i1 - jnp.int32(1)) & buf_mask
-        a = -(left[s_idx, il_i0] * fl + left[s_idx, il_i1] * (one - fl))
-
-        dr_i = jnp.floor(dr).astype(jnp.int32)
-        fr = dr - dr_i.astype(dtype)
-        ir_i1 = (i - dr_i) & buf_mask
-        ir_i0 = (ir_i1 - jnp.int32(1)) & buf_mask
-        bridge = right[s_idx, ir_i0] * fr + right[s_idx, ir_i1] * (one - fr)
-
-        h_in = keep_c * bridge + coup * common
-        hist_n = hist.at[:, i & hist_mask].set(h_in)
-        h_pos = (i - tap_idx) & hist_mask
-        h_vals = hist_n[:, h_pos]
-        h_coeffs = (one - frac)[:, None] * bank_d[k] + frac[:, None] * bank_d[k + 1]
-        filtered = jnp.sum(h_coeffs * h_vals, axis=-1)
-
-        dispersed = disp * filtered + apx - disp * apy
-        b_wave = -dispersed
-        relative = spd - (a + b_wave)
-
-        grain = one + rgh
-        friction, stick_out, adhered_n = _stribeck_friction_step(
-            relative, normal, adhered, y_imp, ms0 * grain, md0 * grain, vs_d, hyperbolic
-        )
-
-        added = (friction + exc) * inv_y_imp
-        idx = i & buf_mask
-        left_n = left.at[:, idx].set((b_wave + added) * damp)
-        right_n = right.at[:, idx].set((a + added) * damp)
-
-        return (left_n, right_n, hist_n, filtered, dispersed, bridge, adhered_n, i + jnp.int32(1)), (bridge, stick_out)
-
-    init = (
-        jnp.zeros((4, buf_size), dtype=dtype),
-        jnp.zeros((4, buf_size), dtype=dtype),
-        jnp.zeros((4, hist_size), dtype=dtype),
-        jnp.zeros(4, dtype=dtype),
-        jnp.zeros(4, dtype=dtype),
-        jnp.zeros(4, dtype=dtype),
-        jnp.ones(4, dtype=jnp.bool_),
-        jnp.int32(0),
+    return _fiddle_scan(
+        pitches, force, speed, beta, damping, rough, excite,
+        bank, phase, low, impedance, dispersion, coupling, mu_s, mu_d, vs,
+        multi=True, hyperbolic=hyperbolic, rate=rate, unroll=unroll,
     )
-    _, (bridge_out, stick_out) = jax.lax.scan(step, init, seq, unroll=unroll)
-    return jnp.swapaxes(bridge_out, 0, 1), jnp.swapaxes(stick_out, 0, 1)

@@ -38,6 +38,47 @@ from soundbench.scripts.models.jax_fit import (
 SR = 48000
 
 
+def _swell_arc(u, note_dur, swell_depth, swell_peak):
+    u_warp = jnp.where(
+        u <= swell_peak,
+        0.5 * u / jnp.maximum(swell_peak, 0.05),
+        0.5 + 0.5 * (u - swell_peak) / jnp.maximum(1.0 - swell_peak, 0.05),
+    )
+    return 1.0 + jnp.clip((note_dur - 0.15) / 0.35, 0.0, 1.0) * swell_depth * (jnp.sin(jnp.pi * u_warp) - 0.5)
+
+
+def _run_phrase_fit(render_one, target_n, keys, bounds_map, x0, *, fmin,
+                    sobol_samples, de_popsize, de_generations, cma_popsize, cma_generations, batch_size, seed):
+    def eval_one(g_vec):
+        y = render_one(g_vec)
+        rms = jnp.sqrt(jnp.mean(y * y) + 1e-12)
+        ok = jnp.all(jnp.isfinite(y)) & (rms > 1e-5)
+        y_n = y / rms
+        stft_l = jf.multi_scale_stft_loss(
+            y_n, target_n, fft_sizes=(256, 512, 1024, 2048, 4096),
+            sr=SR, a_weighted=True, fmin=fmin, fmax=10000.0,
+        )
+        env_l = jf.envelope_and_mod_loss(y_n, target_n, sr=SR, hop=480)
+        return jnp.where(ok, stft_l + 0.8 * env_l, jnp.float32(50.0))
+
+    eval_batch_jit = jax.jit(jax.vmap(eval_one))
+    render_jit = jax.jit(render_one)
+    eval_batch = lambda X_np: np.asarray(eval_batch_jit(jnp.asarray(X_np, jnp.float32)), dtype=np.float64)
+    bounds = [bounds_map[k] for k in keys]
+    base_loss = float(eval_batch(x0[None, :])[0])
+    res = run_gpu_global_fit(
+        eval_batch, bounds, x0=x0,
+        sobol_samples=sobol_samples, de_popsize=de_popsize, de_generations=de_generations,
+        cma_popsize=cma_popsize, cma_generations=cma_generations,
+        batch_size=batch_size, seed=seed, verbose=True,
+    )
+    return dict(
+        gesture={k: round(float(v), 5) for k, v in zip(keys, res.x)},
+        baseline_loss=round(base_loss, 4), fitted_loss=round(float(res.fun), 4),
+        wall_s=res.wall_s, nfev=res.nfev, stage_stats=res.stage_stats,
+    ), np.asarray(render_jit(jnp.asarray(x0, jnp.float32))), np.asarray(render_jit(jnp.asarray(res.x, jnp.float32)))
+
+
 def build_wind_phrase_templates(rows, seconds, base_cfg=None, sr=SR):
     """Precompute per-sample note-local time, normalized progress, slur/release masks for GPU gesture evaluation."""
     n = round(seconds * sr)
@@ -134,15 +175,7 @@ def wind_gesture_lanes_jax(tpl, g_vec, base_cfg, sr=SR):
     onset_mul = jnp.where(tpl["is_tongued"] > 0.5, atk_shaped * overshoot, 1.0)
 
     # Smooth intra-note messa di voce swell (warped sine peaking at swell_peak)
-    # Only engage fully on notes >= 0.25 s
-    u = tpl["note_u"]
-    u_warp = jnp.where(
-        u <= swell_peak,
-        0.5 * u / jnp.maximum(swell_peak, 0.05),
-        0.5 + 0.5 * (u - swell_peak) / jnp.maximum(1.0 - swell_peak, 0.05),
-    )
-    dur_gate = jnp.clip((tpl["note_dur"] - 0.15) / 0.35, 0.0, 1.0)
-    swell = 1.0 + dur_gate * swell_depth * (jnp.sin(jnp.pi * u_warp) - 0.5)
+    swell = _swell_arc(tpl["note_u"], tpl["note_dur"], swell_depth, swell_peak)
 
     # Subtle dip at slur crossings
     slur_mul = 1.0 - slur_dip * jnp.exp(-((tpl["slur_dist"] / 0.020) ** 2))
@@ -208,9 +241,6 @@ def fit_wind_phrase_gesture_gpu(
 
     bore_glided = jnp.asarray(cw.glide(np.asarray(tpl["bore_hz"], float), base_cfg["valve_s"], SR), jnp.float32)
     note_glided = jnp.asarray(cw.glide(np.asarray(tpl["note_hz"], float), base_cfg["slur_s"] / 3.0, SR), jnp.float32)
-    # Apply tuning table per note
-    low_m = base_cfg["compass"][0]
-    t_cents = np.asarray(base_cfg["tuning_cents"], float)
     raw_n = wind_noise(rows, n, SR, base_cfg["seed"], 0, 0)
     t_alpha = 1.0 - math.exp(-2.0 * math.pi * 500.0 / SR)
     mouth_noise = jnp.asarray(lfilter([t_alpha], [1.0, t_alpha - 1.0], raw_n) / math.sqrt(t_alpha / (2.0 - t_alpha)), jnp.float32)
@@ -251,47 +281,12 @@ def fit_wind_phrase_gesture_gpu(
         y = jf.apply_freq_response(y, H_lp, nfft)
         return y
 
-    def eval_one(g_vec):
-        y = render_one(g_vec)
-        rms = jnp.sqrt(jnp.mean(y * y) + 1e-12)
-        ok = jnp.all(jnp.isfinite(y)) & (rms > 1e-5)
-        y_n = y / rms
-        stft_l = jf.multi_scale_stft_loss(
-            y_n, target_n,
-            fft_sizes=(256, 512, 1024, 2048, 4096),
-            sr=SR, a_weighted=True, fmin=120.0, fmax=10000.0,
-        )
-        env_l = jf.envelope_and_mod_loss(y_n, target_n, sr=SR, hop=480)
-        return jnp.where(ok, stft_l + 0.8 * env_l, jnp.float32(50.0))
-
-    eval_batch_jit = jax.jit(jax.vmap(eval_one))
-    render_jit = jax.jit(render_one)
-
-    def eval_batch(X_np):
-        return np.asarray(eval_batch_jit(jnp.asarray(X_np, jnp.float32)), dtype=np.float64)
-
-    bounds = [WIND_GESTURE_BOUNDS[k] for k in WIND_GESTURE_KEYS]
-    # Neutral baseline point (matches plain chamber_winds with zero extra gesture)
     x0 = np.array([0.0, 0.02, 1.0, 0.0, 0.5, 0.0, 0.25, 0.25, 0.0, 5.2, 0.0, 0.0], dtype=np.float64)
-    base_loss = float(eval_batch(x0[None, :])[0])
-
-    res = run_gpu_global_fit(
-        eval_batch, bounds, x0=x0,
+    return _run_phrase_fit(
+        render_one, target_n, WIND_GESTURE_KEYS, WIND_GESTURE_BOUNDS, x0, fmin=120.0,
         sobol_samples=sobol_samples, de_popsize=de_popsize, de_generations=de_generations,
-        cma_popsize=cma_popsize, cma_generations=cma_generations,
-        batch_size=batch_size, seed=seed, verbose=True,
+        cma_popsize=cma_popsize, cma_generations=cma_generations, batch_size=batch_size, seed=seed,
     )
-    fitted_dict = {k: round(float(v), 5) for k, v in zip(WIND_GESTURE_KEYS, res.x)}
-    pred_base = np.asarray(render_jit(jnp.asarray(x0, jnp.float32)))
-    pred_fit = np.asarray(render_jit(jnp.asarray(res.x, jnp.float32)))
-    return dict(
-        gesture=fitted_dict,
-        baseline_loss=round(base_loss, 4),
-        fitted_loss=round(float(res.fun), 4),
-        wall_s=res.wall_s,
-        nfev=res.nfev,
-        stage_stats=res.stage_stats,
-    ), pred_base, pred_fit
 
 
 def build_bowed_phrase_templates(rows, seconds, config, sr=SR):
@@ -447,14 +442,7 @@ def fit_bowed_phrase_gesture_gpu(
         vib_rate = g_vec[10]
         rel_pow = g_vec[11]
 
-        u = tpl["note_u"]
-        u_warp = jnp.where(
-            u <= swell_peak,
-            0.5 * u / jnp.maximum(swell_peak, 0.05),
-            0.5 + 0.5 * (u - swell_peak) / jnp.maximum(1.0 - swell_peak, 0.05),
-        )
-        dur_gate = jnp.clip((tpl["note_dur"] - 0.15) / 0.35, 0.0, 1.0)
-        swell = 1.0 + dur_gate * swell_depth * (jnp.sin(jnp.pi * u_warp) - 0.5)
+        swell = _swell_arc(tpl["note_u"], tpl["note_dur"], swell_depth, swell_peak)
 
         spd_base = jnp.clip(spd0 * jnp.exp(dyn_spd * (tpl["dyn"] - 0.75)), 0.01, 0.5)
         beta_base = jnp.clip(pos0 * jnp.exp(-dyn_pos * (tpl["dyn"] - 0.75)), 0.04, 0.3)
@@ -493,43 +481,10 @@ def fit_bowed_phrase_gesture_gpu(
         bridge48 = jnp.convolve(bridge96, decim_h, mode="same")[::2]
         return jf.apply_freq_response(bridge48, H_body, nfft)
 
-    def eval_one(g_vec):
-        y = render_one(g_vec)
-        rms = jnp.sqrt(jnp.mean(y * y) + 1e-12)
-        ok = jnp.all(jnp.isfinite(y)) & (rms > 1e-5)
-        y_n = y / rms
-        stft_l = jf.multi_scale_stft_loss(
-            y_n, target_n, fft_sizes=(256, 512, 1024, 2048, 4096),
-            sr=SR, a_weighted=True, fmin=80.0, fmax=10000.0,
-        )
-        env_l = jf.envelope_and_mod_loss(y_n, target_n, sr=SR, hop=480)
-        return jnp.where(ok, stft_l + 0.8 * env_l, jnp.float32(50.0))
-
-    eval_batch_jit = jax.jit(jax.vmap(eval_one))
-    render_jit = jax.jit(render_one)
-
-    def eval_batch(X_np):
-        return np.asarray(eval_batch_jit(jnp.asarray(X_np, jnp.float32)), dtype=np.float64)
-
-    bounds = [BOWED_GESTURE_BOUNDS[k] for k in BOWED_GESTURE_KEYS]
     x0 = np.array([0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.4, 0.55, 12.0, 5.5, 3.0], dtype=np.float64)
-    base_loss = float(eval_batch(x0[None, :])[0])
-
-    res = run_gpu_global_fit(
-        eval_batch, bounds, x0=x0,
+    return _run_phrase_fit(
+        render_one, target_n, BOWED_GESTURE_KEYS, BOWED_GESTURE_BOUNDS, x0, fmin=80.0,
         sobol_samples=sobol_samples, de_popsize=de_popsize, de_generations=de_generations,
-        cma_popsize=cma_popsize, cma_generations=cma_generations,
-        batch_size=batch_size, seed=seed, verbose=True,
+        cma_popsize=cma_popsize, cma_generations=cma_generations, batch_size=batch_size, seed=seed,
     )
-    fitted_dict = {k: round(float(v), 5) for k, v in zip(BOWED_GESTURE_KEYS, res.x)}
-    pred_base = np.asarray(render_jit(jnp.asarray(x0, jnp.float32)))
-    pred_fit = np.asarray(render_jit(jnp.asarray(res.x, jnp.float32)))
-    return dict(
-        gesture=fitted_dict,
-        baseline_loss=round(base_loss, 4),
-        fitted_loss=round(float(res.fun), 4),
-        wall_s=res.wall_s,
-        nfev=res.nfev,
-        stage_stats=res.stage_stats,
-    ), pred_base, pred_fit
 

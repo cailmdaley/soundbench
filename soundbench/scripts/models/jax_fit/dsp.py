@@ -105,26 +105,21 @@ def butter1_lp_response(z, fc, sr=48000.0):
     return c * (1.0 + z) / (1.0 + a1 * z)
 
 
+def _butter2_response(z, fc, highpass: bool, sr=48000.0):
+    k = jnp.tan(jnp.pi * fc / sr)
+    k2, sq2 = k * k, math.sqrt(2.0)
+    den = (1.0 + sq2 * k + k2) + 2.0 * (k2 - 1.0) * z + (1.0 - sq2 * k + k2) * z * z
+    return ((1.0 - 2.0 * z + z * z) if highpass else k2 * (1.0 + 2.0 * z + z * z)) / den
+
+
 def butter2_lp_response(z, fc, sr=48000.0):
     """Exact bilinear 2nd-order Butterworth low-pass transfer function H(z)."""
-    k = jnp.tan(jnp.pi * fc / sr)
-    k2 = k * k
-    sq2 = math.sqrt(2.0)
-    a0 = 1.0 + sq2 * k + k2
-    a1 = 2.0 * (k2 - 1.0)
-    a2 = 1.0 - sq2 * k + k2
-    return (k2 * (1.0 + 2.0 * z + z * z)) / (a0 + a1 * z + a2 * z * z)
+    return _butter2_response(z, fc, False, sr)
 
 
 def butter2_hp_response(z, fc, sr=48000.0):
     """Exact bilinear 2nd-order Butterworth high-pass transfer function H(z)."""
-    k = jnp.tan(jnp.pi * fc / sr)
-    k2 = k * k
-    sq2 = math.sqrt(2.0)
-    a0 = 1.0 + sq2 * k + k2
-    a1 = 2.0 * (k2 - 1.0)
-    a2 = 1.0 - sq2 * k + k2
-    return (1.0 - 2.0 * z + z * z) / (a0 + a1 * z + a2 * z * z)
+    return _butter2_response(z, fc, True, sr)
 
 
 def rlc_lowpass_response_jax(z, fc, q, sr=48000.0):

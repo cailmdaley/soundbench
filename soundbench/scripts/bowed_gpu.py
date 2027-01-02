@@ -329,11 +329,6 @@ def calibrate_compass_gpu(
 wooden_corpus_response_jax = jf.wooden_corpus_response_jax
 
 
-def extract_wooden_corpus_ir(params, n_taps=4096, sr=48000.0):
-    """Export the trained wooden corpus as a finite causal impulse response."""
-    return jf.extract_causal_ir(wooden_corpus_response_jax, params, n_taps=n_taps, sr=sr)
-
-
 def fit_wooden_body_gpu(
     bridge_signals: list[np.ndarray],
     target_signals: list[np.ndarray],

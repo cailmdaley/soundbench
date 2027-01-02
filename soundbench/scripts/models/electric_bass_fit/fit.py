@@ -8,7 +8,6 @@ to verify generalization and measuring exact runtime parity against Numba CPU.
 from __future__ import annotations
 
 import argparse
-import glob
 import json
 import math
 import re
@@ -83,63 +82,26 @@ def collect_dataset(swag_dir: Path, db_dir: Path, duration_s: float = 1.6):
     base_cfg = electric_bass.load_config()
     entries = []
 
-    # 1. Swagbass (old d'Addario Chrome flatwounds, neck pickup) — written bass-clef (+12 semitones)
-    for p in sorted(swag_dir.glob("*_rr1.wav")):
-        m = re.match(r"^([a-g]b?)(\d+)_(p|f|fff)_rr1\.wav$", p.name)
-        if not m:
-            continue
-        note_s, oct_s, dyn = m.groups()
-        # Karoryfer uses C3 = 65.4 Hz (MIDI 36) -> MIDI = (oct - 1)*12 + pc + 12 = oct*12 + pc? Wait:
-        # earlier FFT: c3_f_rr1 -> 65.44 Hz (MIDI 36), d3_f_rr1 -> 74.02 Hz (MIDI 38), a2_f_rr1 -> 55.35 Hz (MIDI 33)
-        # So sounding MIDI = (int(oct_s) + 0) * 12 + NOTE_MAP[note_s] -> C3: 3*12+0=36! A2: 2*12+9=33! D3: 3*12+2=38!
-        midi = int(oct_s) * 12 + NOTE_MAP[note_s]
-        if not (28 <= midi <= 55):
-            continue
-        y = align_onset(load_48k_mono(str(p)), samples)
-        f0 = estimate_f0(y, midi)
-        if f0 is None or abs(1200.0 * math.log2(f0 / (440.0 * 2.0 ** ((midi - 69.0) / 12.0)))) > 65.0:
-            continue
-        s = electric_bass.assign_string(midi, base_cfg) + 1
-        entries.append(dict(
-            source="swagbass",
-            file=p.name,
-            path=str(p),
-            midi=midi,
-            frequency=f0,
-            velocity=VEL_MAP[dyn],
-            dyn=dyn,
-            string=s,
-            audio=y,
-        ))
+    def add_source(directory: Path, pattern: str, regex: str, source: str, allowed_dyn):
+        for p in sorted(directory.glob(pattern)):
+            m = re.match(regex, p.name)
+            if not m:
+                continue
+            note_s, oct_s, dyn = m.groups()
+            midi = int(oct_s) * 12 + NOTE_MAP[note_s]
+            if dyn not in allowed_dyn or not (28 <= midi <= 55):
+                continue
+            y = align_onset(load_48k_mono(str(p)), samples)
+            f0 = estimate_f0(y, midi)
+            if f0 is None or abs(1200.0 * math.log2(f0 / (440.0 * 2.0 ** ((midi - 69.0) / 12.0)))) > 65.0:
+                continue
+            entries.append(dict(
+                source=source, file=p.name, path=str(p), midi=midi, frequency=f0,
+                velocity=VEL_MAP[dyn], dyn=dyn, string=electric_bass.assign_string(midi, base_cfg) + 1, audio=y,
+            ))
 
-    # 2. DarkBlack hollow-body fingerstyle (`reg/` normal sustains)
-    reg_dir = db_dir / "reg"
-    for p in sorted(reg_dir.glob("darkblack_*_rr1.wav")):
-        m = re.match(r"^darkblack_([a-g]b?)(\d+)_(p|mp|mf|f)_rr1\.wav$", p.name)
-        if not m:
-            continue
-        note_s, oct_s, dyn = m.groups()
-        if dyn not in ("p", "mf", "f"):
-            continue
-        midi = int(oct_s) * 12 + NOTE_MAP[note_s]
-        if not (28 <= midi <= 55):
-            continue
-        y = align_onset(load_48k_mono(str(p)), samples)
-        f0 = estimate_f0(y, midi)
-        if f0 is None or abs(1200.0 * math.log2(f0 / (440.0 * 2.0 ** ((midi - 69.0) / 12.0)))) > 65.0:
-            continue
-        s = electric_bass.assign_string(midi, base_cfg) + 1
-        entries.append(dict(
-            source="darkblack",
-            file=p.name,
-            path=str(p),
-            midi=midi,
-            frequency=f0,
-            velocity=VEL_MAP[dyn],
-            dyn=dyn,
-            string=s,
-            audio=y,
-        ))
+    add_source(swag_dir, "*_rr1.wav", r"^([a-g]b?)(\d+)_(p|f|fff)_rr1\.wav$", "swagbass", ("p", "f", "fff"))
+    add_source(db_dir / "reg", "darkblack_*_rr1.wav", r"^darkblack_([a-g]b?)(\d+)_(p|mp|mf|f)_rr1\.wav$", "darkblack", ("p", "mf", "f"))
 
     # Deterministic pitch+velocity holdout: even MIDI pitches (and f/p) in train, odd MIDI pitches in holdout!
     # Also balance swagbass (flatwound primary) and darkblack (hollowbody warmth)
