@@ -1203,7 +1203,7 @@ def verify_parity(rab_cfg: dict, kam_cfg: dict, bessel_j) -> dict:
 
 
 def render_showcase_etude(rababa_cfg: dict, kamanja_cfg: dict) -> np.ndarray:
-    """Render a 14.5s expressive Sa'idi/Nubian rababa + Cairo kamanja Bayati/Saba showcase via MIDI + pitchwheel."""
+    """Render a 14.5s rababa and kamanja showcase: one Bayati melody over its home-note drone."""
     from soundbench.scripts import render_fiddle, render_rababa
 
     def make_midi(notes_spec, track_name, is_rababa=True):
@@ -1230,37 +1230,29 @@ def render_showcase_etude(rababa_cfg: dict, kamanja_cfg: dict) -> np.ndarray:
             last = tk
         return midi
 
-    # Phrase 1 (0.0..7.2s): Sa'idi Rababa solo in Maqam Bayati on D (D4, E-half-flat -50c, F4, G4, A4)
-    # with expressive portamento slides + G3 open-string drone on string 2!
-    rab_mel = [
-        # (start, dur, midi, vel, pitchwheel_cents, ccs)  # CC20=1 (string 1), CC65=127 (portamento), CC27=52 (earthy grit)
-        (0.05, 0.75, 62, 92, 0.0, [(20, 1), (65, 0), (27, 52), (5, 14), (16, 0), (1, 42)]),        # Open D4
-        (0.80, 0.55, 64, 96, -50.0, [(65, 127), (68, 127), (1, 52)]),                              # E-half-flat (-50c)
-        (1.35, 0.65, 65, 98, 0.0, [(68, 127), (1, 48)]),                                           # F4
-        (2.00, 0.90, 67, 102, 0.0, [(68, 0), (65, 0), (16, 22), (1, 60)]),                         # G4 upward slide + sustain
-        (2.95, 0.45, 65, 92, 0.0, [(16, 0), (65, 127), (68, 127)]),                                # F4
-        (3.40, 0.60, 64, 95, -50.0, [(68, 127), (1, 50)]),                                         # E-half-flat (-50c)
-        (4.00, 0.95, 62, 94, 0.0, [(68, 0), (1, 35)]),                                             # D4 cadence
-        # Brief Maqam Saba inflection (E-half-flat -> F4 -> Gb4 -> F4 -> E-half-flat -> D4)
-        (5.05, 0.45, 64, 94, -50.0, [(68, 0), (65, 127), (1, 45)]),
-        (5.50, 0.50, 65, 100, 0.0, [(68, 127)]),
-        (6.00, 0.65, 66, 104, -15.0, [(68, 127), (1, 64)]),                                        # Gb4 (Saba poignant 4th)
-        (6.65, 0.55, 65, 94, 0.0, [(68, 127)]),
-        (7.20, 0.60, 64, 90, -50.0, [(68, 127)]),
-        (7.80, 1.00, 62, 92, 0.0, [(68, 0), (1, 40)]),
-        # Finale call-and-response (9.2..13.5s) joined by Kamanja
-        (9.20, 0.60, 67, 96, 0.0, [(68, 0), (1, 48)]),
-        (9.80, 0.55, 69, 102, 0.0, [(68, 127), (1, 55)]),                                          # A4
-        (10.35, 0.50, 67, 96, 0.0, [(68, 127)]),
-        (10.85, 0.55, 65, 94, 0.0, [(68, 127)]),
-        (11.40, 0.65, 64, 95, -50.0, [(68, 127), (1, 52)]),                                        # E-half-flat
-        (12.05, 1.45, 62, 92, 0.0, [(68, 0), (1, 44), (23, 1)]),                                   # D4 phrase-end fade
+    # One melody in Maqam Bayati on G (G, A-half-flat, Bb, C, D), so the open G string drones its home note.
+    # The rababa states it alone; the kamanja then joins it in unison, and an octave up at the close.
+    melody = [
+        # (start, dur, midi, vel, pitchwheel_cents)
+        (0.00, 0.75, 67, 92, 0.0), (0.75, 0.50, 69, 96, -50.0), (1.25, 0.50, 70, 98, 0.0),
+        (1.75, 1.00, 72, 102, 0.0), (2.75, 0.50, 70, 94, 0.0), (3.25, 0.50, 69, 94, -50.0), (3.75, 1.10, 67, 94, 0.0),
     ]
-    # Open G3 drone on rababa string 2 supporting key cadences
+    answer = [
+        (0.00, 0.50, 72, 94, 0.0), (0.50, 0.50, 74, 100, 0.0), (1.00, 0.50, 72, 98, 0.0),
+        (1.50, 0.50, 70, 96, 0.0), (2.00, 0.75, 69, 94, -50.0), (2.75, 1.60, 67, 92, 0.0),
+    ]
+
+    def voice(start, notes, first, octave=0, soften=0):
+        """Place a phrase at `start`: a fresh bow on its first note, slurs after it."""
+        return [(start + t, d, m + 12 * octave, v - soften, w,
+                 first + [(68, 0), (1, 44)] if i == 0 else [(68, 127), (1, 56 if d > 0.7 else 46)])
+                for i, (t, d, m, v, w) in enumerate(notes)]
+
+    bow = [(20, 1), (65, 0), (27, 52), (5, 14), (16, 0)]
+    rab_mel = voice(0.05, melody, bow) + voice(5.05, melody, bow) + voice(10.05, answer, bow)
     rab_drone = [
-        (0.05, 4.90, 55, 64, 0.0, [(20, 2), (1, 0), (27, 45), (11, 70)]),
-        (5.05, 3.75, 55, 62, 0.0, [(20, 2), (1, 0), (27, 45), (11, 66)]),
-        (9.20, 4.30, 55, 66, 0.0, [(20, 2), (1, 0), (27, 45), (11, 72)]),
+        (t0, dur, 55, 64, 0.0, [(20, 2), (1, 0), (27, 45), (11, 68)])
+        for t0, dur in ((0.05, 4.80), (5.05, 4.80), (10.05, 4.30))
     ]
     midi_rab = make_midi(rab_mel, "rababa")
     # Add drone track
@@ -1281,20 +1273,8 @@ def render_showcase_etude(rababa_cfg: dict, kamanja_cfg: dict) -> np.ndarray:
         last = tk
     midi_rab.tracks.append(tr_d)
 
-    # Cairo Kamanja (GDGD) enters warmly at 5.05s on string 2 (G4=67) for singing D5 vibrato & slide
-    kam_mel = [
-        (5.05, 0.55, 74, 86, 0.0, [(20, 2), (1, 56), (11, 84), (27, 22), (16, 18), (5, 16)]),     # D5 warm slide on G string
-        (5.60, 0.55, 76, 92, -50.0, [(68, 127), (16, 0), (1, 62)]),                               # E5-half-flat
-        (6.15, 0.70, 77, 94, 0.0, [(68, 127), (1, 64)]),                                          # F5
-        (6.85, 0.75, 76, 88, -50.0, [(68, 127), (1, 54)]),                                        # E5-half-flat
-        (7.60, 1.20, 74, 86, 0.0, [(68, 0), (1, 52), (23, 1)]),                                   # D5
-        (9.20, 0.60, 67, 88, 0.0, [(20, 0), (68, 0), (23, 0), (11, 88), (1, 54)]),                # Unison Cairo line
-        (9.80, 0.55, 69, 94, 0.0, [(68, 127), (1, 60)]),
-        (10.35, 0.50, 67, 90, 0.0, [(68, 127)]),
-        (10.85, 0.55, 65, 88, 0.0, [(68, 127)]),
-        (11.40, 0.65, 64, 92, -50.0, [(68, 127), (1, 62)]),
-        (12.05, 1.45, 74, 90, 0.0, [(68, 0), (1, 58), (23, 1)]),                                  # Warm octave D5 close
-    ]
+    kam = [(20, 0), (11, 84), (27, 22), (16, 0)]
+    kam_mel = voice(5.05, melody, kam, soften=8) + voice(10.05, answer, kam, octave=1, soften=8)
     midi_kam = make_midi(kam_mel, "kamanja", is_rababa=False)
 
     rows_r, sec_r = render_rababa.schedule(midi_rab, {}, [0, 1], rababa_cfg, "rababa")
