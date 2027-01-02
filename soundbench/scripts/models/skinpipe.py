@@ -120,29 +120,46 @@ def _engine(f, natural_f, pressure, loud, noise, lean_lane, damper_lane, events,
     buf, injection = np.zeros((5,size)), np.zeros((5,size))
     ap_y, disp_x, disp_y, loss_prev = np.zeros(5), np.zeros(5), np.zeros(5), np.zeros(5)
     ints, aps, gains, damp_gains = np.zeros(5,np.int64), np.zeros(5), np.zeros(5), np.zeros(5)
+    one_minus_mix = np.empty(5)
     for s in range(5):
         ints[s], aps[s], gains[s] = _coefficients(opens[s],sr,mix[s],dispersion[s],times[s])
         damp_gains[s] = math.exp(-math.log(1000)/(damper_t60*(440*2**((opens[s]-69)/12))))
-    y1, y2 = np.zeros(len(modal_f)), np.zeros(len(modal_f))
-    reference1, reference2 = y1.copy(), y2.copy()
-    mc, mr, mi = y1.copy(), y1.copy(), y1.copy()
+        one_minus_mix[s] = 1.0 - mix[s]
+    n_modes = len(modal_f)
+    y1, y2 = np.zeros(n_modes), np.zeros(n_modes)
+    reference1, reference2 = np.zeros(n_modes), np.zeros(n_modes)
+    mc, mr, mi_w = np.zeros(n_modes), np.zeros(n_modes), np.zeros(n_modes)
     lp = dc = prev = breath = head_previous = hp = hp_prev = lean = damp = 0.0
     feedback_velocity = 0.0
     bore_power = 0.0
     port_x1 = port_x2 = port_y1 = port_y2 = 0.0
     port_b = port_a1 = port_a2 = 0.0
-    hp_pole = math.exp(-2*math.pi*hp_hz/sr)
-    lean_alpha, damp_alpha = 1-math.exp(-1/(.04*sr)), 1-math.exp(-1/(.03*sr))
+    hp_pole = math.exp(-2.0*math.pi*hp_hz/sr)
+    lean_alpha, damp_alpha = 1.0-math.exp(-1.0/(.04*sr)), 1.0-math.exp(-1.0/(.03*sr))
+    two_pi_inv_sr = 2.0 * math.pi / sr
+    ln1000_inv_sr = math.log(1000.0) / sr
+    one_minus_pole = 1.0 - pole
+    use_ref = chamber_feedback != 0.0
     ev = 0
     waves = np.zeros(5)
+    prev_lean = -1e9
+    prev_nf = -1e9
+    prev_f = -1e9
+    delay = 3.0
+    modes_active = False
+    pos = 0
     for i in range(n):
-        pos, bp = i % size, i % 4096
+        if i > 0:
+            pos += 1
+            if pos == size:
+                pos = 0
+        bp = i & 4095
         while ev < len(events) and events[ev,0] <= i:
             s = int(events[ev,1])
             # A new thumb replaces its course's stored wave, as on the banjo.
-            buf[s,:] = 0
-            injection[s,:] = 0
-            ap_y[s] = disp_x[s] = disp_y[s] = loss_prev[s] = 0
+            buf[s,:] = 0.0
+            injection[s,:] = 0.0
+            ap_y[s] = disp_x[s] = disp_y[s] = loss_prev[s] = 0.0
             comb = max(1,int(events[ev,2]*sr/(440*2**((opens[s]-69)/12))))
             for j in range(pulses.shape[1]):
                 injection[s,(pos+j)%size] += pulses[ev,j]
@@ -151,76 +168,137 @@ def _engine(f, natural_f, pressure, loud, noise, lean_lane, damper_lane, events,
         lean += lean_alpha*(lean_lane[i]-lean)
         damp += damp_alpha*(damper_lane[i]-damp)
         # Control-rate coefficient updates retain every modal history.
-        if i % 64 == 0:
-            port_w = 2*math.pi*natural_f[i]/sr
-            port_alpha = math.sin(port_w)/16.0
-            port_b = port_alpha/(1+port_alpha)
-            port_a1 = -2*math.cos(port_w)/(1+port_alpha)
-            port_a2 = (1-port_alpha)/(1+port_alpha)
-            for m in range(len(modal_f)):
-                theta = 2*math.pi*modal_f[m]*(1+.4*lean)/sr
-                t60 = modal_times[m]*(1-.75*lean)
-                radius = math.exp(-math.log(1000)/(sr*t60))
-                mc[m], mr[m] = 2*radius*math.cos(theta), radius*radius
-                mi[m] = .5*(t60/.12)*(1-radius)*math.sqrt(1+radius*radius-2*radius*math.cos(2*theta))
+        if (i & 63) == 0:
+            nf = natural_f[i]
+            if nf != prev_nf:
+                prev_nf = nf
+                port_w = two_pi_inv_sr * nf
+                port_alpha = math.sin(port_w)/16.0
+                inv_1pa = 1.0 / (1.0 + port_alpha)
+                port_b = port_alpha * inv_1pa
+                port_a1 = -2.0 * math.cos(port_w) * inv_1pa
+                port_a2 = (1.0 - port_alpha) * inv_1pa
+            if lean != prev_lean:
+                prev_lean = lean
+                f_scale = two_pi_inv_sr * (1.0 + 0.4 * lean)
+                t_scale = 1.0 - 0.75 * lean
+                for m in range(n_modes):
+                    theta = modal_f[m] * f_scale
+                    t60 = modal_times[m] * t_scale
+                    radius = math.exp(-ln1000_inv_sr / t60)
+                    r2 = radius * radius
+                    mc[m] = 2.0 * radius * math.cos(theta)
+                    mr[m] = r2
+                    mi = 0.5 * (t60 / 0.12) * (1.0 - radius) * math.sqrt(1.0 + r2 - 2.0 * radius * math.cos(2.0 * theta))
+                    mi_w[m] = mi * modal_weights[m]
+            if modes_active:
+                max_m = 0.0
+                for m in range(n_modes):
+                    a1 = abs(y1[m])
+                    a2 = abs(y2[m])
+                    if a1 < 1e-24:
+                        y1[m] = 0.0
+                        a1 = 0.0
+                    if a2 < 1e-24:
+                        y2[m] = 0.0
+                        a2 = 0.0
+                    if a1 > max_m:
+                        max_m = a1
+                    if a2 > max_m:
+                        max_m = a2
+                    if use_ref:
+                        b1 = abs(reference1[m])
+                        b2 = abs(reference2[m])
+                        if b1 < 1e-24:
+                            reference1[m] = 0.0
+                            b1 = 0.0
+                        if b2 < 1e-24:
+                            reference2[m] = 0.0
+                            b2 = 0.0
+                        if b1 > max_m:
+                            max_m = b1
+                        if b2 > max_m:
+                            max_m = b2
+                if max_m == 0.0:
+                    modes_active = False
         breath += .002*(pressure[i]-breath)
-        w = 2*math.pi*f[i]/sr
-        phase = math.atan2(pole*math.sin(w),1-pole*math.cos(w))/w
-        delay = max(3.,sr/f[i]*delay_scale-phase-1)
-        returned = _read(bore,bp,delay)
-        lp = (1-pole)*returned+pole*lp
-        bore_power += .002*(returned*returned-bore_power)
-        port_limit = .15*math.sqrt(bore_power+1e-12)
+        fi = f[i]
+        if fi != prev_f:
+            prev_f = fi
+            w = two_pi_inv_sr * fi
+            phase = math.atan2(pole*math.sin(w), 1.0-pole*math.cos(w))/w
+            delay = sr/fi*delay_scale - phase - 1.0
+            if delay < 3.0:
+                delay = 3.0
+        returned = _read(bore, bp, delay)
+        lp = one_minus_pole*returned + pole*lp
+        bore_power += .002*(returned*returned - bore_power)
+        port_limit = .15*math.sqrt(bore_power + 1e-12)
         reaction = port_limit*math.tanh(chamber_feedback*port_y1/port_limit)
-        incoming = .97*lp + reaction*min(1.0, breath)
-        wave = reed_wave(.65*breath*(1+noise[i]), incoming)
+        b_clamp = breath if breath < 1.0 else 1.0
+        incoming = .97*lp + reaction*b_clamp
+        wave = reed_wave(.65*breath*(1.0+noise[i]), incoming)
         dc = wave-prev+.995*dc
         prev = wave
         bore[bp] = dc
         dry[i] = returned*.3*loud[i]
         hp = returned-hp_prev+hp_pole*hp
         hp_prev = returned
-        force = chamber_drive*hp
-        chamber_force = force
+        chamber_force = chamber_drive*hp
+        force = chamber_force
         common = 0.0
+        one_minus_damp = 1.0 - damp
         for s in range(5):
-            read = (pos-ints[s])%size
-            x = buf[s,read]
-            y = aps[s]*x+buf[s,(read-1)%size]-aps[s]*ap_y[s]
+            read = pos - ints[s]
+            if read < 0:
+                read += size
+            read_m1 = read - 1 if read > 0 else size - 1
+            x = buf[s, read]
+            aps_s = aps[s]
+            y = aps_s*x + buf[s, read_m1] - aps_s*ap_y[s]
             ap_y[s] = y
-            d = dispersion[s]*y+disp_x[s]-dispersion[s]*disp_y[s]
-            disp_x[s], disp_y[s] = y,d
-            gain = gains[s]*(1-damp)+damp_gains[s]*damp
-            waves[s] = ((1-mix[s])*d+mix[s]*loss_prev[s])*gain
+            disp_s = dispersion[s]
+            d = disp_s*y + disp_x[s] - disp_s*disp_y[s]
+            disp_x[s], disp_y[s] = y, d
+            gain = gains[s]*one_minus_damp + damp_gains[s]*damp
+            ws = (one_minus_mix[s]*d + mix[s]*loss_prev[s])*gain
             loss_prev[s] = d
-            common += waves[s]
+            waves[s] = ws
+            common += ws
         for s in range(5):
-            pluck = injection[s,pos]
-            injection[s,pos] = 0
-            buf[s,pos] = waves[s] + head_drive*head_previous + pluck
-            force += head_return*(waves[s]+pluck)
-            if diagnostics: courses[s,i] = waves[s]
+            pluck = injection[s, pos]
+            injection[s, pos] = 0.0
+            ws = waves[s]
+            buf[s, pos] = ws + head_drive*head_previous + pluck
+            force += head_return*(ws + pluck)
+            if diagnostics:
+                courses[s, i] = ws
+        if force != 0.0 or chamber_force != 0.0:
+            modes_active = True
         head = 0.0
         reference_head = 0.0
-        for m in range(len(modal_f)):
-            value = mc[m]*y1[m]-mr[m]*y2[m]+mi[m]*force
-            if abs(value) < 1e-20: value = 0
-            y2[m],y1[m] = y1[m],value
-            head += modal_weights[m]*value
-            reference = mc[m]*reference1[m]-mr[m]*reference2[m]+mi[m]*chamber_force
-            if abs(reference) < 1e-20: reference = 0.0
-            reference2[m], reference1[m] = reference1[m], reference
-            reference_head += modal_weights[m]*reference
+        if modes_active:
+            for m in range(n_modes):
+                val = mc[m]*y1[m] - mr[m]*y2[m] + mi_w[m]*force
+                y2[m] = y1[m]
+                y1[m] = val
+                head += val
+            if use_ref:
+                for m in range(n_modes):
+                    ref = mc[m]*reference1[m] - mr[m]*reference2[m] + mi_w[m]*chamber_force
+                    reference2[m] = reference1[m]
+                    reference1[m] = ref
+                    reference_head += ref
         # The calibrated bare closed-head bore is the reference impedance.
         # Only the bridge-loaded perturbation is added to its returning wave.
-        feedback_velocity = head-reference_head
+        feedback_velocity = head - reference_head
         # The reed's fundamental mechanical admittance rejects octave capture.
-        port = port_b*(feedback_velocity-port_x2)-port_a1*port_y1-port_a2*port_y2
+        port = port_b*(feedback_velocity - port_x2) - port_a1*port_y1 - port_a2*port_y2
         port_x2, port_x1 = port_x1, feedback_velocity
         port_y2, port_y1 = port_y1, port
         head_previous = head
-        skin[i], strings[i] = head,common
-    return dry,skin,strings,courses
+        skin[i], strings[i] = head, common
+    return dry, skin, strings, courses
 
 
 def render(rows, seconds, config=None, controls=(), plucks=(), *, track_id='skinpipe', details=False):

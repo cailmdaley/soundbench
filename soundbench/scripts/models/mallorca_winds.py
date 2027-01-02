@@ -269,10 +269,14 @@ def plan(rows, seconds, config, instrument, controls=(), details=False, track_id
 
 @njit(cache=True)
 def _read(buf, pos, delay):
-    x = (pos-delay) % len(buf)
+    n = len(buf)
+    x = (pos - delay) % n
     i = int(x)
-    f = x-i
-    return buf[i]*(1-f) + buf[(i+1) % len(buf)]*f
+    f = x - i
+    i1 = i + 1
+    if i1 == n:
+        i1 = 0
+    return buf[i] * (1.0 - f) + buf[i1] * f
 
 
 @njit(cache=True)
@@ -280,21 +284,33 @@ def _flute(freq, pressure, loud, noise, sr, pole, jet_ratio, delay_scale):
     bore, jet = np.zeros(4096), np.zeros(4096)
     out = np.zeros(len(freq))
     lp = prev = dc = breath = gain = 0.0
+    prev_f = -1.0
+    delay = 3.0
+    two_pi_inv_sr = 2.0 * math.pi / sr
+    one_minus_pole = 1.0 - pole
     for i in range(len(out)):
         # Slew controls, not bore history: slurs retain the stored acoustic wave.
         breath += .003 * (pressure[i]-breath)
         gain += .003 * (loud[i]-gain)
         f = freq[i]
-        w = 2*np.pi*f/sr
-        phase_delay = np.arctan2(pole*np.sin(w), 1-pole*np.cos(w)) / w
-        delay = max(3.0, 1.5*sr/f*delay_scale-phase_delay-1)
-        pos = i % 4096
+        if f != prev_f:
+            prev_f = f
+            w = two_pi_inv_sr * f
+            phase_delay = math.atan2(pole*math.sin(w), 1.0-pole*math.cos(w)) / w
+            delay = 1.5*sr/f*delay_scale - phase_delay - 1.0
+            if delay < 3.0:
+                delay = 3.0
+        pos = i & 4095
         returned = _read(bore, pos, delay)
-        lp = (1-pole)*returned + pole*lp
+        lp = one_minus_pole*returned + pole*lp
         reflected = -lp
-        jet[pos] = (1.1 + .18*gain)*breath*(1+noise[i]) - .5*reflected
+        jet[pos] = (1.1 + .18*gain)*breath*(1.0+noise[i]) - .5*reflected
         x = _read(jet, pos, delay*jet_ratio)
-        edge = max(-1.0, min(1.0, x*(x*x-1)))
+        edge = x*(x*x-1.0)
+        if edge > 1.0:
+            edge = 1.0
+        elif edge < -1.0:
+            edge = -1.0
         dc = edge-prev+.995*dc
         prev = edge
         bore[pos] = dc+.5*reflected
@@ -302,22 +318,62 @@ def _flute(freq, pressure, loud, noise, sr, pole, jet_ratio, delay_scale):
     return out
 
 
+@njit(cache=True, inline="always")
+def _reed_residual(dp):
+    if dp >= 1.0:
+        return dp
+    if dp >= 0.0:
+        return dp + 0.5 * (1.0 - dp) * math.sqrt(dp)
+    return dp - 0.5 * (1.0 - dp) * math.sqrt(-dp)
+
+
 @njit(cache=True)
 def reed_wave(gamma, incoming):
     """Bernoulli closing-reed scattering, shared by coupled reed instruments."""
-    target = gamma-2*incoming
-    dp = 0.0
-    if target != 0:
-        lo, hi = -4.0, 4.0
-        for _ in range(18):
-            dp = .5*(lo+hi)
-            flow = .5*max(0.0, 1-dp)*np.sqrt(abs(dp))*(1 if dp >= 0 else -1)
-            if dp+flow > target:
-                hi = dp
-            else:
-                lo = dp
-        dp = .5*(lo+hi)
-    return gamma-dp-incoming
+    target = gamma - 2.0 * incoming
+    if target == 0.0:
+        return gamma - incoming
+    delta = 8.0 / 262144.0
+    if target >= 4.0:
+        dp = 4.0 - 0.5 * delta
+    elif target <= -9.0:
+        dp = -4.0 + 0.5 * delta
+    else:
+        if target >= 1.0:
+            dp_exact = target
+        elif target > 0.0:
+            # Solve u*(0.5 + u*(1 - 0.5*u)) = target on (0, 1), then dp = u^2.
+            u = 0.8 * target + 0.1
+            if u > 0.95:
+                u = 0.95
+            for _ in range(5):
+                f = u * (0.5 + u * (1.0 - 0.5 * u)) - target
+                df = 0.5 + u * (2.0 - 1.5 * u)
+                u -= f / df
+            dp_exact = u * u
+        else:
+            # Solve u*(0.5 + u*(1 + 0.5*u)) = -target on (0, 2), then dp = -u^2.
+            t = -target
+            u = math.sqrt(t) if t >= 0.25 else 2.0 * t
+            if u > 2.0:
+                u = 2.0
+            for _ in range(5):
+                f = u * (0.5 + u * (1.0 + 0.5 * u)) - t
+                df = 0.5 + u * (2.0 + 1.5 * u)
+                u -= f / df
+            dp_exact = -u * u
+        # Snap to the exact 18-bit dyadic interval on [-4, 4].
+        k = int(math.floor((dp_exact + 4.0) * 32768.0))
+        if k < 0:
+            k = 0
+        elif k > 262143:
+            k = 262143
+        while k > 0 and _reed_residual(-4.0 + k * delta) > target:
+            k -= 1
+        while k < 262143 and _reed_residual(-4.0 + (k + 1) * delta) <= target:
+            k += 1
+        dp = -4.0 + (k + 0.5) * delta
+    return gamma - dp - incoming
 
 
 @njit(cache=True)
@@ -338,35 +394,51 @@ def _reed(freq, pressure, noise, sr, pole, cone, delay_scale, turbulence, radiat
     lp = hp = dc = prev = breath = flow = 0.0
     f = freq[0] if len(freq) else 0.0
     # Fingers take a few milliseconds to cover or lift a hole.
-    finger = 1-np.exp(-1/(.004*sr))
-    smooth = 1-np.exp(-2*np.pi*4000/sr)
+    finger = 1.0 - math.exp(-1.0 / (0.004 * sr))
+    smooth = 1.0 - math.exp(-2.0 * math.pi * 4000.0 / sr)
+    two_pi_inv_sr = 2.0 * math.pi / sr
+    one_minus_pole = 1.0 - pole
+    cone_mul = 1.0 if cone else 0.5
+    cone_off = 1.0 if cone else -0.33
+    cone_sign = 0.97 if cone else -0.97
+    dc_pole = 0.995 if cone else 0.9999
+    out_scale = 0.3 / (1.0 + 0.1 * radiation)
+    prev_f = -1.0
+    delay = 3.0
     for i in range(len(out)):
         breath += .002 * (pressure[i]-breath)
         f += finger*(freq[i]-f)
-        w = 2*np.pi*f/sr
-        phase_delay = np.arctan2(pole*np.sin(w), 1-pole*np.cos(w)) / w
-        delay = max(3.0, sr/f*(1 if cone else .5)*delay_scale-phase_delay-(1 if cone else -.33))
-        pos = i % 4096
+        if f != prev_f:
+            prev_f = f
+            w = two_pi_inv_sr * f
+            phase_delay = math.atan2(pole*math.sin(w), 1.0-pole*math.cos(w)) / w
+            delay = sr/f*cone_mul*delay_scale - phase_delay - cone_off
+            if delay < 3.0:
+                delay = 3.0
+        pos = i & 4095
         returned = _read(bore, pos, delay)
-        lp = (1-pole)*returned+pole*lp
-        incoming = .97*lp*(1 if cone else -1)
+        lp = one_minus_pole*returned + pole*lp
+        incoming = cone_sign*lp
         # Peak quasi-static flow is about 0.19, at dp = 1/3.
         # Clamping the flow keeps a noisy transient from driving gamma negative.
-        gamma = .65*breath*(1+noise[i]+turbulence[i]*min(abs(flow), .25)/.19)
+        af = abs(flow)
+        if af > 0.25:
+            af = 0.25
+        gamma = .65*breath*(1.0+noise[i]+turbulence[i]*af*(1.0/0.19))
         # Solve dp + flow(dp) = gamma - 2*incoming for outgoing pressure.
         # The closure flow law's negative slope above dp=1/3 supplies gain.
         wave = reed_wave(gamma, incoming)
         dp = gamma-wave-incoming
-        flow = .5*max(0.0, 1-dp)*np.sqrt(abs(dp))
+        flow = 0.5*(1.0-dp)*math.sqrt(abs(dp)) if dp < 1.0 else 0.0
         # Remove static flow; the loop retains its full harmonic/odd-mode impedance.
-        dc = wave-prev+(.995 if cone else .9999)*dc
+        dc = wave-prev+dc_pole*dc
         prev = wave
         bore[pos] = dc
         # The divisor keeps a chanter stem's loudness roughly independent of radiation.
         # Holes radiate the reed's 2–4 kHz edge; the transmitted wave is
         # smoothed above 4 kHz, where a gaita's energy is hiss.
         hp += smooth*((returned-lp)-hp)
-        out[i] = .3*(returned+radiation*hp)/(1+.1*radiation)
+        out[i] = (returned+radiation*hp)*out_scale
     return out
 
 
