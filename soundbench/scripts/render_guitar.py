@@ -5,242 +5,308 @@
 # ///
 """Render one shared physical guitar into source-attributed studio stems."""
 from __future__ import annotations
-import argparse
-from collections import defaultdict, deque
-import hashlib
-import json
 import math
 from pathlib import Path
 import time
 
 import mido
 import numpy as np
-from soundbench.scripts.paths import preset_bytes, preset_path
+
 from soundbench.scripts.instrumentation import matching_tracks
-from soundbench.scripts.models.guitar import load_config, configure, assign_string, render, note, strum
-from soundbench.scripts.perform import TempoMap, BarMap
-from soundbench.scripts.plucked import track_options
+from soundbench.scripts.models.guitar import assign_string, configure, load_config, note, render, strum
 from soundbench.scripts.models.guitar_release import finish
-from soundbench.scripts.render_model import notes, write_wav, assignment_statistics
+from soundbench.scripts.paths import preset_path
+from soundbench.scripts.plucked import track_options
+from soundbench.scripts.render_common import (
+    align_scored_notes,
+    check_options,
+    config_digest,
+    load_manifest,
+    pin_tracks,
+    validate_gain,
+    write_metrics,
+    write_pcm32_wav,
+)
+from soundbench.scripts.render_model import assignment_statistics, notes
+
+SR = 48000
+STROKE_KINDS = ("strum", "chuck", "rasgueado")
+GESTURE_KINDS = ("pluck", "hammer", "pull", "slide", "bend", "strum", "chuck", "rasgueado", "damp", "palm-mute")
 
 
-def schedule(performed, score, settings, indices, config):
-    sr = 48000
-    tempo, source_tempo, bars = TempoMap(performed), TempoMap(score), BarMap(score)
+def schedule_guitar(
+    performed,
+    score,
+    settings,
+    indices,
+    config,
+    *,
+    prefix: str,
+    assign_fn,
+    note_fn,
+    strum_fn,
+    allow_barre: bool = False,
+    extra_hardness: dict[str, int] | None = None,
+    extra_events=None,
+    tail_seconds: float | None = None,
+    finish_margin: float | None = None,
+):
+    """Shared six-string score/performance scheduler for acoustic and electric guitars."""
     names = {i: performed.tracks[i].name for i in indices}
-    note_tracks = [i for i,t in enumerate(performed.tracks) if any(m.type == 'note_on' and m.velocity for m in t)]
-    options = track_options(settings, note_tracks, {i:t.name for i,t in enumerate(performed.tracks)})
-    pins = {}
-    for selector, string in settings.get('guitar_strings', {}).items():
-        matches = matching_tracks(selector, indices, names)
-        if not matches or not isinstance(string, int) or string not in range(1, 7):
-            raise ValueError('guitar_strings needs matching tracks and strings 1..6')
-        for index in matches:
-            if index in pins:
-                raise ValueError('duplicate guitar string mapping')
-            pins[index] = string
-    rows, anchors = [], {}
-    for owner, index in enumerate(indices):
-        scored = defaultdict(deque)
-        for r in notes(score, index):
-            scored[r['pitch']].append(r)
-        pairs = []
-        for r in notes(performed, index):
-            if not scored[r['pitch']]:
-                raise ValueError('score/performance note mismatch')
-            src = scored[r['pitch']].popleft()
-            r.update(owner=owner, index=index, token=index*1000000+r['token'],
-                     score_tick=src['tick'], time=tempo.seconds_at(r['tick']),
-                     end=tempo.seconds_at(r['off']), explicit=pins.get(index), art={})
+    note_tracks = [i for i, t in enumerate(performed.tracks) if any(m.type == "note_on" and m.velocity for m in t)]
+    options = track_options(settings, note_tracks, {i: t.name for i, t in enumerate(performed.tracks)})
+    pins = pin_tracks(settings, f"{prefix}_strings", indices, names, 6)
+    rows_by_track, at, tempo, _, bars = align_scored_notes(performed, score, indices, pins, notes)
+    rows = []
+    for index in indices:
+        for r in rows_by_track[index]:
+            r["token"] = index * 1000000 + r["token"]
+            r["art"] = {}
             rows.append(r)
-            pairs.append((source_tempo.seconds_at(src['tick']), r['time']))
-        if any(scored.values()):
-            raise ValueError('unmatched scored guitar notes')
-        groups = defaultdict(list)
-        for x, y in pairs:
-            groups[x].append(y)
-        anchors[index] = (np.array(sorted(groups)), np.array([np.mean(groups[t]) for t in sorted(groups)]))
-    def at(index, tick):
-        x, y = anchors[index]
-        t = source_tempo.seconds_at(tick)
-        if not len(x):
-            raise ValueError('gesture track has no notes')
-        if t < x[0]:
-            return max(0., t+y[0]-x[0])
-        if t > x[-1]:
-            return t+y[-1]-x[-1]
-        return float(np.interp(t, x, y))
-    damps = []
-    occupied = set()
-    allowed = {'track', 'bar', 'beat', 'kind', 'string', 'hardness', 'position',
-               'to', 'duration_beats', 'shape', 'direction', 'speed_ms', 'accent', 'fingers', 'strings', 'reach', 'mute'}
-    for art in settings.get('guitar_articulation', []):
-        if set(art)-allowed or not {'track', 'bar', 'kind'} <= set(art):
-            raise ValueError(f'invalid guitar articulation: {art}')
-        matches = matching_tracks(art['track'], indices, names)
-        if len(matches) != 1 or not isinstance(art['bar'], int):
-            raise ValueError('guitar articulation needs one track and integer bar')
+
+    damps, occupied = [], set()
+    allowed = {
+        "track", "bar", "beat", "kind", "string", "hardness", "position",
+        "to", "duration_beats", "shape", "direction", "speed_ms", "accent",
+        "fingers", "strings", "reach", "mute",
+    } | ({"barre", "fret"} if allow_barre else set())
+
+    for art in settings.get(f"{prefix}_articulation", []):
+        if set(art) - allowed or not {"track", "bar", "kind"} <= set(art):
+            raise ValueError(f"invalid {prefix} articulation: {art}")
+        matches = matching_tracks(art["track"], indices, names)
+        if len(matches) != 1 or not isinstance(art["bar"], int):
+            raise ValueError(f"{prefix} articulation needs one track and integer bar")
         index = matches[0]
-        tick = bars.position(art['bar'], float(art.get('beat', 1)))
+        tick = bars.position(art["bar"], float(art.get("beat", 1)))
         if (index, tick) in occupied:
-            raise ValueError('one guitar gesture per track/onset')
+            raise ValueError(f"one {prefix} gesture per track/onset")
         occupied.add((index, tick))
-        kind = art['kind']
-        if kind not in ('pluck', 'hammer', 'pull', 'slide', 'bend', 'strum', 'chuck', 'rasgueado', 'damp', 'palm-mute'):
-            raise ValueError(f'unknown guitar gesture {kind}')
-        if 'string' in art and (not isinstance(art['string'], int) or art['string'] not in range(1, 7)):
-            raise ValueError('gesture string must be 1..6')
-        if kind == 'damp':
-            damps.append((index, tick, art.get('string')))
+        kind = art["kind"]
+        if kind not in GESTURE_KINDS:
+            raise ValueError(f"unknown {prefix} gesture {kind}")
+        if "string" in art and (not isinstance(art["string"], int) or art["string"] not in range(1, 7)):
+            raise ValueError("gesture string must be 1..6")
+        if kind == "damp":
+            damps.append((index, tick, art.get("string")))
             continue
-        selected = [r for r in rows if r['index'] == index and r['score_tick'] == tick]
-        if not selected or (kind not in ('strum', 'chuck', 'rasgueado') and len(selected) != 1):
-            raise ValueError('gesture needs an exact scored onset; pitch gestures need one note')
-        strumming = kind in ('strum', 'chuck', 'rasgueado')
-        if 'fingers' in art and (not isinstance(art['fingers'], int) or art['fingers'] not in range(1, 5)):
-            raise ValueError('fingers must be an integer 1..4')
-        if 'strings' in art:
-            strings = art['strings']
-            if not strumming or not isinstance(strings, list) or len(strings) != len(selected) or len(set(strings)) != len(strings) or any(not isinstance(s, int) or s not in range(1, 7) for s in strings):
-                raise ValueError('strum strings must pair distinct strings 1..6 with pitches, highest first')
-        if strumming and 'string' in art:
-            raise ValueError('strums use strings, not string')
-        if ('reach' in art and not strumming) or ('mute' in art and kind not in ('strum', 'rasgueado')):
-            raise ValueError('reach belongs to strokes; mute to strum and rasgueado')
-        if 'reach' in art and (not isinstance(art['reach'], int) or isinstance(art['reach'], bool) or not 1 <= art['reach'] <= len(selected)):
-            raise ValueError('reach is a string count within the chord')
-        if 'mute' in art and (isinstance(art['mute'], bool) or not isinstance(art['mute'], (int, float)) or not .005 <= art['mute'] <= 2):
-            raise ValueError('mute is a damping T60 of 0.005..2 s; use kind = "chuck" for a choked brush')
-        for ordinal, r in enumerate(sorted(selected, key=lambda r: -r['pitch'])):
-            r['art'] = art
-            r['explicit'] = art['strings'][ordinal] if 'strings' in art else art.get('string', r['explicit'])
-        if kind == 'bend' and not abs(float(art.get('to', 99))) <= config['strings']['max_bend_semitones']:
+        selected = [r for r in rows if r["index"] == index and r["score_tick"] == tick]
+        strumming = kind in STROKE_KINDS
+        if not selected or (not strumming and len(selected) != 1):
+            raise ValueError("gesture needs an exact scored onset; pitch gestures need one note")
+        if "fingers" in art and (not isinstance(art["fingers"], int) or art["fingers"] not in range(1, 5)):
+            raise ValueError("fingers must be an integer 1..4")
+        barre = allow_barre and (bool(art.get("barre", False)) or ("fret" in art))
+        if barre and not strumming:
+            raise ValueError("barre/fret belongs to strum, chuck, or rasgueado")
+        if "strings" in art:
+            strings = art["strings"]
+            if (not strumming or not isinstance(strings, list)
+                    or (not barre and len(strings) != len(selected))
+                    or len(set(strings)) != len(strings)
+                    or any(not isinstance(s, int) or s not in range(1, 7) for s in strings)):
+                raise ValueError("strum strings must pair distinct strings 1..6 with pitches, highest first")
+        if strumming and "string" in art:
+            raise ValueError("strums use strings, not string")
+        if ("reach" in art and not strumming) or ("mute" in art and kind not in ("strum", "rasgueado")):
+            raise ValueError("reach belongs to strokes; mute to strum and rasgueado")
+        reach_max = len(art.get("strings", range(1, 7))) if barre else len(selected)
+        if "reach" in art and (not isinstance(art["reach"], int) or isinstance(art["reach"], bool) or not 1 <= art["reach"] <= reach_max):
+            raise ValueError("reach is a string count within the chord")
+        if "mute" in art and (isinstance(art["mute"], bool) or not isinstance(art["mute"], (int, float)) or not 0.005 <= art["mute"] <= 2):
+            raise ValueError("mute is a damping T60 of 0.005..2 s; use kind = 'chuck' for a choked brush")
+        for ordinal, r in enumerate(sorted(selected, key=lambda r: -r["pitch"])):
+            r["art"] = art
+            if not barre:
+                r["explicit"] = art["strings"][ordinal] if "strings" in art else art.get("string", r["explicit"])
+        if kind == "bend" and not abs(float(art.get("to", 99))) <= config["strings"]["max_bend_semitones"]:
             raise ValueError(f"this preset's strings bend at most {config['strings']['max_bend_semitones']} semitones")
-        if kind in ('slide', 'bend'):
-            if not {'to', 'duration_beats'} <= set(art) or float(art['duration_beats']) <= 0 or art.get('shape', 'linear') not in ('linear', 'ease'):
-                raise ValueError('pitch ramp needs to, positive duration_beats and linear/ease shape')
-            if not math.isfinite(float(art['to'])) or not math.isfinite(float(art['duration_beats'])):
-                raise ValueError('pitch ramp must be finite')
-    current = [None]*6
-    events, assignment = [], []
-    for r in sorted(rows, key=lambda r: (r['time'], -r['pitch'], r['owner'], r['token'])):
-        if r.get('handled', False):
+        if kind in ("slide", "bend"):
+            if (not {"to", "duration_beats"} <= set(art)
+                    or not math.isfinite(float(art["to"])) or not math.isfinite(float(art["duration_beats"]))
+                    or float(art["duration_beats"]) <= 0
+                    or art.get("shape", "linear") not in ("linear", "ease")):
+                raise ValueError("pitch ramp needs finite to, positive duration_beats and linear/ease shape")
+
+    hardness_map = {"preset": 0, "pick": 0, "flesh": 1, "nail": 2, **(extra_hardness or {})}
+    current = [None] * 6
+    events, assignment, damp_history = [], [], []
+    for r in sorted(rows, key=lambda r: (r["time"], -r["pitch"], r["owner"], r["token"])):
+        if r.get("handled", False):
             continue
-        art, t = r['art'], r['time']
-        kind = art.get('kind', 'pluck')
-        hardness = {'preset': 0, 'pick': 0, 'flesh': 1, 'nail': 2}.get(art.get('hardness', 'preset'))
+        art, t = r["art"], r["time"]
+        kind = art.get("kind", "pluck")
+        hardness = hardness_map.get(art.get("hardness", "preset"))
         if hardness is None:
-            raise ValueError('hardness is preset/pick/flesh/nail')
-        chord = [q for q in rows if q['index'] == r['index'] and q['score_tick'] == r['score_tick']] if kind in ('strum', 'chuck', 'rasgueado') else [r]
-        used = set()
-        for q in sorted(chord, key=lambda q: -q['pitch']):
-            sounding = [s in used or (old is not None and old['end'] > t) for s, old in enumerate(current)]
-            started = [old['time'] if old else -math.inf for old in current]
-            s = assign_string(q['pitch'], config, q['explicit'], sounding, started)
-            if s in used:
-                raise ValueError('chord cannot fit distinct strings; split/pin voices')
-            if kind in ('hammer', 'pull'):
-                if q['explicit'] is None:
-                    raise ValueError('hammer/pull needs an explicit string or pinned track')
-                old = current[s]
-                if old is None or old['index'] != q['index'] or old['end'] < t-.001 or ((q['pitch'] > old['pitch']) != (kind == 'hammer')) or q['pitch'] == old['pitch']:
-                    raise ValueError('hammer/pull needs a held source on the same track/string and correct pitch direction')
-            q['string'] = s+1
-            used.add(s)
-            q['previous'] = current[s]
-            current[s] = q
-            q['handled'] = True
-            assignment.append(dict(track=names[q['index']], time_s=t, off_time_s=q['end'], pitch=q['pitch'], string=s+1, kind=kind, token=q['token']))
-        if kind in ('strum', 'chuck', 'rasgueado'):
-            # Reserve a separate token range for sweep repeats; stale MIDI offs cannot damp them.
-            generated = strum(t, max(.02, max(q['end'] for q in chord)-t),
-                [q['pitch'] for q in chord], config, r['velocity'],
-                art.get('direction', 'down'), float(art['speed_ms']) if 'speed_ms' in art else None,
-                [q['string'] for q in chord], float(art.get('accent', 1)),
-                True if kind == 'chuck' else float(art['mute']) if 'mute' in art else False,
-                int(art.get('fingers', 3 if kind == 'rasgueado' else 1)),
-                100000000 + r['token']*32, r['owner'], hardness,
-                let_ring=options[r['index']].get('let_ring', True),
-                tempo_bpm=min(300, max(30, 60/(tempo.seconds_at(r["tick"]+performed.ticks_per_beat)-tempo.seconds_at(r["tick"])))),
-                reach=art.get('reach'))
-            if kind != 'chuck':
-                # Stroke offsets change attacks, not the authored sustain boundary.
-                ends = {q['string']-1: round(q['end']*sr) for q in chord}
+            raise ValueError(f"hardness must be one of {'/'.join(hardness_map)}")
+        strumming = kind in STROKE_KINDS
+        chord = [q for q in rows if q["index"] == r["index"] and q["score_tick"] == r["score_tick"]] if strumming else [r]
+        tempo_bpm = min(300, max(30, 60 / (tempo.seconds_at(r["tick"] + performed.ticks_per_beat) - tempo.seconds_at(r["tick"]))))
+        barre = allow_barre and strumming and (bool(art.get("barre", False)) or ("fret" in art))
+        if barre:
+            target_strings = list(art.get("strings", [1, 2, 3, 4, 5, 6]))
+            if "fret" in art:
+                fret = int(art["fret"])
+            else:
+                low_open = config["strings"]["open_midi"][max(target_strings) - 1]
+                fret = int(round(min(q["pitch"] for q in chord) - low_open))
+            if not 0 <= fret <= config["strings"]["max_fret"]:
+                raise ValueError(f"barre fret {fret} outside 0..{config['strings']['max_fret']}")
+            pitches_barre = [config["strings"]["open_midi"][s - 1] + fret for s in target_strings]
+            for q in chord:
+                q["handled"] = True
+            end_s = max(q["end"] for q in chord)
+            generated = strum_fn(
+                t, max(0.02, end_s - t), pitches_barre, config, r["velocity"],
+                art.get("direction", "down"), float(art["speed_ms"]) if "speed_ms" in art else None,
+                target_strings, float(art.get("accent", 1.0)),
+                True if kind == "chuck" else float(art["mute"]) if "mute" in art else False,
+                int(art.get("fingers", 3 if kind == "rasgueado" else 1)),
+                100000000 + r["token"] * 32, r["owner"], hardness,
+                let_ring=options[r["index"]].get("let_ring", True),
+                tempo_bpm=tempo_bpm, reach=art.get("reach"),
+            )
+            if kind != "chuck":
                 starts = {int(ev[10]): int(ev[0]) for ev in generated if ev[1] == 0}
                 for ev in generated:
                     if ev[1] == 1:
-                        ev[0] = max(ends[int(ev[2])], starts[int(ev[10])]+1)
+                        ev[0] = max(round(end_s * SR), starts[int(ev[10])] + 1)
             events += generated
-            # Track final sweep tokens for left-hand damping.
+            for s_num, p_val in zip(target_strings, pitches_barre):
+                struck = [ev for ev in generated if ev[1] == 0 and ev[2] == s_num - 1]
+                if struck:
+                    tok = int(max(struck, key=lambda ev: ev[0])[10])
+                    rec = dict(index=r["index"], owner=r["owner"], time=t, end=end_s, pitch=p_val, string=s_num, token=tok)
+                    current[s_num - 1] = rec
+                    damp_history.append(rec)
+                    assignment.append(dict(track=names[r["index"]], time_s=t, off_time_s=end_s, pitch=p_val, string=s_num, kind=kind, token=tok))
+            continue
+
+        used = set()
+        for q in sorted(chord, key=lambda q: -q["pitch"]):
+            sounding = [s in used or (old is not None and old["end"] > t) for s, old in enumerate(current)]
+            started = [old["time"] if old else -math.inf for old in current]
+            s = assign_fn(q["pitch"], config, q["explicit"], sounding, started)
+            if s in used:
+                raise ValueError("chord cannot fit distinct strings; split/pin voices")
+            if kind in ("hammer", "pull"):
+                if q["explicit"] is None:
+                    raise ValueError("hammer/pull needs an explicit string or pinned track")
+                old = current[s]
+                if old is None or old["index"] != q["index"] or old["end"] < t - 0.001 or ((q["pitch"] > old["pitch"]) != (kind == "hammer")) or q["pitch"] == old["pitch"]:
+                    raise ValueError("hammer/pull needs a held source on the same track/string and correct pitch direction")
+            q["string"] = s + 1
+            used.add(s)
+            q["previous"] = current[s]
+            current[s] = q
+            q["handled"] = True
+        if strumming:
+            # Reserve a separate token range for sweep repeats; stale MIDI offs cannot damp them.
+            generated = strum_fn(
+                t, max(0.02, max(q["end"] for q in chord) - t),
+                [q["pitch"] for q in chord], config, r["velocity"],
+                art.get("direction", "down"), float(art["speed_ms"]) if "speed_ms" in art else None,
+                [q["string"] for q in chord], float(art.get("accent", 1.0)),
+                True if kind == "chuck" else float(art["mute"]) if "mute" in art else False,
+                int(art.get("fingers", 3 if kind == "rasgueado" else 1)),
+                100000000 + r["token"] * 32, r["owner"], hardness,
+                let_ring=options[r["index"]].get("let_ring", True),
+                tempo_bpm=tempo_bpm, reach=art.get("reach"),
+            )
+            if kind != "chuck":
+                # Stroke offsets change attacks, not the authored sustain boundary.
+                ends = {q["string"] - 1: round(q["end"] * SR) for q in chord}
+                starts = {int(ev[10]): int(ev[0]) for ev in generated if ev[1] == 0}
+                for ev in generated:
+                    if ev[1] == 1:
+                        ev[0] = max(ends[int(ev[2])], starts[int(ev[10])] + 1)
+            events += generated
             for q in chord:
-                struck = [ev for ev in generated if ev[1] == 0 and ev[2] == q['string']-1]
+                struck = [ev for ev in generated if ev[1] == 0 and ev[2] == q["string"] - 1]
                 if not struck:
-                    q['silent'] = True
-                    current[q['string']-1] = q['previous']
+                    q["silent"] = True
+                    current[q["string"] - 1] = q["previous"]
                     continue
-                q['token'] = int(max(struck,key=lambda ev:ev[0])[10])
+                q["token"] = int(max(struck, key=lambda ev: ev[0])[10])
+                damp_history.append(q)
+                assignment.append(dict(track=names[q["index"]], time_s=t, off_time_s=q["end"], pitch=q["pitch"], string=q["string"], kind=kind, token=q["token"]))
         else:
-            k = 3 if kind == 'hammer' else 4 if kind == 'pull' else 0
-            generated = note(t, max(t+.001, r['end']), r['pitch'], r['velocity'], r['string'], r['token'], owner=r['owner'], kind=k, hardness=hardness, let_ring=options[r['index']].get('let_ring', False))
-            generated[0][8] = float(art.get('position', 0))
+            k = 3 if kind == "hammer" else 4 if kind == "pull" else 0
+            generated = note_fn(
+                t, max(t + 0.001, r["end"]), r["pitch"], r["velocity"], r["string"], r["token"],
+                owner=r["owner"], kind=k, hardness=hardness,
+                let_ring=options[r["index"]].get("let_ring", False),
+            )
+            generated[0][8] = float(art.get("position", 0))
             events += generated
-            if kind == 'palm-mute':
-                events.append([round((t+.03)*sr), 5, r['string']-1, r['owner'], 0, 0, 0, 0, 0, 0, r['token']])
-            if kind in ('slide', 'bend'):
-                target = r['pitch']+float(art['to'])
-                assign_string(target, config, r['string'])
-                end_tick = r['score_tick']+float(art['duration_beats'])*bars.beat_length_at(r['score_tick'])
-                length = round((at(r['index'], end_tick)-t)*sr)
-                events.append([round(t*sr), 2, r['string']-1, r['owner'], target, 0, max(1, length), art.get('shape') == 'ease', 0, 0, r['token']])
+            damp_history.append(r)
+            assignment.append(dict(track=names[r["index"]], time_s=t, off_time_s=r["end"], pitch=r["pitch"], string=r["string"], kind=kind, token=r["token"]))
+            if kind == "palm-mute":
+                events.append([round((t + 0.03) * SR), 5, r["string"] - 1, r["owner"], 0, 0, 0, 0, 0, 0, r["token"]])
+            if kind in ("slide", "bend"):
+                target = r["pitch"] + float(art["to"])
+                assign_fn(target, config, r["string"])
+                end_tick = r["score_tick"] + float(art["duration_beats"]) * bars.beat_length_at(r["score_tick"])
+                length = round((at(r["index"], end_tick) - t) * SR)
+                events.append([round(t * SR), 2, r["string"] - 1, r["owner"], target, 0, max(1, length), art.get("shape") == "ease", 0, 0, r["token"]])
+
+    if extra_events is not None:
+        extra_events(performed, indices, names, tempo, events, assignment)
+
     for index, tick, string in damps:
         t = at(index, tick)
-        candidates = [r for r in rows if r['index'] == index and r['time'] < t and not r.get('silent',False) and (string is None or r['string'] == string)]
+        candidates = [r for r in damp_history if r["index"] == index and r["time"] < t and (string is None or r["string"] == string)]
         if not candidates:
-            raise ValueError('damp needs a preceding note')
-        for s in set(r['string'] for r in candidates):
-            r = max((q for q in candidates if q['string'] == s), key=lambda q: q['time'])
-            events.append([round(t*sr), 5, s-1, r['owner'], 0, 0, 0, 0, 0, 0, r['token']])
+            raise ValueError("damp needs a preceding note")
+        for s in {r["string"] for r in candidates}:
+            r = max((q for q in candidates if q["string"] == s), key=lambda q: q["time"])
+            events.append([round(t * SR), 5, s - 1, r["owner"], 0, 0, 0, 0, 0, 0, r["token"]])
+
     events.sort(key=lambda ev: (ev[0], 0 if ev[1] == 1 else 1))
     end_tick = max(sum(m.time for m in track) for track in performed.tracks)
-    end = max(tempo.seconds_at(end_tick), max((ev[0]+ev[6] for ev in events), default=0)/sr)
-    events = finish(events, end + config['engine']['tail_seconds']/2)
+    end = max(tempo.seconds_at(end_tick), max((ev[0] + ev[6] for ev in events), default=0) / SR)
+    tail = float(config["engine"]["tail_seconds"]) if tail_seconds is None else float(tail_seconds)
+    margin = tail / 2 if finish_margin is None else float(finish_margin)
+    events = finish(events, end + margin)
     events.sort(key=lambda ev: (ev[0], 0 if ev[1] == 1 else 1))
-    return events, end+config['engine']['tail_seconds'], assignment
+    return events, end + tail, assignment
+
+
+def schedule(performed, score, settings, indices, config):
+    return schedule_guitar(
+        performed, score, settings, indices, config,
+        prefix="guitar", assign_fn=assign_string, note_fn=note, strum_fn=strum,
+    )
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('manifest', type=Path)
-    args = parser.parse_args()
-    data = json.loads(args.manifest.read_text())
-    options = data['settings'].get('guitar_model', {})
-    if set(options)-{'preset', 'output_gain', 'tuning', 'capo'}:
-        raise ValueError('unknown guitar_model option')
-    path = preset_path('guitar', options.get('preset'))
-    c = configure(load_config(path), options.get('tuning', 'standard'), options.get('capo', 0))
-    if 'output_gain' in options:
-        gain = float(options['output_gain'])
-        if not math.isfinite(gain) or gain <= 0:
-            raise ValueError('output_gain must be positive and finite')
-        c['engine']['output_gain'] = gain
-    performed, score = mido.MidiFile(data['performed_midi']), mido.MidiFile(data['score_midi'])
-    indices = [job['index'] for job in data['jobs']]
-    events, seconds, assignment = schedule(performed, score, data['settings'], indices, c)
-    render([], .001, len(indices), c)
+    manifest, data = load_manifest(__doc__)
+    options = data["settings"].get("guitar_model", {})
+    check_options(options, {"preset", "output_gain", "tuning", "capo"}, "guitar_model")
+    path = preset_path("guitar", options.get("preset"))
+    c = configure(load_config(path), options.get("tuning", "standard"), options.get("capo", 0))
+    if "output_gain" in options:
+        c["engine"]["output_gain"] = validate_gain(options["output_gain"])
+    performed, score = mido.MidiFile(data["performed_midi"]), mido.MidiFile(data["score_midi"])
+    indices = [job["index"] for job in data["jobs"]]
+    events, seconds, assignment = schedule(performed, score, data["settings"], indices, c)
+    render([], 0.001, len(indices), c)
     start = time.perf_counter()
     audio = render(events, seconds, len(indices), c)
-    elapsed = time.perf_counter()-start
+    elapsed = time.perf_counter() - start
+    digest = config_digest(path, options)
     stems = {}
-    for owner, job in enumerate(data['jobs']):
-        write_wav(Path(job['output']), audio[owner])
-        stems[str(job['index'])] = dict(engine='model', model='guitar',
-            parameters=str(path), parameters_sha256=hashlib.sha256(preset_bytes(path)+json.dumps(options, sort_keys=True).encode()).hexdigest(), overrides=options)
-    metrics = dict(stems=stems, audio_seconds=seconds, render_seconds=elapsed,
-        realtime_factor=seconds/elapsed, assignment=assignment,
-        peak=float(np.max(np.abs(audio), initial=0)), assignment_statistics=assignment_statistics(events))
-    args.manifest.with_suffix('.metrics.json').write_text(json.dumps(metrics, indent=2)+'\n')
-    print(f'Guitar ({path.stem}): {seconds:.2f}s in {elapsed:.3f}s ({seconds/elapsed:.1f}x realtime)')
+    for owner, job in enumerate(data["jobs"]):
+        write_pcm32_wav(Path(job["output"]), audio[owner])
+        stems[str(job["index"])] = dict(engine="model", model="guitar", parameters=str(path),
+                                        parameters_sha256=digest, overrides=options)
+    metrics = dict(
+        stems=stems, audio_seconds=seconds, render_seconds=elapsed,
+        realtime_factor=seconds / elapsed, assignment=assignment,
+        peak=float(np.max(np.abs(audio), initial=0)), assignment_statistics=assignment_statistics(events),
+    )
+    write_metrics(manifest, metrics, f"Guitar ({path.stem}): {seconds:.2f}s in {elapsed:.3f}s ({seconds/elapsed:.1f}x realtime)")
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()

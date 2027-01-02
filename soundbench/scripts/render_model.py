@@ -5,22 +5,27 @@
 # ///
 """Render shared banjo strings into aligned, source-attributed stereo WAV stems."""
 from __future__ import annotations
-import argparse
 from collections import defaultdict, deque
-import hashlib
-import json
 import math
 from pathlib import Path
 import time
-import wave
 
 import mido
 import numpy as np
 
-from soundbench.scripts.paths import preset_bytes, preset_label, preset_path
 from soundbench.scripts.instrumentation import aliases, matching_tracks
 from soundbench.scripts.models.banjo import assign_string, load_config, render
-from soundbench.scripts.perform import BarMap, TempoMap
+from soundbench.scripts.paths import preset_label, preset_path
+from soundbench.scripts.render_common import (
+    align_scored_notes,
+    check_options,
+    config_digest,
+    load_manifest,
+    pin_tracks,
+    validate_gain,
+    write_metrics,
+    write_pcm32_wav,
+)
 
 
 def notes(midi, index):
@@ -59,56 +64,15 @@ def schedule(performed, score, settings, indices, config):
     correspondence, so groove, rubato and onset jitter remain the timing owner.
     """
     sr = config["engine"]["sample_rate"]
-    tempo, bars = TempoMap(performed), BarMap(score)
-    source_tempo = TempoMap(score)
     names = {i: performed.tracks[i].name for i in indices}
-    pinned = {}
-    for selector, string in settings.get("banjo_strings", {}).items():
-        matches = matching_tracks(selector, indices, names)
-        if not matches or not isinstance(string, int) or not 1 <= string <= 5:
-            raise ValueError(f"invalid banjo_strings entry {selector!r} = {string!r}")
-        for i in matches:
-            if i in pinned:
-                raise ValueError("duplicate banjo string mapping")
-            pinned[i] = string
-    all_notes, maps = {}, {}
-    for owner, index in enumerate(indices):
-        played, scored = notes(performed, index), notes(score, index)
-        by_pitch = defaultdict(deque)
-        for row in scored:
-            by_pitch[row["pitch"]].append(row)
-        anchors = []
+    pinned = pin_tracks(settings, "banjo_strings", indices, names, 5)
+    all_notes, at, tempo, _, bars = align_scored_notes(performed, score, indices, pinned, notes)
+    for index, played in all_notes.items():
+        thumb = "thumb" in aliases(names[index])
         for row in played:
-            if not by_pitch[row["pitch"]]:
-                raise ValueError("score/performed note correspondence differs")
-            src = by_pitch[row["pitch"]].popleft()
-            row["score_tick"] = src["tick"]
-            row["owner"] = owner
-            row["explicit"] = pinned.get(index)
-            row["thumb"] = "thumb" in aliases(names[index])
-            row["index"] = index
+            row["thumb"] = thumb
             row["kind"] = 0
-            row["time"] = tempo.seconds_at(row["tick"])
-            row["off_time"] = tempo.seconds_at(row["off"])
-            anchors.append((source_tempo.seconds_at(src["tick"]), row["time"]))
-        if any(by_pitch.values()):
-            raise ValueError("unmatched scored notes")
-        # Simultaneous score attacks share their mean performed time for interpolation.
-        grouped = defaultdict(list)
-        for x, y in anchors:
-            grouped[x].append(y)
-        x = np.array(sorted(grouped))
-        y = np.array([np.mean(grouped[t]) for t in x])
-        maps[index] = (x, y)
-        all_notes[index] = played
-    def at(index, score_tick):
-        seconds = source_tempo.seconds_at(score_tick)
-        x, y = maps[index]
-        if seconds < x[0]:
-            return max(0, seconds + y[0] - x[0])
-        if seconds > x[-1]:
-            return seconds + y[-1] - x[-1]
-        return float(np.interp(seconds, x, y))
+            row["off_time"] = row["end"]
     gestures, chokes = [], []
     allowed = {"track", "bar", "beat", "kind", "to", "duration_beats", "shape", "string", "pitch"}
     occupied = set()
@@ -286,48 +250,26 @@ def assignment_statistics(events, sr=48000):
 
 
 def write_wav(path, audio, sr=48000):
-    if not np.all(np.isfinite(audio)):
-        raise ValueError("non-finite model output")
-    if np.max(np.abs(audio), initial=0) >= 1:
-        raise ValueError("model clips; lower engine.output_gain")
-    pcm = np.rint(audio * 2147483647).astype("<i4")
-    if pcm.ndim == 2 and pcm.shape[1] == 2:
-        stereo = pcm
-    elif pcm.ndim == 1:
-        stereo = np.repeat(pcm[:, None], 2, axis=1)
-    else:
-        raise ValueError(f"model output must be mono (N,) or stereo (N, 2), got {pcm.shape}")
-    with wave.open(str(path), "wb") as wav:
-        wav.setnchannels(2)
-        wav.setsampwidth(4)
-        wav.setframerate(sr)
-        wav.writeframes(stereo.tobytes())
+    write_pcm32_wav(path, audio, sr, label="model")
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("manifest", type=Path)
-    args = parser.parse_args()
-    data = json.loads(args.manifest.read_text())
-    selection = data['settings'].get('banjo_model', {})
-    if set(selection) - {'output_gain', 'preset', 'tuning'}:
-        raise ValueError('banjo_model accepts output_gain, preset and tuning')
-    parameter_path = preset_path('banjo', selection.get('preset'))
+    manifest, data = load_manifest(__doc__)
+    selection = data["settings"].get("banjo_model", {})
+    check_options(selection, {"output_gain", "preset", "tuning"}, "banjo_model")
+    parameter_path = preset_path("banjo", selection.get("preset"))
     config = load_config(parameter_path)
     parameter_name = preset_label(parameter_path)
-    options = {k:v for k,v in selection.items() if k != 'preset'}
+    options = {k: v for k, v in selection.items() if k != "preset"}
     if "output_gain" in options:
-        gain = float(options["output_gain"])
-        if not math.isfinite(gain) or gain <= 0:
-            raise ValueError("invalid banjo_model.output_gain")
-        config["engine"]["output_gain"] = gain
-    if 'tuning' in options:
-        tuning = options['tuning']
+        config["engine"]["output_gain"] = validate_gain(options["output_gain"], label="banjo_model.output_gain")
+    if "tuning" in options:
+        tuning = options["tuning"]
         if (not isinstance(tuning, list) or len(tuning) != 5
                 or any(type(p) is not int or not 21 <= p <= 84 for p in tuning)):
-            raise ValueError('banjo tuning needs five MIDI open pitches, strings 1..5')
-        config['strings']['open_midi'] = tuning
-    parameter_hash = hashlib.sha256(preset_bytes(parameter_path) + (json.dumps(options, sort_keys=True).encode() if options else b"")).hexdigest()
+            raise ValueError("banjo tuning needs five MIDI open pitches, strings 1..5")
+        config["strings"]["open_midi"] = tuning
+    parameter_hash = config_digest(parameter_path, options, omit_empty=True)
     performed, score = mido.MidiFile(data["performed_midi"]), mido.MidiFile(data["score_midi"])
     indices = [job["index"] for job in data["jobs"]]
     events, seconds, assignment = schedule(performed, score, data["settings"], indices, config)
@@ -340,19 +282,22 @@ def main():
     elapsed = time.perf_counter() - start
     stems = {}
     for owner, job in enumerate(data["jobs"]):
-        path = Path(job["output"])
-        write_wav(path, audio[owner])
-        stems[str(job["index"])] = {"engine": "model", "model": "banjo",
-                                   "parameters": parameter_name,
-                                   "parameters_sha256": parameter_hash,
-                                   "overrides": options}
-    metrics = {"stems": stems, "audio_seconds": seconds, "render_seconds": elapsed,
-               "compile_or_cache_seconds": compile_seconds, "realtime_factor": seconds / elapsed,
-               "assignment": assignment, "assignment_statistics": assignment_statistics(events),
-               "dropped_articulations": [a for a in assignment if "dropped" in a],
-               "peak": float(np.max(np.abs(audio)))}
-    args.manifest.with_suffix(".metrics.json").write_text(json.dumps(metrics, indent=2) + "\n")
-    print(f"Banjo model: {seconds:.2f} s audio in {elapsed:.3f} s ({seconds/elapsed:.1f}x realtime); compile/cache {compile_seconds:.3f} s")
+        write_wav(Path(job["output"]), audio[owner])
+        stems[str(job["index"])] = {
+            "engine": "model", "model": "banjo",
+            "parameters": parameter_name, "parameters_sha256": parameter_hash, "overrides": options,
+        }
+    metrics = {
+        "stems": stems, "audio_seconds": seconds, "render_seconds": elapsed,
+        "compile_or_cache_seconds": compile_seconds, "realtime_factor": seconds / elapsed,
+        "assignment": assignment, "assignment_statistics": assignment_statistics(events),
+        "dropped_articulations": [a for a in assignment if "dropped" in a],
+        "peak": float(np.max(np.abs(audio))),
+    }
+    write_metrics(
+        manifest, metrics,
+        f"Banjo model: {seconds:.2f} s audio in {elapsed:.3f} s ({seconds/elapsed:.1f}x realtime); compile/cache {compile_seconds:.3f} s",
+    )
 
 
 if __name__ == "__main__":
